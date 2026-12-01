@@ -31,7 +31,7 @@ async function refresh(){try{admin=(await api('session')).admin;el('sharedAdmin'
 el('sharedLogin').onsubmit=async e=>{e.preventDefault();try{await api('login',{password:el('sharedPassword').value});await refresh()}catch(e){msg(e.message)}finally{el('sharedPassword').value=''}};
 el('sharedLogout').onclick=async()=>{try{await api('logout',{});await refresh()}catch(e){msg(e.message)}};
 
-let sharedPhotos=[], sharedQuote=null, autoDescription='', uploadGeneration=0, searchGeneration=0, commitBusy=false;
+let sharedPhotos=[], sharedQuote=null, autoDescription='', uploadGeneration=0, searchGeneration=0, commitBusy=false, submissionId=null;
 function clearQuote(){
   searchGeneration++;
   sharedQuote=null;
@@ -45,6 +45,7 @@ function resetUpload(){
   el('sharedName').value='';
   el('sharedDescription').value='';
   sharedPhotos=[];
+  submissionId=null;
   el('sharedExtraPreview').replaceChildren();
   el('sharedUploadStatus').dataset.photo='';
   el('sharedValuation').hidden=true;
@@ -208,9 +209,10 @@ el('sharedCommit').onclick=async()=>{
   if(!q||!description||!photo||commitBusy||q.name!==el('sharedName').value.trim())return;
   const b=el('sharedCommit');
   commitBusy=true;b.disabled=true;
-  for(const id of ['sharedPhoto','sharedName','sharedDescription','sharedUpload','sharedFind'])el(id).disabled=true;
+  for(const id of ['sharedPhoto','sharedName','sharedDescription','sharedUpload','sharedFind','sharedLogout'])el(id).disabled=true;
   try{
-    await api('items',{...q,description,photo,photos:[...sharedPhotos]});
+    submissionId??=crypto.randomUUID();
+    await api('items',{...q,description,photo,photos:[...sharedPhotos],request_id:submissionId});
     resetUpload();
     el('sharedPhoto').value='';
     el('sharedUploadStatus').textContent='Detalė įrašyta į bendrą sandėlį.';
@@ -218,7 +220,7 @@ el('sharedCommit').onclick=async()=>{
   }catch(e){el('sharedUploadStatus').textContent=e.message}
   finally{
     commitBusy=false;
-    for(const id of ['sharedPhoto','sharedName','sharedDescription','sharedUpload','sharedFind'])el(id).disabled=false;
+    for(const id of ['sharedPhoto','sharedName','sharedDescription','sharedUpload','sharedFind','sharedLogout'])el(id).disabled=false;
     b.disabled=!sharedQuote;
   }
 };
