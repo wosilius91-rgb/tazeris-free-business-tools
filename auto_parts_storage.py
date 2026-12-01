@@ -46,10 +46,22 @@ def get_image(key):
         row = conn.execute("SELECT mime,data FROM auto_parts_images WHERE id=%s", (key,)).fetchone()
     return (row[0], bytes(row[1])) if row else None
 
-def insert_item(payload):
-    key = str(uuid.uuid4())
+class InventoryConflict(ValueError):
+    """The same submission identifier cannot create a different item."""
+
+
+def insert_item(payload, request_id=None):
+    key = str(uuid.UUID(request_id)) if request_id is not None else str(uuid.uuid4())
     with connection() as conn:
-        conn.execute("INSERT INTO auto_parts_inventory (id,payload) VALUES (%s,%s::jsonb)", (key,json.dumps(payload,ensure_ascii=False)))
+        inserted = conn.execute(
+            "INSERT INTO auto_parts_inventory (id,payload) VALUES (%s,%s::jsonb) ON CONFLICT (id) DO NOTHING RETURNING id",
+            (key,json.dumps(payload,ensure_ascii=False))
+        ).fetchone()
+        if inserted is None:
+            existing = conn.execute("SELECT payload FROM auto_parts_inventory WHERE id=%s", (key,)).fetchone()
+            if existing is None or existing[0] != payload:
+                raise InventoryConflict("Submission already exists with different data")
+            return key
         # Persist publication intentions atomically; never post without a verified connector.
         from auto_parts_domain import money
         import auto_parts_publication
