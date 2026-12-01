@@ -96,12 +96,13 @@ def handle(h):
             if path=="/api/session": reply(h,200,{"admin":admin(h)})
             elif path=="/api/items":
                 store.initialize()
-                items=store.list_items()
+                from datetime import datetime, timezone
+                from auto_parts_domain import public_visible
+                now=datetime.now(timezone.utc)
+                # Retain historical sales in storage and reports, not the catalogue.
+                items=[x for x in store.list_items() if public_visible(x,now)]
                 if not admin(h):
-                    from datetime import datetime, timezone
-                    from auto_parts_domain import public_visible
-                    now=datetime.now(timezone.utc)
-                    items=[public_item(x) for x in items if public_visible(x,now)]
+                    items=[public_item(x) for x in items]
                 reply(h,200,{"items":items})
             elif re.fullmatch(r"/api/image/[0-9a-f]{64}",path):
                 image_path=path
