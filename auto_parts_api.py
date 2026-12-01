@@ -1,5 +1,5 @@
 """Authenticated inventory HTTP API; fail closed when configuration is absent."""
-import json, base64, re, time
+import json, base64, re, time, hashlib
 from http.cookies import SimpleCookie
 from urllib.parse import urlparse
 import auto_parts_auth as auth
@@ -16,11 +16,40 @@ def reply(h, status, obj, cookie=None):
     h.end_headers()
     h.wfile.write(data)
 
-def admin(h):
+def session_token(h):
     try:
-        c=SimpleCookie(h.headers.get("Cookie",""))
-        return auth.valid_session(c["auto_parts_session"].value)
-    except Exception: return False
+        return SimpleCookie(h.headers.get("Cookie", ""))["auto_parts_session"].value
+    except Exception:
+        return ""
+
+def session_key(token):
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+def register_session(token):
+    with store.connection() as conn:
+        conn.execute("""CREATE TABLE IF NOT EXISTS auto_parts_sessions (
+            token_hash text PRIMARY KEY, expires_at timestamptz NOT NULL)""")
+        conn.execute("DELETE FROM auto_parts_sessions WHERE expires_at <= now()")
+        conn.execute("""INSERT INTO auto_parts_sessions (token_hash, expires_at)
+            VALUES (%s, now() + %s * interval '1 second')""", (session_key(token), auth.TTL))
+
+def admin(h):
+    token = session_token(h)
+    if not auth.valid_session(token):
+        return False
+    try:
+        with store.connection() as conn:
+            return conn.execute("""SELECT 1 FROM auto_parts_sessions
+                WHERE token_hash=%s AND expires_at > now()""", (session_key(token),)).fetchone() is not None
+    except Exception:
+        # Fail closed on unavailable storage, or for old stateless sessions.
+        return False
+
+def revoke_session(h):
+    token = session_token(h)
+    if auth.valid_session(token):
+        with store.connection() as conn:
+            conn.execute("DELETE FROM auto_parts_sessions WHERE token_hash=%s", (session_key(token),))
 
 def body(h):
     if h.headers.get("Content-Type","").split(";")[0]!="application/json": raise ValueError("JSON required")
@@ -118,9 +147,13 @@ def handle(h):
                 elif not auth.verify_password(credentials.get("password")):
                     reply(h,401,{"error":"Neteisingas slaptažodis"})
                 else:
-                    reply(h,200,{"ok":True},auth.session_cookie(auth.issue_session()))
+                    token=auth.issue_session()
+                    register_session(token)
+                    reply(h,200,{"ok":True},auth.session_cookie(token))
+            elif path=="/api/logout":
+                revoke_session(h)
+                reply(h,200,{"ok":True},auth.clear_cookie())
             elif not admin(h): reply(h,401,{"error":"Unauthorized"})
-            elif path=="/api/logout": reply(h,200,{"ok":True},auth.clear_cookie())
             elif path=="/api/upload":
                 data=body(h)
                 raw=base64.b64decode(data["data"],validate=True)
