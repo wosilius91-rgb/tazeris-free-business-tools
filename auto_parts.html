@@ -111,6 +111,62 @@ function calculateQuote(name,sources){
   const marketCents=Math.round((a[Math.floor((a.length-1)/2)]+a[Math.floor(a.length/2)])/2);
   return {name,market:marketCents/100,quick:Math.round(marketCents*.85)/100,sources};
 }
+function comparableKey(value){
+  const u=new URL(value);
+  if(u.protocol!=='https:'||u.username||u.password||value.length>2048||/[\x00-\x1f]/.test(value))throw Error('Reikalinga galiojanti HTTPS skelbimo nuoroda.');
+  const pairs=[...u.searchParams].filter(([k])=>!k.toLowerCase().startsWith('utm_')&&!['fbclid','gclid'].includes(k.toLowerCase())).sort(([a,b],[c,d])=>a<c?-1:a>c?1:b<d?-1:b>d?1:0);
+  return JSON.stringify([u.hostname.toLowerCase().replace(/^www\./,''),u.port||'443',u.pathname.replace(/\/+$/,'')||'/',pairs]);
+}
+function showComparableEvidence(name,initial,current,note=''){
+  if(!current())return;
+  const evidence=el('sharedEvidence'),summary=document.createElement('p'),rows=document.createElement('div'),selected=new Map(),known=new Set();
+  evidence.replaceChildren(summary,rows);
+  const refreshQuote=()=>{
+    if(!current())return;
+    sharedQuote=calculateQuote(name,[...selected.values()]);
+    el('sharedCommit').disabled=!sharedQuote||commitBusy;
+    summary.textContent=sharedQuote?'Orientacinė rinkos kaina: '+euro(sharedQuote.market)+' · Greito pardavimo: '+euro(sharedQuote.quick)+' (85 % rinkos kainos; pagal patikrintus pasiūlymus).':(note?note+' ':'')+'Atverkite ir patvirtinkite bent du skirtingus aktyvius skelbimus, atitinkančius detalę ir kainą.';
+  };
+  const appendSource=(x,confirmed=false)=>{
+    const key=comparableKey(x.url);
+    if(known.has(key))throw Error('Šis skelbimas jau pridėtas.');
+    if(known.size>=50)throw Error('Galima pridėti iki 50 skelbimų.');
+    if(!Number.isFinite(x.price)||x.price<=0||x.price>1000000||Math.round(x.price*100)<=0)throw Error('Netinkama skelbimo kaina.');
+    known.add(key);
+    const p=document.createElement('p'),a=document.createElement('a'),check=document.createElement('input'),label=document.createElement('label');
+    a.href=x.url;a.target='_blank';a.rel='noopener noreferrer';a.textContent=euro(x.price)+' · '+(x.title||x.url);
+    check.type='checkbox';check.style.width='auto';check.checked=confirmed;
+    check.onchange=()=>{
+      if(!current()||commitBusy){check.checked=selected.has(key);return;}
+      if(check.checked)selected.set(key,{...x,admin_confirmed:true});
+      else selected.delete(key);
+      refreshQuote();
+    };
+    if(confirmed)selected.set(key,{...x,admin_confirmed:true});
+    label.append(check,document.createTextNode(' Patikrinau skelbimą ir kainą'));
+    p.append(a,document.createElement('br'),label);rows.append(p);
+    refreshQuote();
+  };
+  for(const x of initial){try{appendSource(x)}catch(e){}}
+  const manual=document.createElement('div'),heading=document.createElement('p'),url=document.createElement('input'),price=document.createElement('input'),add=document.createElement('button'),error=document.createElement('p');
+  heading.textContent='Papildyti tikru patikrintu skelbimu';
+  url.type='url';url.placeholder='Originalaus skelbimo HTTPS nuoroda';url.setAttribute('aria-label','Originalaus skelbimo nuoroda');
+  price.inputMode='decimal';price.placeholder='Skelbime nurodyta kaina (€)';price.setAttribute('aria-label','Skelbimo kaina eurais');
+  add.type='button';add.textContent='Patvirtinti ir pridėti skelbimą';
+  error.setAttribute('role','status');
+  add.onclick=()=>{
+    if(!current()||commitBusy)return;
+    try{
+      const amount=Number(price.value.trim().replace(',','.')),link=url.value.trim();
+      comparableKey(link);
+      if(!confirm('Ar atvėrėte originalų skelbimą, patikrinote detalės atitikimą, aktyvumą ir nurodytą kainą?'))return;
+      appendSource({url:link,price:amount,title:'Administratoriaus patikrintas skelbimas',source:'admin_manual'},true);
+      url.value='';price.value='';error.textContent='';
+    }catch(e){error.textContent=e.message}
+  };
+  manual.append(heading,url,price,add,error);evidence.append(manual);
+  refreshQuote();
+}
 el('sharedFind').onclick=async()=>{
   const name=el('sharedName').value.trim(),photo=el('sharedUploadStatus').dataset.photo,b=el('sharedFind');
   if(!name||!photo||b.disabled||commitBusy)return;
@@ -124,31 +180,9 @@ el('sharedFind').onclick=async()=>{
     const d=await r.json();
     if(!current())return;
     if(!r.ok)throw Error(d.error||'Paieška nepavyko');
-    const sources=[...new Map(d.prices.filter(x=>typeof x.url==='string'&&x.url.startsWith('https://')&&Number.isFinite(x.price)&&x.price>0).map(x=>[x.url,x])).values()];
-    if(sources.length<2)throw Error('Nepakanka kainų šaltinių');
-    const evidence=el('sharedEvidence'),summary=document.createElement('p'),selected=new Map();
-    evidence.replaceChildren(summary);
-    const refreshQuote=()=>{
-      if(!current())return;
-      sharedQuote=calculateQuote(name,[...selected.values()]);
-      el('sharedCommit').disabled=!sharedQuote||commitBusy;
-      summary.textContent=sharedQuote?'Orientacinė rinkos kaina: '+euro(sharedQuote.market)+' · Greito pardavimo: '+euro(sharedQuote.quick)+' (85 % rinkos kainos; pagal patikrintus pasiūlymus).':'Paieškos ištraukos nėra patvirtinti skelbimai. Atverkite ir pažymėkite bent du atitinkančius, aktyvius skelbimus, kurių kaina sutampa.';
-    };
-    for(const x of sources){
-      const p=document.createElement('p'),a=document.createElement('a'),check=document.createElement('input'),label=document.createElement('label');
-      a.href=x.url;a.target='_blank';a.rel='noopener noreferrer';a.textContent=euro(x.price)+' · '+x.title;
-      check.type='checkbox';check.style.width='auto';
-      check.onchange=()=>{
-        if(!current())return;
-        if(check.checked)selected.set(x.url,{...x,admin_confirmed:true});
-        else selected.delete(x.url);
-        refreshQuote();
-      };
-      label.append(check,document.createTextNode(' Patikrinau skelbimą ir kainą'));
-      p.append(a,document.createElement('br'),label);evidence.append(p);
-    }
-    refreshQuote();
-  }catch(e){if(current())el('sharedEvidence').textContent=e.message}
+    const sources=Array.isArray(d.prices)?d.prices:[];
+    showComparableEvidence(name,sources,current,sources.length<2?'Automatinė paieška nerado pakankamai pasiūlymų.':'Paieškos ištraukos nėra patvirtinti skelbimai.');
+  }catch(e){if(current())showComparableEvidence(name,[],current,'Automatinė paieška nepavyko. Galite pridėti originalius skelbimus.')}
   finally{b.disabled=false}
 };
 el('sharedCommit').onclick=async()=>{
