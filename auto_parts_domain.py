@@ -41,21 +41,33 @@ def validate_valuation(market, quick, sources):
         raise ValueError("Neteisingas rinkos ir greito pardavimo kainų santykis")
     if not isinstance(sources, list) or not 2 <= len(sources) <= 50:
         raise ValueError("Reikia 2–50 kainų šaltinių")
-    from urllib.parse import urlsplit
+    from urllib.parse import urlsplit, parse_qsl
     urls = set()
+    prices = []
     for source in sources:
         if not isinstance(source, dict) or not isinstance(source.get("url"), str):
             raise ValueError("Netinkamas kainos šaltinis")
+        if source.get("admin_confirmed") is not True:
+            raise ValueError("Skelbimas nepatikrintas administratoriaus")
         url = source["url"]
         if len(url) > 2048 or any(ord(ch) < 32 for ch in url):
             raise ValueError("Netinkamas šaltinio adresas")
         parsed = urlsplit(url)
         if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
             raise ValueError("Šaltiniui būtinas HTTPS adresas")
+        query = tuple(sorted((k, v) for k, v in parse_qsl(parsed.query, keep_blank_values=True) if not k.lower().startswith("utm_") and k.lower() not in {"fbclid", "gclid"}))
+        key = (parsed.hostname.lower().removeprefix("www."), parsed.port or 443, parsed.path.rstrip("/") or "/", query)
+        if key in urls:
+            raise ValueError("Pasikartojantis skelbimas")
+        urls.add(key)
         price = money(source.get("price"))
         if price <= 0:
             raise ValueError("Šaltinyje nenurodyta tinkama kaina")
-        urls.add(url)
-    if len(urls) < 2:
-        raise ValueError("Reikia bent dviejų skirtingų kainų šaltinių")
+        prices.append(price)
+    prices.sort()
+    n = len(prices)
+    expected_market = (prices[(n-1)//2] + prices[n//2] + 1)//2
+    expected_quick = (expected_market * 85 + 50)//100
+    if (m, q) != (expected_market, expected_quick):
+        raise ValueError("Kainos neatitinka patikrintų skelbimų skaičiavimo")
     return m, q
