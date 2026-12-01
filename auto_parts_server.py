@@ -4,6 +4,33 @@ from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from urllib.parse import urlparse,parse_qs
 from ddgs import DDGS
 import auto_parts_api
+from decimal import Decimal, InvalidOperation
+
+# Lithuanian listing amounts: never mistake the tail of 1 200 EUR for 200 EUR.
+_NUMBER = r'(?:[0-9]{1,3}(?:[ \u00a0\u202f.][0-9]{3})+|[0-9]+)(?:[,.][0-9]{1,2})?'
+_PRICE = re.compile(r'(?<![\w.,])(?:€[ \u00a0\u202f]*('+_NUMBER+r')(?![\w.,])|('+_NUMBER+r')[ \u00a0\u202f]*(?:€|EUR\b))', re.I)
+
+def snippet_prices(text):
+ values=set()
+ for match in _PRICE.finditer(text):
+  raw=next(v for v in match.groups() if v is not None)
+  if re.search(r'[0-9][ \u00a0\u202f]+$',text[:match.start()]):continue
+  raw=re.sub(r'[ \u00a0\u202f]','',raw)
+  if ',' in raw:raw=raw.replace('.','').replace(',','.')
+  elif re.fullmatch(r'[0-9]{1,3}(?:\.[0-9]{3})+',raw):raw=raw.replace('.','')
+  elif raw.count('.')>1:continue
+  try:
+   value=Decimal(raw)
+   if 1<=value<=10000:values.add(float(value))
+  except InvalidOperation:continue
+ return values
+
+def lithuanian_listing_url(url):
+ try:
+  p=urlparse(url)
+  return p.scheme=='https' and bool(p.hostname and p.hostname.lower().endswith('.lt')) and not p.username and not p.password and p.port in (None,443) and p.path not in ('','/')
+ except (ValueError,TypeError):return False
+
 class Handler(BaseHTTPRequestHandler):
  def send(self,status,data,kind):
   self.send_response(status);self.send_header('Content-Type',kind);self.send_header('Cache-Control','no-store');self.send_header('X-Content-Type-Options','nosniff');self.send_header('Content-Length',str(len(data)));self.end_headers();self.wfile.write(data)
@@ -37,23 +64,21 @@ class Handler(BaseHTTPRequestHandler):
       except Exception as e:
        failures.append(type(e).__name__);return []
      with ThreadPoolExecutor(max_workers=4) as pool:
-      for batch in pool.map(lookup,[(q+' naudota detalė kaina €','lt-lt'),(q+' naudotos autodetalės parduoda €','lt-lt'),(q+' used car part price EUR','wt-wt'),(q+' gebraucht Ersatzteil EUR','de-de')]):results.extend(batch)
+      for batch in pool.map(lookup,[(q+' naudota detalė kaina €','lt-lt'),(q+' naudotos autodetalės parduoda €','lt-lt'),(q+' site:rrr.lt','lt-lt'),(q+' site:skelbiu.lt','lt-lt')]):results.extend(batch)
      for x in results:
       url=x.get('href','');title=x.get('title','');body=x.get('body','')
-      if url in seen or urlparse(url).scheme != 'https':continue
+      if url in seen or not lithuanian_listing_url(url):continue
       searchable=(title+' '+body).casefold()
       if identifiers and not any(t in searchable for t in identifiers):continue
       if tokens and sum(t in searchable for t in tokens)<min(2,len(tokens)):continue
-      matches=re.findall(r'(?:€\s*(\d+(?:[.,]\d{1,2})?)|(\d+(?:[.,]\d{1,2})?)\s*(?:€|EUR\b))',title+' '+body,re.I)
-      vals={float((a or b).replace(',','.')) for a,b in matches}
-      vals={v for v in vals if 1<=v<=10000}
+      vals=snippet_prices(title+' '+body)
       if len(vals)==1:
        v=next(iter(vals))
        if 1<=v<=10000:out.append(dict(price=v,url=url,title=title,verified=False,source='search_snippet'));seen.add(url)
     out.sort(key=lambda x:x['price'])
     if q and not results and failures:
      self.send(503,json.dumps({'error':'Paieškos šaltiniai laikinai nepasiekiami','prices':[]}).encode(),'application/json');return
-    self.send(200,json.dumps({'prices':out,'verification':'unverified_search_snippets','notice':'Kainos rastos paieškos ištraukose; originalūs skelbimai nepatikrinti. Nevertinti kaip patvirtintų rinkos kainų.'}).encode(),'application/json')
+    self.send(200,json.dumps({'prices':out,'verification':'unverified_search_snippets','notice':'Kainos rastos Lietuvos svetainių paieškos ištraukose; originalūs skelbimai nepatikrinti. Nevertinti kaip patvirtintų rinkos kainų.'}).encode(),'application/json')
    except Exception:self.send(503,b'{"error":"Paieska laikinai nepasiekiama","prices":[]}','application/json')
   else:self.send(404,b'Not found','text/plain')
 if __name__=='__main__':
