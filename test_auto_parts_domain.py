@@ -37,12 +37,30 @@ class InventoryRulesTests(unittest.TestCase):
             self.assertEqual(sales_report(rows, period, NOW)["count"], 2)
 
     def test_valuation_evidence(self):
-        sources = [{"url": "https://example.com/a"}, {"url": "https://example.org/b"}]
+        sources = [{"url": "https://example.com/a", "price": 80, "admin_confirmed": True}, {"url": "https://example.org/b", "price": 120, "admin_confirmed": True}]
         self.assertEqual(validate_valuation(100, 85, sources), (10000, 8500))
         with self.assertRaises(ValueError):
             validate_valuation(100, 110, sources)
         with self.assertRaises(ValueError):
             validate_valuation(100, 85, sources[:1])
+
+    def test_valuation_rejects_mismatched_prices(self):
+        sources = [{"url": "https://example.com/a", "price": 80, "admin_confirmed": True}, {"url": "https://example.org/b", "price": 120, "admin_confirmed": True}]
+        with self.assertRaises(ValueError):
+            validate_valuation(200, 170, sources)
+        with self.assertRaises(ValueError):
+            validate_valuation(100, 90, sources)
+        sources[1]["admin_confirmed"] = False
+        with self.assertRaises(ValueError):
+            validate_valuation(100, 85, sources)
+        sources[1]["admin_confirmed"] = True
+        sources[1]["url"] = "https://www.example.com/a/?utm_source=x#photo"
+        with self.assertRaises(ValueError):
+            validate_valuation(100, 85, sources)
+
+    def test_valuation_cent_rounding(self):
+        sources = [{"url": "https://example.com/a", "price": 1.01, "admin_confirmed": True}, {"url": "https://example.org/b", "price": 1.02, "admin_confirmed": True}]
+        self.assertEqual(validate_valuation(1.02, .87, sources), (102, 87))
 
 if __name__ == "__main__":
     unittest.main()
