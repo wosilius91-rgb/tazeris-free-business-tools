@@ -4,8 +4,13 @@ import json
 import uuid
 import hashlib
 from contextlib import contextmanager
+from io import BytesIO
+from threading import BoundedSemaphore
+from PIL import Image, UnidentifiedImageError
 
 MAX_IMAGE = 8 * 1024 * 1024
+MAX_PIXELS = 32_000_000
+_IMAGE_DECODER = BoundedSemaphore(1)
 
 @contextmanager
 def connection():
@@ -26,16 +31,26 @@ def initialize():
             id text PRIMARY KEY, mime text NOT NULL, data bytea NOT NULL,
             created_at timestamptz NOT NULL DEFAULT now())""")
 
-def put_image(data, mime):
+def validate_image(data, mime):
     if not isinstance(data, bytes) or not 0 < len(data) <= MAX_IMAGE:
         raise ValueError("Invalid image size")
-    signatures = {
-        "image/jpeg": data.startswith(b"\xff\xd8\xff"),
-        "image/png": data.startswith(b"\x89PNG\r\n\x1a\n"),
-        "image/webp": data.startswith(b"RIFF") and data[8:12] == b"WEBP",
-    }
-    if not signatures.get(mime, False):
+    formats = {"image/jpeg": "JPEG", "image/png": "PNG", "image/webp": "WEBP"}
+    if not isinstance(mime, str) or mime not in formats:
         raise ValueError("Unsupported image")
+    # Limit simultaneous decoding on the small free service; preserve original bytes.
+    with _IMAGE_DECODER:
+        try:
+            with Image.open(BytesIO(data), formats=[formats[mime]]) as im:
+                if im.width * im.height > MAX_PIXELS or getattr(im, "is_animated", False):
+                    raise ValueError("Image must be a static photo, up to 32 megapixels")
+                im.verify()
+            with Image.open(BytesIO(data), formats=[formats[mime]]) as im:
+                im.load()
+        except (OSError, SyntaxError, UnidentifiedImageError, Image.DecompressionBombError) as exc:
+            raise ValueError("Invalid or damaged image") from exc
+
+def put_image(data, mime):
+    validate_image(data, mime)
     key = hashlib.sha256(data).hexdigest()
     with connection() as conn:
         conn.execute("INSERT INTO auto_parts_images (id,mime,data) VALUES (%s,%s,%s) ON CONFLICT DO NOTHING", (key,mime,data))
