@@ -28,8 +28,27 @@ def body(h):
     if not 0<n<=12*1024*1024: raise ValueError("Invalid body size")
     return json.loads(h.rfile.read(n))
 
+def photo_paths(item):
+    """Keep old single-photo records readable; new records use a bounded gallery."""
+    paths = item.get("photos")
+    if paths is None:
+        paths = [item.get("photo")]
+    if not isinstance(paths, list) or not 1 <= len(paths) <= 6:
+        raise ValueError("Invalid photo count")
+    if any(not isinstance(p, str) or not re.fullmatch(r"/api/image/[0-9a-f]{64}", p) for p in paths):
+        raise ValueError("Invalid photo")
+    if len(set(paths)) != len(paths) or paths[0] != item.get("photo"):
+        raise ValueError("Invalid photo gallery")
+    return paths
+
+def has_photo(item, path):
+    try:
+        return path in photo_paths(item)
+    except ValueError:
+        return False
+
 def public_item(x):
-    return {k:x[k] for k in ("id","name","description","market","quick","status","sold_at","photo") if k in x}
+    return {k:x[k] for k in ("id","name","description","market","quick","status","sold_at","photo","photos") if k in x}
 
 def publication_intents(item_id, action, quick_price_cents=None):
     import auto_parts_publication as publication
@@ -61,7 +80,7 @@ def handle(h):
                     # An uploaded but unpublished image must not be accessible publicly.
                     from datetime import datetime, timezone
                     from auto_parts_domain import public_visible
-                    visible=any(x.get("photo")==image_path and public_visible(x,datetime.now(timezone.utc)) for x in store.list_items())
+                    visible=any(has_photo(x,image_path) and public_visible(x,datetime.now(timezone.utc)) for x in store.list_items())
                     if not visible:
                         reply(h,404,{"error":"Not found"});return True
                 item=store.get_image(path.rsplit("/",1)[1])
@@ -116,10 +135,11 @@ def handle(h):
                 photo=data["photo"]
                 sources=data["sources"]
                 if not name or len(name)>200 or not description or len(description)>10000: raise ValueError("Invalid description")
-                if not re.fullmatch(r"/api/image/[0-9a-f]{64}",photo): raise ValueError("Invalid photo")
-                if not store.get_image(photo.rsplit("/",1)[1]): raise ValueError("Missing photo")
+                photos=photo_paths(data)
+                for image_path in photos:
+                    if not store.get_image(image_path.rsplit("/",1)[1]): raise ValueError("Missing photo")
                 market,quick=validate_valuation(data["market"],data["quick"],sources)
-                payload=dict(name=name,description=description,photo=photo,market=market/100,quick=quick/100,sources=sources,status="available")
+                payload=dict(name=name,description=description,photo=photo,photos=photos,market=market/100,quick=quick/100,sources=sources,status="available")
                 reply(h,201,{"id":store.insert_item(payload)})
             elif re.fullmatch(r"/api/items/[0-9a-f-]{36}/price",path):
                 from auto_parts_domain import money
