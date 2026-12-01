@@ -51,7 +51,7 @@ class Handler(BaseHTTPRequestHandler):
    q=parse_qs(p.query).get('q',[''])[0].strip()[:200]
    if len(q)<3:
     self.send(400,b'{"error":"Search query too short"}','application/json');return
-   out=[];seen=set()
+   out=[];candidates=[];seen=set()
    # Reject obviously unrelated search hits; snippets remain unverified evidence.
    tokens=[t for t in re.findall(r'[\w-]+',q.casefold()) if len(t)>=3]
    identifiers=[t for t in tokens if any(c.isdigit() for c in t)]
@@ -72,13 +72,16 @@ class Handler(BaseHTTPRequestHandler):
       if identifiers and not any(t in searchable for t in identifiers):continue
       if tokens and sum(t in searchable for t in tokens)<min(2,len(tokens)):continue
       vals=snippet_prices(title+' '+body)
+      seen.add(url)
       if len(vals)==1:
        v=next(iter(vals))
-       if 1<=v<=10000:out.append(dict(price=v,url=url,title=title,verified=False,source='search_snippet'));seen.add(url)
+       out.append(dict(price=v,url=url,title=title,verified=False,source='search_snippet'))
+      elif len(candidates)<40:
+       candidates.append(dict(price=None,url=url,title=title,verified=False,source='search_candidate'))
     out.sort(key=lambda x:x['price'])
     if q and not results and failures:
      self.send(503,json.dumps({'error':'Paieškos šaltiniai laikinai nepasiekiami','prices':[]}).encode(),'application/json');return
-    self.send(200,json.dumps({'prices':out,'verification':'unverified_search_snippets','notice':'Kainos rastos Lietuvos svetainių paieškos ištraukose; originalūs skelbimai nepatikrinti. Nevertinti kaip patvirtintų rinkos kainų.'}).encode(),'application/json')
+    self.send(200,json.dumps({'prices':out,'candidates':candidates,'verification':'unverified_search_snippets','notice':'Kainos rastos Lietuvos svetainių paieškos ištraukose; originalūs skelbimai nepatikrinti. Nevertinti kaip patvirtintų rinkos kainų.'}).encode(),'application/json')
    except Exception:self.send(503,b'{"error":"Paieska laikinai nepasiekiama","prices":[]}','application/json')
   else:self.send(404,b'Not found','text/plain')
 if __name__=='__main__':
