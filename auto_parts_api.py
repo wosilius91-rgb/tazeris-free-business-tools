@@ -140,7 +140,10 @@ def handle(h):
                     if not store.get_image(image_path.rsplit("/",1)[1]): raise ValueError("Missing photo")
                 market,quick=validate_valuation(data["market"],data["quick"],sources)
                 payload=dict(name=name,description=description,photo=photo,photos=photos,market=market/100,quick=quick/100,sources=sources,status="available")
-                reply(h,201,{"id":store.insert_item(payload)})
+                request_id=data.get("request_id")
+                if request_id is not None and (not isinstance(request_id,str) or not re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",request_id)):
+                    raise ValueError("Invalid submission identifier")
+                reply(h,201,{"id":store.insert_item(payload,request_id)})
             elif re.fullmatch(r"/api/items/[0-9a-f-]{36}/price",path):
                 from auto_parts_domain import money
                 data=body(h)
@@ -176,6 +179,7 @@ def handle(h):
                     reply(h,200,{"revision":new_revision,"publication":"not_connected","closure_intents":"recorded_atomically"})
             else: reply(h,404,{"error":"Not found"})
         else: reply(h,405,{"error":"Method not allowed"})
+    except store.InventoryConflict: reply(h,409,{"error":"Ši detalės pateiktis jau išsaugota kitais duomenimis. Patikrinkite sandėlį."})
     except (ValueError,TypeError,KeyError): reply(h,400,{"error":"Invalid request"})
     except Exception: reply(h,503,{"error":"Service unavailable"})
     return True
