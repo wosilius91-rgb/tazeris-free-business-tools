@@ -68,6 +68,11 @@ class PriceSnippetRegressionTests(unittest.TestCase):
             ("Detalė 80 €, pristatymas 5 €", {80}),
             ("40 € 50 €", {40,50}), ("€ 15,50", {15.5}),
             ("BMW 2020, 40 €", {40}),
+            ("-40 €", set()), ("−€40", set()), ("Detalė - 40 €", {40}),
+            ("50 € (0,83 €/m²)", {50}), ("20 EUR/kg", set()),
+            ("Paslaugos mokestis: 5 €", set()), ("service fee € 5", set()),
+            ("40 € + 5 € pristatymas", {40}), ("40 € + 5 € service fee", {40}),
+            ("26,85 € | RRR", {26.85}), ("59.00 €", {59}),
         ]
         for snippet, expected in cases:
             with self.subTest(snippet=snippet):
