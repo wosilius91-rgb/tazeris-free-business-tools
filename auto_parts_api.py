@@ -142,6 +142,11 @@ def handle(h):
                         exists=conn.execute("SELECT 1 FROM auto_parts_inventory WHERE id=%s",(key,)).fetchone()
                         if not exists: reply(h,404,{"error":"Not found"})
                         else: reply(h,200,publication.listing_status(conn,key))
+            elif path=="/api/valuation-requests":
+                if not admin(h): reply(h,401,{"error":"Unauthorized"})
+                else:
+                    import auto_parts_valuation_queue as queue
+                    reply(h,200,{"requests":queue.list_requests()})
             elif path=="/api/backup":
                 if not admin(h): reply(h,401,{"error":"Unauthorized"})
                 else:
@@ -183,6 +188,12 @@ def handle(h):
                 store.initialize()
                 key=store.put_image(raw,data["mime"])
                 reply(h,201,{"photo":"/api/image/"+key})
+            elif path=="/api/valuation-requests":
+                import auto_parts_valuation_queue as queue
+                data=body(h)
+                photos=photo_paths(data)
+                status=queue.enqueue(data["request_id"],photos)
+                reply(h,202,{"id":data["request_id"],"status":status})
             elif path=="/api/items":
                 from auto_parts_domain import validate_valuation
                 data=body(h)
