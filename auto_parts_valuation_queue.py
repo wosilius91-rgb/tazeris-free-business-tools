@@ -61,10 +61,18 @@ def enqueue(key, photos):
 def list_requests():
     with store.connection() as conn:
         initialize(conn)
-        rows=conn.execute("""SELECT q.id,CASE WHEN i.id IS NOT NULL THEN 'completed' ELSE q.status END,
-            q.note,q.photos,q.created_at FROM auto_parts_valuation_queue q
-            LEFT JOIN auto_parts_inventory i ON i.id=q.id
-            ORDER BY q.created_at DESC LIMIT 50""").fetchall()
+        rows=conn.execute("""WITH jobs AS (
+            SELECT q.id,CASE WHEN i.id IS NOT NULL THEN 'completed' ELSE q.status END AS status,
+                q.note,q.photos,q.created_at,q.updated_at
+            FROM auto_parts_valuation_queue q LEFT JOIN auto_parts_inventory i ON i.id=q.id
+        ), ranked AS (
+            SELECT *,ROW_NUMBER() OVER (PARTITION BY status ORDER BY
+                CASE WHEN status='pending' THEN created_at END ASC,
+                updated_at DESC,id ASC) AS position
+            FROM jobs
+        )
+        SELECT id,status,note,photos,created_at FROM ranked WHERE position<=50
+        ORDER BY CASE status WHEN 'pending' THEN 0 WHEN 'needs_review' THEN 1 ELSE 2 END,position""").fetchall()
         return [dict(id=str(k),status=s,note=n,photo=p[0],photos=p,created_at=t.isoformat())
                 for k,s,n,p,t in rows]
 
