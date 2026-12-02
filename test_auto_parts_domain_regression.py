@@ -56,5 +56,33 @@ class ListingSearchRegressionTests(unittest.TestCase):
             with self.subTest(query=query, title=title):
                 self.assertEqual(matching_listing(query, title, body, "https://rrr.lt/autodalis/" + slug), expected)
 
+class DuplicateSearchSnippetTests(unittest.TestCase):
+    def test_reconcile_duplicate_snippets(self):
+        from auto_parts_server import accumulate_listing, summarize_listings
+        cases = [
+            ([("Detalė",""),("Detalė","40 €")],40,False),
+            ([("Detalė","40 €"),("Detalė","50 €")],None,True),
+            ([("Detalė","40 €"),("Detalė","40 EUR")],40,False),
+            ([("Detalė",""),("Detalė","")],None,False),
+            ([("Detalė 40 €","Susijusi 90 €")],40,False),
+            ([("Detalė","40 € 50 €")],None,True),
+        ]
+        for snippets, expected, conflict in cases:
+            with self.subTest(snippets=snippets):
+                groups = {}
+                for title, body in snippets:
+                    accumulate_listing(groups,("rrr.lt","abc"),"https://rrr.lt/autodalis/abc",title,body)
+                prices, candidates = summarize_listings(groups)
+                if expected is None:
+                    self.assertFalse(prices)
+                    self.assertEqual(len(candidates),1)
+                    self.assertEqual(candidates[0]["conflicting_prices"],conflict)
+                else:
+                    self.assertFalse(candidates)
+                    self.assertEqual(len(prices),1)
+                    self.assertEqual(prices[0]["price"],expected)
+                    self.assertFalse(prices[0]["verified"])
+
+
 if __name__ == "__main__":
     unittest.main()
