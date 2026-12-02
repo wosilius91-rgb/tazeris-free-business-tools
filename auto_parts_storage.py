@@ -68,6 +68,18 @@ class InventoryConflict(ValueError):
 def insert_item(payload, request_id=None):
     key = str(uuid.UUID(request_id)) if request_id is not None else str(uuid.uuid4())
     with connection() as conn:
+        # Manual fallback and the automated worker share the same request ID.
+        # Lock the queue row first, just as the worker does, and never associate
+        # a request with a different set of photos.
+        queued = None
+        if request_id is not None:
+            from auto_parts_valuation_queue import initialize as initialize_queue
+            initialize_queue(conn)
+            queued = conn.execute(
+                "SELECT photos FROM auto_parts_valuation_queue WHERE id=%s FOR UPDATE",
+                (key,)).fetchone()
+            if queued is not None and queued[0] != payload.get("photos"):
+                raise InventoryConflict("Different photos for same valuation request")
         inserted = conn.execute(
             "INSERT INTO auto_parts_inventory (id,payload) VALUES (%s,%s::jsonb) ON CONFLICT (id) DO NOTHING RETURNING id",
             (key,json.dumps(payload,ensure_ascii=False))
@@ -84,21 +96,27 @@ def insert_item(payload, request_id=None):
         if payload.get("status") == "available" and quick_cents > 0:
             for platform in auto_parts_publication.PLATFORMS:
                 auto_parts_publication.record_blocked(conn, key, platform, "publish", quick_cents)
+        if queued is not None:
+            conn.execute("""UPDATE auto_parts_valuation_queue
+                SET status='completed',note=NULL,updated_at=now() WHERE id=%s""", (key,))
     return key
 
 def update_item(key, payload, revision):
     with connection() as conn:
         row = conn.execute("UPDATE auto_parts_inventory SET payload=%s::jsonb, revision=revision+1 WHERE id=%s AND revision=%s RETURNING revision", (json.dumps(payload,ensure_ascii=False),key,revision)).fetchone()
         if not row:
-            raise ValueError("Missing item or conflicting revision")
+            raise InventoryConflict("Missing item or conflicting revision")
         # Record blocked price-sync intents atomically; never claim remote updates.
         if payload.get("status") == "available":
             from auto_parts_domain import money
             import auto_parts_publication
-            auto_parts_publication.record_price_update_intents(conn, key, money(payload["quick"]))
+            cents = money(payload["quick"])
+            auto_parts_publication.refresh_unpublished_intents(conn, key, cents)
+            auto_parts_publication.record_price_update_intents(conn, key, cents)
         # Record closure intents atomically with sale; no external closure is claimed.
         if payload.get("status") == "sold":
             import auto_parts_publication
+            auto_parts_publication.cancel_unsent_intents(conn, key)
             auto_parts_publication.record_sale_closures(conn, key)
     return row[0]
 

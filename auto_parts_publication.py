@@ -53,7 +53,8 @@ def record_blocked(conn, inventory_id, platform, action, quick_price_cents):
     """Record intent for administrator visibility; never pretend it was posted."""
     if platform not in PLATFORMS or action not in SUPPORTED_ACTIONS:
         raise ValueError("Invalid platform/action")
-    if type(quick_price_cents) is not int or quick_price_cents < 0:
+    if (type(quick_price_cents) is not int or quick_price_cents < 0
+            or (action in ("publish", "update") and quick_price_cents == 0)):
         raise ValueError("Invalid price")
     initialize(conn)
     conn.execute("""INSERT INTO auto_parts_listing_jobs
@@ -122,3 +123,42 @@ def record_price_update_intents(conn, inventory_id, quick_price_cents):
     for (platform,) in rows:
         record_blocked(conn, inventory_id, platform, "update", quick_price_cents)
     return len(rows)
+
+
+def refresh_unpublished_intents(conn, inventory_id, quick_price_cents):
+    """Keep disconnected publish intentions current, without making remote calls.
+
+    Preserve the audit trail and never requeue completed or in-flight jobs.
+    Reverting to an earlier price reactivates only a previously superseded intent.
+    """
+    if type(quick_price_cents) is not int or quick_price_cents <= 0:
+        raise ValueError("Invalid quick sale price")
+    initialize(conn)
+    conn.execute("""UPDATE auto_parts_listing_jobs
+        SET status='superseded',last_error='Replaced by current warehouse price'
+        WHERE inventory_id=%s AND action IN ('publish','update')
+          AND status='blocked' AND price_cents<>%s""",
+        (inventory_id, quick_price_cents))
+    for platform in PLATFORMS:
+        # Do not publish a second listing for an existing external ID.
+        row=conn.execute("""SELECT 1 FROM auto_parts_external_listings
+            WHERE inventory_id=%s AND platform=%s AND external_id IS NOT NULL""",
+            (inventory_id,platform)).fetchone()
+        if row is not None:
+            continue
+        conn.execute("""INSERT INTO auto_parts_listing_jobs
+            (inventory_id,platform,action,price_cents,status,last_error)
+            VALUES (%s,%s,'publish',%s,'blocked','No authorized verified connector')
+            ON CONFLICT (inventory_id,platform,action,price_cents)
+            DO UPDATE SET status='blocked',last_error='No authorized verified connector'
+            WHERE auto_parts_listing_jobs.status='superseded'""",
+            (inventory_id,platform,quick_price_cents))
+
+
+def cancel_unsent_intents(conn, inventory_id):
+    """Sold inventory must never be published or repriced from a stale queue."""
+    initialize(conn)
+    conn.execute("""UPDATE auto_parts_listing_jobs
+        SET status='cancelled',last_error='Inventory sold before publication'
+        WHERE inventory_id=%s AND action IN ('publish','update')
+          AND status IN ('blocked','superseded')""", (inventory_id,))

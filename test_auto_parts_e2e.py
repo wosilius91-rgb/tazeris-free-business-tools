@@ -99,11 +99,38 @@ class EndToEnd(unittest.TestCase):
                 self.assertTrue(all(j["status"]=="blocked" and j["price_cents"]==8500 for j in jobs["jobs"]))
                 post("/api/items/"+key+"/price",{"quick":75,"revision":item["revision"]},401,False)
                 updated=post("/api/items/"+key+"/price",{"quick":75,"revision":item["revision"]},200)[0]
+                jobs=get("/api/items/"+key+"/publications",200,True)["jobs"]
+                self.assertEqual(len([j for j in jobs if j["status"]=="blocked" and j["price_cents"]==7500]),2)
+                self.assertEqual(len([j for j in jobs if j["status"]=="superseded" and j["price_cents"]==8500]),2)
+                reverted=post("/api/items/"+key+"/price",{"quick":85,"revision":updated["revision"]},200)[0]
+                jobs=get("/api/items/"+key+"/publications",200,True)["jobs"]
+                self.assertEqual(len([j for j in jobs if j["status"]=="blocked" and j["price_cents"]==8500]),2)
+                updated=post("/api/items/"+key+"/price",{"quick":75,"revision":reverted["revision"]},200)[0]
                 post("/api/items/"+key+"/sell",{"actual_price":73.21,"revision":item["revision"]},409)
                 post("/api/items/"+key+"/sell",{"actual_price":73.21,"revision":updated["revision"]},200)
                 public=next(i for i in get("/api/items",200)["items"] if i["id"]==key)
                 self.assertEqual(public["status"],"sold")
                 self.assertNotIn("actual_price_cents",public)
+                jobs=get("/api/items/"+key+"/publications",200,True)["jobs"]
+                self.assertEqual(len(jobs),4)
+                self.assertTrue(all(j["status"]=="cancelled" for j in jobs))
+                # Manual fallback cannot create an item for a different gallery.
+                manual_key=str(uuid.uuid4())
+                post("/api/valuation-requests",{"request_id":manual_key,"photo":photo,"photos":[photo]},202)
+                second=BytesIO()
+                Image.new("RGB",(24,24),"red").save(second,"PNG")
+                other=post("/api/upload",{"data":base64.b64encode(second.getvalue()).decode(),"mime":"image/png"},201)[0]["photo"]
+                manual={"request_id":manual_key,"photo":other,"photos":[other],
+                    "name":"Izoliuoto testo detalė","description":"Tik testas","market":100,"quick":85,
+                    "sources":[{"url":"https://example.lt/test/3","price":80,"admin_confirmed":True},
+                               {"url":"https://example.lt/test/4","price":120,"admin_confirmed":True}]}
+                post("/api/items",manual,409)
+                manual.update(photo=photo,photos=[photo])
+                post("/api/items",manual,201)
+                post("/api/items",manual,201)
+                self.assertFalse(queue.apply_one(dict(result,id=manual_key)))
+                with store.connection() as conn:
+                    self.assertEqual(conn.execute("SELECT status FROM auto_parts_valuation_queue WHERE id=%s",(manual_key,)).fetchone()[0],"completed")
                 for period in ("7d","1m","3m","6m","12m"):
                     report=get("/api/report?period="+period,200,True)
                     self.assertGreaterEqual(report["revenue_cents"],7321)
