@@ -51,10 +51,10 @@ def revoke_session(h):
         with store.connection() as conn:
             conn.execute("DELETE FROM auto_parts_sessions WHERE token_hash=%s", (session_key(token),))
 
-def body(h):
+def body(h,max_bytes=12*1024*1024):
     if h.headers.get("Content-Type","").split(";")[0]!="application/json": raise ValueError("JSON required")
     n=int(h.headers.get("Content-Length","0"))
-    if not 0<n<=12*1024*1024: raise ValueError("Invalid body size")
+    if not 0<n<=max_bytes: raise ValueError("Invalid body size")
     return json.loads(h.rfile.read(n))
 
 def photo_paths(item):
@@ -184,7 +184,7 @@ def handle(h):
             elif path=="/api/passkey/login/verify":
                 import auto_parts_passkeys as passkeys
                 from webauthn.helpers.exceptions import WebAuthnException
-                credentials=body(h)
+                credentials=body(h,65536)
                 if not store.reserve_login_attempt(h.client_address[0]):
                     reply(h,429,{"error":"Per daug bandymų. Bandykite vėliau."})
                 else:
@@ -207,7 +207,7 @@ def handle(h):
                         reply(h,200,passkeys.registration_options(binding))
                     else:
                         try:
-                            passkeys.register(body(h),binding)
+                            passkeys.register(body(h,65536),binding)
                         except (WebAuthnException, ValueError, TypeError, KeyError):
                             reply(h,400,{"error":"Nepavyko išsaugoti prisijungimo rakto"})
                         else:
