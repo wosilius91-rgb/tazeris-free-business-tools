@@ -137,6 +137,37 @@ async function captionPhoto(f,g,photo){
     if(current()&&!el('sharedName').value.trim())el('sharedUploadStatus').textContent='Nuotrauka išsaugota. Automatinis apibūdinimas nepavyko; įveskite detalės pavadinimą ar OEM kodą.';
   }
 }
+// Keep normal photos byte-for-byte; prepare only images exceeding server limits.
+async function prepareUploadPhoto(file, decode=globalThis.createImageBitmap, canvasFactory=()=>document.createElement('canvas')){
+  const limit=8*1024*1024;
+  if(!file.size||file.size>50*1024*1024||!['image/jpeg','image/png','image/webp'].includes(file.type))
+    throw Error('Nuotraukos turi būti JPEG, PNG arba WebP, iki 50 MB kiekviena.');
+  if(typeof decode!=='function'){
+    if(file.size<=limit)return file;
+    throw Error('Ši naršyklė negali sumažinti didelės nuotraukos. Pasirinkite nuotrauką iki 8 MB.');
+  }
+  let bitmap;
+  try{
+    bitmap=await decode(file,{imageOrientation:'from-image'});
+    if(!bitmap.width||!bitmap.height)throw Error('Netinkama nuotrauka.');
+    if(file.size<=limit&&bitmap.width*bitmap.height<=32000000)return file;
+    const canvas=canvasFactory();
+    try{
+      const ctx=canvas.getContext('2d',{alpha:false});
+      if(!ctx)throw Error('Nepavyko paruošti nuotraukos.');
+      for(const edge of [3200,2400,1600]){
+        const scale=Math.min(1,edge/Math.max(bitmap.width,bitmap.height));
+        canvas.width=Math.max(1,Math.round(bitmap.width*scale));
+        canvas.height=Math.max(1,Math.round(bitmap.height*scale));
+        ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);
+        ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);
+        const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',0.90));
+        if(blob&&blob.type==='image/jpeg'&&blob.size>0&&blob.size<=limit)return blob;
+      }
+      throw Error('Nepavyko sumažinti nuotraukos iki 8 MB.');
+    }finally{canvas.width=0;canvas.height=0;}
+  }finally{if(bitmap)bitmap.close();}
+}
 el('sharedUpload').onclick=async()=>{
   const files=Array.from(el('sharedPhoto').files),b=el('sharedUpload');
   if(!files.length||b.disabled||commitBusy)return;
@@ -147,12 +178,15 @@ el('sharedUpload').onclick=async()=>{
   el('sharedUploadStatus').textContent='Įkeliamos nuotraukos…';
   try{
     if(files.length>6)throw Error('Galima įkelti iki 6 nuotraukų.');
-    if(files.some(f=>!f.size||f.size>8*1024*1024||!['image/jpeg','image/png','image/webp'].includes(f.type)))throw Error('Nuotraukos turi būti JPEG, PNG arba WebP, iki 8 MB kiekviena.');
+    if(files.some(f=>!f.size||f.size>50*1024*1024||!['image/jpeg','image/png','image/webp'].includes(f.type)))throw Error('Nuotraukos turi būti JPEG, PNG arba WebP, iki 50 MB kiekviena.');
     const paths=[];
     for(const f of files){
-      const data=await new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result.split(',')[1]);r.onerror=reject;r.readAsDataURL(f)});
+      el('sharedUploadStatus').textContent='Paruošiama nuotrauka '+(paths.length+1)+' iš '+files.length+'…';
+      const prepared=await prepareUploadPhoto(f);
       if(g!==uploadGeneration)return;
-      const result=await api('upload',{data,mime:f.type});
+      const data=await new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result.split(',')[1]);r.onerror=()=>reject(Error('Nepavyko perskaityti nuotraukos.'));r.readAsDataURL(prepared)});
+      if(g!==uploadGeneration)return;
+      const result=await api('upload',{data,mime:prepared.type});
       if(g!==uploadGeneration)return;
       if(!/^\/api\/image\/[a-f0-9]{64}$/.test(result.photo))throw Error('Netinkamas nuotraukos adresas');
       if(!paths.includes(result.photo))paths.push(result.photo);
