@@ -59,6 +59,23 @@ def matching_listing(q,title,body,url):
  if identifiers and descriptive and not any(t in primary for t in descriptive):return False
  return True
 
+def accumulate_listing(groups,key,url,title,body):
+ # Search engines may return the same listing with stale or incomplete snippets.
+ vals=snippet_prices(title) or snippet_prices(body)
+ if key not in groups:
+  groups[key]={'url':url,'title':title,'values':set()}
+ groups[key]['values'].update(vals)
+ if not groups[key]['title'] and title:groups[key]['title']=title
+
+def summarize_listings(groups):
+ prices=[];candidates=[]
+ for item in groups.values():
+  vals=item['values'];base=dict(url=item['url'],title=item['title'],verified=False)
+  if len(vals)==1:prices.append(dict(base,price=next(iter(vals)),source='search_snippet'))
+  elif len(candidates)<40:candidates.append(dict(base,price=None,source='search_candidate',conflicting_prices=len(vals)>1))
+ prices.sort(key=lambda x:x['price'])
+ return prices,candidates
+
 class Handler(BaseHTTPRequestHandler):
  def send(self,status,data,kind):
   self.send_response(status);self.send_header('Content-Type',kind);self.send_header('Cache-Control','no-store');self.send_header('X-Content-Type-Options','nosniff');self.send_header('Content-Length',str(len(data)));self.end_headers();self.wfile.write(data)
@@ -79,7 +96,7 @@ class Handler(BaseHTTPRequestHandler):
    q=parse_qs(p.query).get('q',[''])[0].strip()[:200]
    if len(q)<3:
     self.send(400,b'{"error":"Search query too short"}','application/json');return
-   out=[];candidates=[];seen=set()
+   out=[];candidates=[];groups={}
    # Reject obviously unrelated search hits; snippets remain unverified evidence.
    try:
     if q:
@@ -95,17 +112,9 @@ class Handler(BaseHTTPRequestHandler):
       url=x.get('href','');title=x.get('title','');body=x.get('body','')
       if not lithuanian_listing_url(url):continue
       key=listing_key(url)
-      if key is None or key in seen or not matching_listing(q,title,body,url):continue
-      # Listing titles often identify the single item price; body snippets may contain related offers.
-      vals=snippet_prices(title)
-      if not vals:vals=snippet_prices(body)
-      seen.add(key)
-      if len(vals)==1:
-       v=next(iter(vals))
-       out.append(dict(price=v,url=url,title=title,verified=False,source='search_snippet'))
-      elif len(candidates)<40:
-       candidates.append(dict(price=None,url=url,title=title,verified=False,source='search_candidate'))
-    out.sort(key=lambda x:x['price'])
+      if key is None or not matching_listing(q,title,body,url):continue
+      accumulate_listing(groups,key,url,title,body)
+    out,candidates=summarize_listings(groups)
     if q and not results and failures:
      self.send(503,json.dumps({'error':'Paieškos šaltiniai laikinai nepasiekiami','prices':[]}).encode(),'application/json');return
     self.send(200,json.dumps({'prices':out,'candidates':candidates,'verification':'unverified_search_snippets','notice':'Kainos rastos Lietuvos svetainių paieškos ištraukose; originalūs skelbimai nepatikrinti. Nevertinti kaip patvirtintų rinkos kainų.'}).encode(),'application/json')
