@@ -43,14 +43,15 @@ async function refreshRequests(){
       const row=document.createElement('article');
       const im=document.createElement('img');im.src=job.photo;im.loading='lazy';im.alt='Vertinama detalė';im.style.maxWidth='100px';row.append(im);
       const note=document.createElement('p');
-      note.textContent=({pending:'Laukiama vertinimo',completed:'Įrašyta į bendrą sandėlį',needs_review:'Reikia patikslinimo'}[job.status]||'Nežinoma būsena')+(job.note?' · '+job.note:'');row.append(note);
-      if(job.status==='needs_review'){
-        const button=document.createElement('button');button.textContent='Patikslinti rankiniu būdu';
+      note.textContent=({pending:'Išsaugota vertinimo eilėje (automatinė jungtis dar nepatvirtinta)',completed:'Įrašyta į bendrą sandėlį',needs_review:'Reikia patikslinimo'}[job.status]||'Nežinoma būsena')+(job.note?' · '+job.note:'');row.append(note);
+      if(job.status==='needs_review'||job.status==='pending'){
+        const button=document.createElement('button');button.textContent='Įvertinti rankiniu būdu';
         button.onclick=()=>{
           if(commitBusy||el('sharedUpload').disabled)return;
           resetUpload();el('sharedPhoto').value='';
           submissionId=job.id;sharedPhotos=job.photos;el('sharedUploadStatus').dataset.photo=job.photo;
           el('sharedPreview').src=job.photo;el('sharedPreview').hidden=false;
+          for(const path of job.photos.slice(1)){const im=document.createElement('img');im.src=path;im.alt='Papildoma nuotrauka';im.style.maxWidth='100px';el('sharedExtraPreview').append(im)}
           el('sharedValuation').hidden=false;el('sharedUploadStatus').textContent='Patikslinkite detalės pavadinimą, aprašymą ir originalių skelbimų kainas.';
         };row.append(button);
       }
