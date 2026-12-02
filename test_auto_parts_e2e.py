@@ -1,0 +1,126 @@
+"""End-to-end HTTP and PostgreSQL test using ONLY an isolated local test database.
+All listing prices and photographs below are synthetic test fixtures, never live listings.
+"""
+import base64
+import hashlib
+import http.client
+import json
+import os
+import threading
+import unittest
+import uuid
+from io import BytesIO
+from urllib.parse import urlparse
+from zipfile import ZipFile
+from unittest.mock import patch
+
+from PIL import Image
+
+@unittest.skipUnless(os.environ.get("AUTO_PARTS_TEST_DATABASE_URL"), "isolated test database not configured")
+class EndToEnd(unittest.TestCase):
+    def test_inventory_cycle(self):
+        from auto_parts_server import Handler, ThreadingHTTPServer
+        import auto_parts_storage as store
+        import auto_parts_valuation_queue as queue
+        url = os.environ["AUTO_PARTS_TEST_DATABASE_URL"]
+        parsed = urlparse(url)
+        self.assertIn(parsed.hostname, ("127.0.0.1", "localhost"))
+        self.assertEqual(parsed.path, "/auto_parts_test")
+        password = "isolated-fixture-password"
+        salt = b"fixture-salt-1234"
+        digest = hashlib.pbkdf2_hmac("sha256", password.encode(), salt, 600000)
+        env = {"AUTO_PARTS_DATABASE_URL": url, "AUTO_PARTS_SESSION_SECRET": "x"*48,
+               "AUTO_PARTS_PASSWORD_HASH": f"{salt.hex()}:600000:{digest.hex()}"}
+        with patch.dict(os.environ, env):
+            store.initialize()
+            server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            self.addCleanup(server.server_close)
+            self.addCleanup(server.shutdown)
+            cookie = ""
+            def call(path, data=None, authenticated=False, origin=True):
+                headers = {}
+                if authenticated: headers["Cookie"] = cookie
+                if data is not None:
+                    headers["Content-Type"] = "application/json"
+                    if origin: headers["Origin"] = "https://tazeris-auto-parts.onrender.com"
+                client = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=30)
+                try:
+                    client.request("GET" if data is None else "POST", path,
+                                   None if data is None else json.dumps(data), headers)
+                    response = client.getresponse()
+                    return response.status, response.read(), response.getheader("Set-Cookie")
+                finally:
+                    client.close()
+            def get(path, status, authenticated=False):
+                actual, raw, _ = call(path, authenticated=authenticated)
+                self.assertEqual(actual, status, (path, raw[:200]))
+                return json.loads(raw)
+            def post(path, data, status, authenticated=True, origin=True):
+                actual, raw, header = call(path, data, authenticated, origin)
+                self.assertEqual(actual, status, (path, raw[:200]))
+                return json.loads(raw), header
+            try:
+                self.assertFalse(get("/api/session", 200)["admin"])
+                get("/api/report", 401)
+                get("/api/valuation-requests", 401)
+                get("/api/backup", 401)
+                post("/api/items", {}, 401, False)
+                post("/api/login", {"password": password}, 403, False, False)
+                post("/api/login", {"password": "wrong"}, 401, False)
+                _, header = post("/api/login", {"password": password}, 200, False)
+                cookie = header.split(";",1)[0]
+                self.assertTrue(get("/api/session",200,True)["admin"])
+                image = BytesIO()
+                Image.new("RGB",(24,24),"blue").save(image,"PNG")
+                raw = image.getvalue()
+                photo = post("/api/upload", {"data":base64.b64encode(raw).decode(),"mime":"image/png"},201)[0]["photo"]
+                self.assertEqual(call(photo)[0],404)
+                self.assertEqual(call(photo,authenticated=True)[:2],(200,raw))
+                key=str(uuid.uuid4())
+                job={"request_id":key,"photo":photo,"photos":[photo]}
+                self.assertEqual(post("/api/valuation-requests",job,202)[0]["status"],"pending")
+                self.assertEqual(post("/api/valuation-requests",job,202)[0]["status"],"pending")
+                self.assertFalse(any(i["id"]==key for i in get("/api/items",200)["items"]))
+                result={"id":key,"status":"completed","name":"TESTINĖ detalė","description":"Tik izoliuoto testo duomenys",
+                    "sources":[{"url":"https://example.lt/test/1","price":80,"verified_by":"chatgpt_original_listing"},
+                               {"url":"https://example.lt/test/2","price":120,"verified_by":"chatgpt_original_listing"}]}
+                self.assertTrue(queue.apply_one(result))
+                self.assertFalse(queue.apply_one(result))
+                item=next(i for i in get("/api/items",200,True)["items"] if i["id"]==key)
+                self.assertEqual((item["market"],item["quick"]),(100,85))
+                public=next(i for i in get("/api/items",200)["items"] if i["id"]==key)
+                self.assertNotIn("sources",public)
+                self.assertEqual(call(photo)[:2],(200,raw))
+                self.assertEqual(store.get_image(photo.rsplit("/",1)[1])[1],raw)
+                jobs=get("/api/items/"+key+"/publications",200,True)
+                self.assertEqual(len(jobs["jobs"]),2)
+                self.assertTrue(all(j["status"]=="blocked" and j["price_cents"]==8500 for j in jobs["jobs"]))
+                post("/api/items/"+key+"/price",{"quick":75,"revision":item["revision"]},401,False)
+                updated=post("/api/items/"+key+"/price",{"quick":75,"revision":item["revision"]},200)[0]
+                post("/api/items/"+key+"/sell",{"actual_price":73.21,"revision":item["revision"]},409)
+                post("/api/items/"+key+"/sell",{"actual_price":73.21,"revision":updated["revision"]},200)
+                public=next(i for i in get("/api/items",200)["items"] if i["id"]==key)
+                self.assertEqual(public["status"],"sold")
+                self.assertNotIn("actual_price_cents",public)
+                for period in ("7d","1m","3m","6m","12m"):
+                    report=get("/api/report?period="+period,200,True)
+                    self.assertGreaterEqual(report["revenue_cents"],7321)
+                status, backup, _=call("/api/backup",authenticated=True)
+                self.assertEqual(status,200)
+                with ZipFile(BytesIO(backup)) as z:
+                    self.assertIsNone(z.testzip())
+                    self.assertIn("auto_parts_valuation_queue.jsonl",z.namelist())
+                    self.assertFalse(any("sessions" in n for n in z.namelist()))
+                    self.assertEqual(z.read("images/"+photo.rsplit("/",1)[1]+".png"),raw)
+                post("/api/logout",{},200)
+                self.assertFalse(get("/api/session",200,True)["admin"])
+                get("/api/report",401,True)
+            finally:
+                server.shutdown()
+                thread.join(timeout=5)
+                server.server_close()
+
+if __name__ == "__main__":
+    unittest.main()

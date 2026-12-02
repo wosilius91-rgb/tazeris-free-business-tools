@@ -22,7 +22,9 @@ def request_id(value):
 def preview(data):
     # The original remains in the image table. A bounded private JPEG makes
     # authorized SQL retrieval practical without returning megabytes per photo.
-    with Image.open(BytesIO(data)) as original:
+    with store._IMAGE_DECODER, Image.open(BytesIO(data)) as original:
+        if original.width * original.height > store.MAX_PIXELS or getattr(original, "is_animated", False):
+            raise ValueError("Invalid preview image")
         image=ImageOps.exif_transpose(original)
         image.thumbnail((768,768))
         image=image.convert("RGB")

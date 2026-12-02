@@ -12,16 +12,16 @@ class InventoryRulesTests(unittest.TestCase):
 
     def test_valuation_requires_distinct_https_sources(self):
         sources = [
-            {"url": "https://example.com/part/1", "price": "40"},
-            {"url": "https://example.org/part/2", "price": "45"},
+            {"url": "https://example.lt/part/1", "price": "40", "admin_confirmed": True},
+            {"url": "https://example2.lt/part/2", "price": "45", "admin_confirmed": True},
         ]
-        self.assertEqual(validate_valuation("45", "35", sources), (4500, 3500))
+        self.assertEqual(validate_valuation("42.50", "36.13", sources), (4250, 3613))
         with self.assertRaises(ValueError):
             validate_valuation("30", "35", sources)
         with self.assertRaises(ValueError):
-            validate_valuation("45", "35", [sources[0], sources[0]])
+            validate_valuation("40", "34", [sources[0], sources[0]])
         with self.assertRaises(ValueError):
-            validate_valuation("45", "35", [sources[0], {"url": "http://example.org/2", "price": "45"}])
+            validate_valuation("42.50", "36.13", [sources[0], {"url": "http://example2.lt/2", "price": "45", "admin_confirmed": True}])
 
     def test_sold_visibility_one_month(self):
         now = datetime(2026, 11, 22, tzinfo=timezone.utc)
