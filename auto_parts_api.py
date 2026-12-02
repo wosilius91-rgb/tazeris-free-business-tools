@@ -282,5 +282,22 @@ def handle(h):
         else: reply(h,405,{"error":"Method not allowed"})
     except store.InventoryConflict: reply(h,409,{"error":"Ši detalės pateiktis jau išsaugota kitais duomenimis. Patikrinkite sandėlį."})
     except (ValueError,TypeError,KeyError): reply(h,400,{"error":"Invalid request"})
-    except Exception: reply(h,503,{"error":"Service unavailable"})
+    except Exception as exc:
+        # Do not log request data, credentials, secrets or exception messages.
+        # A live deployment can fail differently from the isolated test runner.
+        if path in ("/api/passkey/login/options", "/api/passkey/login/verify",
+                    "/api/passkey/register/options", "/api/passkey/register/verify"):
+            import logging, traceback, os
+            frames = traceback.extract_tb(exc.__traceback__)
+            trace = " > ".join(f"{os.path.basename(f.filename)}:{f.lineno}:{f.name}" for f in frames[-5:])
+            try:
+                auth._secret()
+                secret_ready = True
+            except RuntimeError:
+                secret_ready = False
+            logging.error("Passkey unavailable: route=%s kind=%s session_secret_configured=%s location=%s",
+                          path, type(exc).__name__, secret_ready, trace)
+            reply(h,503,{"error":"Prisijungimas telefonu laikinai nepasiekiamas. Pabandykite vėliau."})
+        else:
+            reply(h,503,{"error":"Service unavailable"})
     return True
