@@ -111,4 +111,6 @@ class Handler(BaseHTTPRequestHandler):
    except Exception:self.send(503,b'{"error":"Paieska laikinai nepasiekiama","prices":[]}','application/json')
   else:self.send(404,b'Not found','text/plain')
 if __name__=='__main__':
+ from auto_parts_valuation_queue import apply_worker_results
+ apply_worker_results()
  ThreadingHTTPServer(('0.0.0.0',int(os.getenv('PORT','10000'))),Handler).serve_forever()
