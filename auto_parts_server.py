@@ -31,6 +31,33 @@ def lithuanian_listing_url(url):
   return p.scheme=='https' and bool(p.hostname and p.hostname.lower().endswith('.lt')) and not p.username and not p.password and p.port in (None,443) and p.path not in ('','/')
  except (ValueError,TypeError):return False
 
+def listing_key(url):
+ try:
+  p=urlparse(url);host=p.hostname.lower().removeprefix('www.')
+  if host=='rrr.lt':
+   m=re.fullmatch(r'/autodalis/([a-z0-9]+)(?:-[^/]+)?/?',p.path,re.I)
+   return (host,m.group(1).lower()) if m else None
+  if host=='skelbiu.lt':
+   m=re.fullmatch(r'/skelbimai/[^/]+-(\d+)\.html/?',p.path,re.I)
+   return (host,m.group(1)) if m else None
+  from urllib.parse import parse_qsl
+  return (host,p.path.rstrip('/'),tuple(sorted((k,v) for k,v in parse_qsl(p.query) if not k.lower().startswith('utm_') and k.lower() not in ('fbclid','gclid'))))
+ except (ValueError,TypeError,AttributeError):return None
+
+def matching_listing(q,title,body,url):
+ tokens=[t for t in re.findall(r'[\w-]+',q.casefold()) if len(t)>=3]
+ # Mixed alphanumeric OEM codes must match as whole codes, not a prefix or a year.
+ identifiers=[t for t in tokens if len(t)>=5 and any(c.isdigit() for c in t) and any(c.isalpha() for c in t)]
+ searchable=(title+' '+body).casefold()
+ primary=(title+' '+urlparse(url).path).casefold()
+ if identifiers and not any(re.search(r'(?<![a-z0-9])'+re.escape(t)+r'(?![a-z0-9])',primary) for t in identifiers):return False
+ words=[t for t in tokens if t not in identifiers]
+ if not identifiers and words and sum(t in searchable for t in words)<min(2,len(words)):return False
+ # When a code and descriptive terms are available, reject unrelated categories sharing the code.
+ descriptive=[t for t in words if t.isalpha() and len(t)>=4]
+ if identifiers and descriptive and not any(t in primary for t in descriptive):return False
+ return True
+
 class Handler(BaseHTTPRequestHandler):
  def send(self,status,data,kind):
   self.send_response(status);self.send_header('Content-Type',kind);self.send_header('Cache-Control','no-store');self.send_header('X-Content-Type-Options','nosniff');self.send_header('Content-Length',str(len(data)));self.end_headers();self.wfile.write(data)
@@ -53,8 +80,6 @@ class Handler(BaseHTTPRequestHandler):
     self.send(400,b'{"error":"Search query too short"}','application/json');return
    out=[];candidates=[];seen=set()
    # Reject obviously unrelated search hits; snippets remain unverified evidence.
-   tokens=[t for t in re.findall(r'[\w-]+',q.casefold()) if len(t)>=3]
-   identifiers=[t for t in tokens if any(c.isdigit() for c in t)]
    try:
     if q:
      results=[]; failures=[]
@@ -67,12 +92,13 @@ class Handler(BaseHTTPRequestHandler):
       for batch in pool.map(lookup,[(q+' naudota detalė kaina €','lt-lt'),(q+' naudotos autodetalės parduoda €','lt-lt'),(q+' site:rrr.lt','lt-lt'),(q+' site:skelbiu.lt','lt-lt')]):results.extend(batch)
      for x in results:
       url=x.get('href','');title=x.get('title','');body=x.get('body','')
-      if url in seen or not lithuanian_listing_url(url):continue
-      searchable=(title+' '+body).casefold()
-      if identifiers and not any(t in searchable for t in identifiers):continue
-      if tokens and sum(t in searchable for t in tokens)<min(2,len(tokens)):continue
-      vals=snippet_prices(title+' '+body)
-      seen.add(url)
+      if not lithuanian_listing_url(url):continue
+      key=listing_key(url)
+      if key is None or key in seen or not matching_listing(q,title,body,url):continue
+      # Listing titles often identify the single item price; body snippets may contain related offers.
+      vals=snippet_prices(title)
+      if not vals:vals=snippet_prices(body)
+      seen.add(key)
       if len(vals)==1:
        v=next(iter(vals))
        out.append(dict(price=v,url=url,title=title,verified=False,source='search_snippet'))
