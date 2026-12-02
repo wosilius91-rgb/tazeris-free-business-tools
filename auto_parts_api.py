@@ -76,6 +76,22 @@ def has_photo(item, path):
     except ValueError:
         return False
 
+def load_item(key):
+    with store.connection() as conn:
+        row=conn.execute("SELECT id,payload,revision FROM auto_parts_inventory WHERE id=%s",(key,)).fetchone()
+    if row is None:
+        return None
+    item_id,payload,revision=row
+    return dict(payload,id=str(item_id),revision=revision)
+
+def image_references(path):
+    # Only transfer inventory rows which can reference this exact image.
+    with store.connection() as conn:
+        rows=conn.execute("""SELECT payload FROM auto_parts_inventory
+            WHERE payload->>'photo'=%s OR payload->'photos' @> %s::jsonb""",
+            (path,json.dumps([path]))).fetchall()
+    return [row[0] for row in rows]
+
 def public_item(x):
     return {k:x[k] for k in ("id","name","description","market","quick","status","sold_at","photo","photos") if k in x}
 
@@ -110,13 +126,14 @@ def handle(h):
                     # An uploaded but unpublished image must not be accessible publicly.
                     from datetime import datetime, timezone
                     from auto_parts_domain import public_visible
-                    visible=any(has_photo(x,image_path) and public_visible(x,datetime.now(timezone.utc)) for x in store.list_items())
+                    now=datetime.now(timezone.utc)
+                    visible=any(has_photo(x,image_path) and public_visible(x,now) for x in image_references(image_path))
                     if not visible:
                         reply(h,404,{"error":"Not found"});return True
                 item=store.get_image(path.rsplit("/",1)[1])
                 if not item: reply(h,404,{"error":"Not found"})
                 else: h.send(200,item[1],item[0])
-            elif re.fullmatch(r"/api/items/[0-9a-f-]{36}/publications",path):
+            elif re.fullmatch(r"/api/items/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/publications",path):
                 if not admin(h): reply(h,401,{"error":"Unauthorized"})
                 else:
                     import auto_parts_publication as publication
@@ -183,11 +200,11 @@ def handle(h):
                 if request_id is not None and (not isinstance(request_id,str) or not re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",request_id)):
                     raise ValueError("Invalid submission identifier")
                 reply(h,201,{"id":store.insert_item(payload,request_id)})
-            elif re.fullmatch(r"/api/items/[0-9a-f-]{36}/price",path):
+            elif re.fullmatch(r"/api/items/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/price",path):
                 from auto_parts_domain import money
                 data=body(h)
                 key=path.split("/")[3]
-                item=next((x for x in store.list_items() if x["id"]==key),None)
+                item=load_item(key)
                 if not item: reply(h,404,{"error":"Not found"})
                 elif item["status"]!="available" or item["revision"]!=data["revision"]:
                     reply(h,409,{"error":"Conflict"})
@@ -201,12 +218,12 @@ def handle(h):
                     new_revision=store.update_item(key,item,revision)
                     # update_item records publication intents in the same DB transaction.
                     reply(h,200,{"revision":new_revision,"publication":"not_connected","publication_intents":"recorded_atomically"})
-            elif re.fullmatch(r"/api/items/[0-9a-f-]{36}/sell",path):
+            elif re.fullmatch(r"/api/items/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/sell",path):
                 from auto_parts_domain import money
                 from datetime import datetime, timezone
                 data=body(h)
                 key=path.split("/")[3]
-                item=next((x for x in store.list_items() if x["id"]==key),None)
+                item=load_item(key)
                 if not item: reply(h,404,{"error":"Not found"})
                 elif item["status"]!="available" or item["revision"]!=data["revision"]: reply(h,409,{"error":"Conflict"})
                 else:
