@@ -59,9 +59,11 @@ def enqueue(key, photos):
 def list_requests():
     with store.connection() as conn:
         initialize(conn)
-        rows=conn.execute("""SELECT id,status,note,photos,created_at FROM
-            auto_parts_valuation_queue ORDER BY created_at DESC LIMIT 50""").fetchall()
-        return [dict(id=str(k),status=s,note=n,photo=p[0],created_at=t.isoformat())
+        rows=conn.execute("""SELECT q.id,CASE WHEN i.id IS NOT NULL THEN 'completed' ELSE q.status END,
+            q.note,q.photos,q.created_at FROM auto_parts_valuation_queue q
+            LEFT JOIN auto_parts_inventory i ON i.id=q.id
+            ORDER BY q.created_at DESC LIMIT 50""").fetchall()
+        return [dict(id=str(k),status=s,note=n,photo=p[0],photos=p,created_at=t.isoformat())
                 for k,s,n,p,t in rows]
 
 def valuation(result):
