@@ -11,8 +11,11 @@ _NUMBER = r'(?:[0-9]{1,3}(?:[ \u00a0\u202f.][0-9]{3})+|[0-9]+)(?:[,.][0-9]{1,2})
 _PRICE = re.compile(r'(?<![\w.,])(?:€[ \u00a0\u202f]*('+_NUMBER+r')(?![\w.,])|('+_NUMBER+r')[ \u00a0\u202f]*(?:€|EUR\b))', re.I)
 
 # Ranges, starting prices and shipping fees are not individual item prices.
-_PREFIX = re.compile(r'(?:\b(?:nuo|iki|from|starting at|pristatymas|pristatymo kaina|siuntimas|siuntimo kaina|shipping|delivery)\s*[:=]?\s*|\d\s*(?:€|EUR)?\s*[-–—]\s*)$',re.I)
+_PREFIX = re.compile(r'(?:\b(?:nuo|iki|from|starting at|pristatymas|pristatymo kaina|siuntimas|siuntimo kaina|shipping|delivery|paslaugos mokestis|aptarnavimo mokestis|service fee)\s*[:=]?\s*|\d\s*(?:€|EUR)?\s*[-–—]\s*)$',re.I)
 _SUFFIX = re.compile(r'^\s*[-–—]\s*(?:€\s*)?\d',re.I)
+
+_RATE_SUFFIX = re.compile(r'^\s*/\s*[^\W\d_]',re.I)
+_FEE_SUFFIX = re.compile(r'^\s*(?:pristatymas|siuntimas|shipping|delivery|paslaugos mokestis|aptarnavimo mokestis|service fee)\b',re.I)
 
 def snippet_prices(text):
  values=set()
@@ -20,6 +23,8 @@ def snippet_prices(text):
   raw=next(v for v in match.groups() if v is not None)
   before=text[:match.start()];after=text[match.end():]
   if re.search(r'[0-9][ \u00a0\u202f]+$',before) or _PREFIX.search(before) or _SUFFIX.search(after):continue
+  if before.endswith(('-', '−')) or _RATE_SUFFIX.match(after):continue
+  if before.rstrip().endswith('+') and _FEE_SUFFIX.match(after):continue
   raw=re.sub(r'[ \u00a0\u202f]','',raw)
   if ',' in raw:raw=raw.replace('.','').replace(',','.')
   elif re.fullmatch(r'[0-9]{1,3}(?:\.[0-9]{3})+',raw):raw=raw.replace('.','')
