@@ -125,6 +125,11 @@ def handle(h):
                         exists=conn.execute("SELECT 1 FROM auto_parts_inventory WHERE id=%s",(key,)).fetchone()
                         if not exists: reply(h,404,{"error":"Not found"})
                         else: reply(h,200,publication.listing_status(conn,key))
+            elif path=="/api/backup":
+                if not admin(h): reply(h,401,{"error":"Unauthorized"})
+                else:
+                    from auto_parts_backup import send_backup
+                    send_backup(h,reply)
             elif path=="/api/report":
                 if not admin(h): reply(h,401,{"error":"Unauthorized"})
                 else:
