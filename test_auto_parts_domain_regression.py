@@ -38,5 +38,23 @@ class InventoryRulesTests(unittest.TestCase):
         self.assertEqual(report["count"], 1)
         self.assertEqual(report["revenue_cents"], 1234)
 
+
+class ListingSearchRegressionTests(unittest.TestCase):
+    def test_exact_numeric_oem_and_primary_listing(self):
+        from auto_parts_server import matching_listing
+        cases = [
+            ("0281013294 valdymo blokas", "Audi valdymo blokas 0281013294", "", "abc123-0281013294-audi-valdymo-blokas", True),
+            ("0281013294 valdymo blokas", "Audi valdymo blokas 02810132940", "0281013294", "abc123-02810132940", False),
+            ("0281013294", "Variklio blokas 0281013294", "", "abc123-0281013294", True),
+            ("0281013294", "Kita detalė", "Susiję 0281013294", "abc123", False),
+            ("03G906016", "03G906016AT modulis", "03G906016", "abc123-03g906016at", False),
+            ("Audi 2007 žibintas", "Audi žibintas", "2007", "abc123-audi-zibintas", True),
+            ("Audi žibintas", "BMW veidrodėlis", "Audi žibintas", "abc123-bmw-veidrodelis", False),
+            ("0281013294 valdymo blokas", "Veidrodis 0281013294", "", "abc123-0281013294-veidrodis", False),
+        ]
+        for query, title, body, slug, expected in cases:
+            with self.subTest(query=query, title=title):
+                self.assertEqual(matching_listing(query, title, body, "https://rrr.lt/autodalis/" + slug), expected)
+
 if __name__ == "__main__":
     unittest.main()
