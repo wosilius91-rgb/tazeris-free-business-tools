@@ -1,7 +1,7 @@
-import os,json,re
+import os,json,re,unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
-from urllib.parse import urlparse,parse_qs
+from urllib.parse import urlparse,parse_qs,unquote
 from ddgs import DDGS
 import auto_parts_api
 from decimal import Decimal, InvalidOperation
@@ -54,17 +54,23 @@ def listing_key(url):
   return (host,p.path.rstrip('/'),tuple(sorted((k,v) for k,v in parse_qsl(p.query) if not k.lower().startswith('utm_') and k.lower() not in ('fbclid','gclid'))))
  except (ValueError,TypeError,AttributeError):return None
 
+def search_text(value):
+ return ''.join(c for c in unicodedata.normalize('NFKD',value.casefold()) if not unicodedata.combining(c))
+
 def matching_listing(q,title,body,url):
- tokens=[t for t in re.findall(r'[\w-]+',q.casefold()) if len(t)>=3]
- # Numeric OEM codes (including leading zeros) also require an exact primary match.
- # Short numbers such as model years remain descriptive tokens.
+ tokens=re.findall(r'[\w-]+',search_text(q))
+ # Short model and generation identifiers (A6, C7, E70, W212, Mk5) must
+ # appear in the actual listing, not just in related recommendations.
+ model_codes=[t for t in tokens if re.fullmatch(r'(?:[a-z][0-9]{1,3}|mk[0-9]{1,2})',t)]
+ tokens=[t for t in tokens if len(t)>=3 and t not in model_codes]
  identifiers=[t for t in tokens if (len(t)>=5 and any(c.isdigit() for c in t) and any(c.isalpha() for c in t)) or re.fullmatch(r'[0-9]{7,14}',t)]
- searchable=(title+' '+body).casefold()
- primary=(title+' '+urlparse(url).path).casefold()
- if identifiers and not any(re.search(r'(?<![a-z0-9])'+re.escape(t)+r'(?![a-z0-9])',primary) for t in identifiers):return False
+ searchable=search_text(title+' '+body)
+ primary=search_text(title+' '+unquote(urlparse(url).path))
+ def exact(t):return bool(re.search(r'(?<![a-z0-9])'+re.escape(t)+r'(?![a-z0-9])',primary))
+ if any(not exact(t) for t in model_codes):return False
+ if identifiers and not any(exact(t) for t in identifiers):return False
  words=[t for t in tokens if t not in identifiers]
  if not identifiers and words and (sum(t in searchable for t in words)<min(2,len(words)) or not any(t in primary for t in words)):return False
- # When a code and descriptive terms are available, reject unrelated categories sharing the code.
  descriptive=[t for t in words if t.isalpha() and len(t)>=4]
  if identifiers and descriptive and not any(t in primary for t in descriptive):return False
  return True

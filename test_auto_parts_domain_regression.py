@@ -56,6 +56,22 @@ class ListingSearchRegressionTests(unittest.TestCase):
             with self.subTest(query=query, title=title):
                 self.assertEqual(matching_listing(query, title, body, "https://rrr.lt/autodalis/" + slug), expected)
 
+    def test_model_generation_and_accents(self):
+        from auto_parts_server import matching_listing
+        cases = [
+            ("Audi A6 C7 žibintas", "Audi A6 S6 C7 4G Priekinis žibintas", "", "adu7159-4g0941005f-audi-a6-s6-c7-4g-priekinis-zibintas", True),
+            ("Audi A6 C7 žibintas", "Audi A4 B8 žibintas", "Audi A6 C7", "abc123-audi-a4-b8-zibintas", False),
+            ("BMW X5 E70 žibintas", "BMW X6 E71 žibintas", "BMW X5 E70", "abc123-bmw-x6-e71-zibintas", False),
+            ("BMW X5 E70 žibintas", "BMW X5 E70 zibintas", "", "abc123-bmw-x5-e70-zibintas", True),
+            ("Audi A6 C7 žibintas", "Audi A60 C70 zibintas", "", "abc123-audi-a60-c70-zibintas", False),
+            ("Audi A6 C7 4G0941005F žibintas", "Audi A6 S6 C7 4G Priekinis žibintas 4G0941005F", "", "adu7159-4g0941005f-audi-a6-s6-c7-4g-priekinis-zibintas", True),
+            ("Audi A6 C7 4G0941005C žibintas", "Audi A6 S6 C7 4G Priekinis žibintas 4G0941005F", "", "adu7159-4g0941005f-audi-a6-s6-c7-4g-priekinis-zibintas", False),
+            ("VW Golf MK5 žibintas", "VW Golf MK6 žibintas", "Golf MK5", "abc123-vw-golf-mk6-zibintas", False),
+        ]
+        for query, title, body, slug, expected in cases:
+            with self.subTest(query=query, title=title):
+                self.assertEqual(matching_listing(query, title, body, "https://rrr.lt/autodalis/" + slug), expected)
+
 class PriceSnippetRegressionTests(unittest.TestCase):
     def test_only_unambiguous_amounts(self):
         from auto_parts_server import snippet_prices
