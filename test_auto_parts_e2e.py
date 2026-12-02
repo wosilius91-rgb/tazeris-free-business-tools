@@ -141,6 +141,22 @@ class EndToEnd(unittest.TestCase):
                     self.assertIn("auto_parts_valuation_queue.jsonl",z.namelist())
                     self.assertFalse(any("sessions" in n for n in z.namelist()))
                     self.assertEqual(z.read("images/"+photo.rsplit("/",1)[1]+".png"),raw)
+                # A long history must not hide an older unresolved valuation.
+                old_pending=str(uuid.uuid4())
+                with store.connection() as conn:
+                    conn.execute("""INSERT INTO auto_parts_valuation_queue
+                        (id,photos,previews,status,created_at,updated_at)
+                        VALUES (%s,%s::jsonb,'[]','pending','2000-01-01','2000-01-01')""",
+                        (old_pending,json.dumps([photo])))
+                    for _ in range(55):
+                        conn.execute("""INSERT INTO auto_parts_valuation_queue
+                            (id,photos,previews,status,created_at,updated_at)
+                            VALUES (%s,%s::jsonb,'[]','completed','2001-01-01','2001-01-01')""",
+                            (str(uuid.uuid4()),json.dumps([photo])))
+                visible=get("/api/valuation-requests",200,True)["requests"]
+                self.assertIn(old_pending,[j["id"] for j in visible if j["status"]=="pending"])
+                self.assertIn(manual_key,[j["id"] for j in visible if j["status"]=="completed"])
+                self.assertEqual(len([j for j in visible if j["status"]=="completed"]),50)
                 post("/api/logout",{},200)
                 self.assertFalse(get("/api/session",200,True)["admin"])
                 get("/api/report",401,True)
