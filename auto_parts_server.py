@@ -74,6 +74,36 @@ def matching_position(query,primary):
   if found!=wanted:return False
  return True
 
+# Require the actual requested part family in the listing title or path.
+# Generic brand/position words and related recommendations cannot substitute.
+_PART_FAMILIES=(
+ r'\b(?:bamper\w*|bufer\w*|bumper\w*)\b',
+ r'\b(?:zibint\w*|far[aoeuy]\w*|headlight\w*|taillight\w*|headlamp\w*)\b',
+ r'\b(?:veidrod\w*|mirror\w*)\b',
+ r'\b(?:sparn\w*|fender\w*)\b',
+ r'\b(?:kapot\w*|hood|bonnet)\b',
+ r'\b(?:durel\w*|durys|duru|duris|durimis|door\w*)\b',
+ r'\b(?:radiator\w*|radiater\w*)\b',
+ r'\b(?:generator\w*|alternator\w*)\b',
+ r'\b(?:starter\w*)\b',
+ r'\b(?:turbina|turbin\w*|turbo\w*)\b',
+ r'\b(?:purkstuk\w*|injector\w*)\b',
+ r'\b(?:amortizator\w*|shock absorber\w*)\b',
+ r'\b(?:ratlank\w*|rim\w*)\b',
+ r'\b(?:padang\w*|tyre\w*|tire\w*)\b',
+ r'\b(?:katalizator\w*|catalytic converter\w*)\b',
+ r'\b(?:akumuliator\w*|battery|batteries)\b',
+ r'\b(?:kompresor\w*|compressor\w*)\b',
+ r'\b(?:siurbl\w*|pump\w*)\b',
+)
+
+def matching_part_family(query,primary):
+ # URL slugs may contain underscores; treat those as separators.
+ query=query.replace('_',' '); primary=primary.replace('_',' ')
+ for pattern in _PART_FAMILIES:
+  if re.search(pattern,query) and not re.search(pattern,primary):return False
+ return True
+
 def matching_listing(q,title,body,url):
  tokens=re.findall(r'[\w-]+',search_text(q))
  # Short model and generation identifiers (A6, C7, E70, W212, Mk5) must
@@ -84,6 +114,7 @@ def matching_listing(q,title,body,url):
  searchable=search_text(title+' '+body)
  primary=search_text(title+' '+unquote(urlparse(url).path))
  if not matching_position(search_text(q),primary):return False
+ if not matching_part_family(search_text(q),primary):return False
  def exact(t):return bool(re.search(r'(?<![a-z0-9])'+re.escape(t)+r'(?![a-z0-9])',primary))
  if any(not exact(t) for t in model_codes):return False
  if identifiers and not any(exact(t) for t in identifiers):return False
