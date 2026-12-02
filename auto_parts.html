@@ -34,12 +34,18 @@ function clearAdminView(invalidateCatalog=true){admin=false;sessionGeneration++;
 el('sharedLogout').onclick=async()=>{try{await api('logout',{});clearAdminView();await refresh()}catch(e){msg(e.message)}};
 
 let sharedPhotos=[], sharedQuote=null, autoDescription='', uploadGeneration=0, searchGeneration=0, commitBusy=false, submissionId=null;
-let requestGeneration=0,requestPollTimer=null,pendingRequestIds=new Set();
+let requestGeneration=0,requestPollTimer=null,pendingRequestIds=new Set(),knownRequestStates=null;
+function catalogChanged(previous, requests) {
+  if(previous===null)return false;
+  const next=new Map(requests.map(job=>[job.id,job.status]));
+  return requests.some(job=>job.status==='completed'&&previous.get(job.id)!=='completed')||
+    Array.from(previous).some(([id,status])=>status==='pending'&&!next.has(id));
+}
 function stopRequestPoll(){clearTimeout(requestPollTimer);requestPollTimer=null;}
-function clearPrivateRequests(){requestGeneration++;stopRequestPoll();pendingRequestIds.clear();el('sharedRequests').replaceChildren();}
+function clearPrivateRequests(){requestGeneration++;stopRequestPoll();pendingRequestIds.clear();knownRequestStates=null;el('sharedRequests').replaceChildren();}
 function scheduleRequestPoll(){
   stopRequestPoll();
-  if(admin&&!document.hidden&&pendingRequestIds.size)requestPollTimer=setTimeout(()=>void refreshRequests(),30000);
+  if(admin&&!document.hidden)requestPollTimer=setTimeout(()=>void refreshRequests(),pendingRequestIds.size?30000:90000);
 }
 async function refreshRequests(){
   const target=el('sharedRequests');
@@ -49,7 +55,8 @@ async function refreshRequests(){
   try{
     const {requests}=await api('valuation-requests');
     if(!admin||generation!==requestGeneration)return;
-    const completed=requests.some(job=>job.status==='completed'&&pendingRequestIds.has(job.id));
+    const completed=catalogChanged(knownRequestStates,requests);
+    knownRequestStates=new Map(requests.map(job=>[job.id,job.status]));
     pendingRequestIds=new Set(requests.filter(job=>job.status==='pending').map(job=>job.id));
     target.replaceChildren();
     for(const job of requests){
