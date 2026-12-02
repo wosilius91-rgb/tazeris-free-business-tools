@@ -56,6 +56,24 @@ class ListingSearchRegressionTests(unittest.TestCase):
             with self.subTest(query=query, title=title):
                 self.assertEqual(matching_listing(query, title, body, "https://rrr.lt/autodalis/" + slug), expected)
 
+class PriceSnippetRegressionTests(unittest.TestCase):
+    def test_only_unambiguous_amounts(self):
+        from auto_parts_server import snippet_prices
+        cases = [
+            ("Detalė 40 €", {40}), ("1 200 EUR", {1200}),
+            ("1.200,50 €", {1200.5}), ("nuo 20 €", set()),
+            ("iki 20 €", set()), ("10–20 €", set()),
+            ("10 € – 20 €", set()), ("€ 10–20", set()),
+            ("Pristatymas: 5 €", set()), ("Siuntimo kaina 4 EUR", set()),
+            ("Detalė 80 €, pristatymas 5 €", {80}),
+            ("40 € 50 €", {40,50}), ("€ 15,50", {15.5}),
+            ("BMW 2020, 40 €", {40}),
+        ]
+        for snippet, expected in cases:
+            with self.subTest(snippet=snippet):
+                self.assertEqual(snippet_prices(snippet), expected)
+
+
 class DuplicateSearchSnippetTests(unittest.TestCase):
     def test_reconcile_duplicate_snippets(self):
         from auto_parts_server import accumulate_listing, summarize_listings
