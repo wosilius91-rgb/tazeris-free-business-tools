@@ -122,13 +122,30 @@ function calculateQuote(name,sources){
   if(sources.length<2)return null;
   const a=sources.map(x=>Math.round(x.price*100)).sort((a,b)=>a-b);
   const marketCents=Math.round((a[Math.floor((a.length-1)/2)]+a[Math.floor(a.length/2)])/2);
-  return {name,market:marketCents/100,quick:Math.round(marketCents*.85)/100,sources};
+  return {name,market:marketCents/100,quick:Math.floor((marketCents*85+50)/100)/100,sources};
 }
 function comparableKey(value){
-  const u=new URL(value);
-  if(u.protocol!=='https:'||u.username||u.password||value.length>2048||/[\x00-\x1f]/.test(value))throw Error('Reikalinga galiojanti HTTPS skelbimo nuoroda.');
+  const u=new URL(value),host=u.hostname.toLowerCase().replace(/^www\./,'');
+  if(u.protocol!=='https:'||u.username||u.password||u.port||!host.endsWith('.lt')||u.pathname==='/'||value.length>2048||/[\x00-\x1f]/.test(value))throw Error('Reikalinga originalaus Lietuvos skelbimo HTTPS nuoroda.');
+  if(host==='rrr.lt'){
+    const m=u.pathname.match(/^\/autodalis\/([a-z0-9]+)(?:-[^/]+)?\/?$/i);
+    if(!m)throw Error('Reikalinga konkreti RRR detalės nuoroda.');
+    return JSON.stringify([host,m[1].toLowerCase()]);
+  }
+  if(host==='skelbiu.lt'){
+    const m=u.pathname.match(/^\/skelbimai\/[^/]+-(\d+)\.html\/?$/i);
+    if(!m)throw Error('Reikalinga konkreti Skelbiu.lt skelbimo nuoroda.');
+    return JSON.stringify([host,m[1]]);
+  }
   const pairs=[...u.searchParams].filter(([k])=>!k.toLowerCase().startsWith('utm_')&&!['fbclid','gclid'].includes(k.toLowerCase())).sort(([a,b],[c,d])=>a<c?-1:a>c?1:b<d?-1:b>d?1:0);
-  return JSON.stringify([u.hostname.toLowerCase().replace(/^www\./,''),u.port||'443',u.pathname.replace(/\/+$/,'')||'/',pairs]);
+  return JSON.stringify([host,u.pathname.replace(/\/+$/,''),pairs]);
+}
+function priceInput(value){
+  const raw=String(value).trim();
+  if(!/^\d+(?:[,.]\d{1,2})?$/.test(raw))return NaN;
+  const [whole,fraction='']=raw.replace(',','.').split('.');
+  const cents=Number(whole)*100+Number(fraction.padEnd(2,'0'));
+  return Number.isSafeInteger(cents)&&cents>0&&cents<=100000000?cents/100:NaN;
 }
 function showComparableEvidence(name,initial,current,note=''){
   if(!current())return;
@@ -152,7 +169,7 @@ function showComparableEvidence(name,initial,current,note=''){
     a.href=x.url;a.target='_blank';a.rel='noopener noreferrer';a.textContent=(x.price===null?'Kaina nepatvirtinta':euro(x.price)+' (paieškos ištrauka)')+' · '+(x.title||x.url);
     const amount=document.createElement('input');amount.inputMode='decimal';amount.placeholder='Originaliame skelbime nurodyta kaina (€)';amount.setAttribute('aria-label','Patikrinta skelbimo kaina eurais');amount.value=validPrice(x.price)?String(x.price):'';
     check.type='checkbox';check.style.width='auto';check.checked=confirmed;
-    const readAmount=()=>Number(amount.value.trim().replace(',','.'));
+    const readAmount=()=>priceInput(amount.value);
     check.disabled=!validPrice(readAmount());
     amount.oninput=()=>{if(!current()||commitBusy)return;check.checked=false;selected.delete(key);check.disabled=!validPrice(readAmount());refreshQuote();};
     check.onchange=()=>{
@@ -176,7 +193,7 @@ function showComparableEvidence(name,initial,current,note=''){
   add.onclick=()=>{
     if(!current()||commitBusy)return;
     try{
-      const amount=Number(price.value.trim().replace(',','.')),link=url.value.trim();
+      const amount=priceInput(price.value),link=url.value.trim();
       comparableKey(link);
       if(!confirm('Ar atvėrėte originalų skelbimą, patikrinote detalės atitikimą, aktyvumą ir nurodytą kainą?'))return;
       appendSource({url:link,price:amount,title:'Administratoriaus patikrintas skelbimas',source:'admin_manual'},true);
