@@ -57,6 +57,23 @@ def listing_key(url):
 def search_text(value):
  return ''.join(c for c in unicodedata.normalize('NFKD',value.casefold()) if not unicodedata.combining(c))
 
+_POSITION_PAIRS=(
+ (r'\b(?:priekin\w*|front)\b',r'\b(?:galin\w*|rear)\b'),
+ (r'\b(?:kair\w*|left)\b',r'\b(?:desin\w*|right)\b'),
+ (r'\b(?:virsutin\w*|upper)\b',r'\b(?:apatin\w*|lower)\b'),
+)
+
+def matching_position(query,primary):
+ # When a position is explicitly requested, reject opposite, missing or
+ # ambiguous positions in the listing title and URL. Related parts in
+ # the search snippet cannot supply the missing evidence.
+ for first,second in _POSITION_PAIRS:
+  wanted=(bool(re.search(first,query)),bool(re.search(second,query)))
+  if wanted==(False,False) or wanted==(True,True):continue
+  found=(bool(re.search(first,primary)),bool(re.search(second,primary)))
+  if found!=wanted:return False
+ return True
+
 def matching_listing(q,title,body,url):
  tokens=re.findall(r'[\w-]+',search_text(q))
  # Short model and generation identifiers (A6, C7, E70, W212, Mk5) must
@@ -66,6 +83,7 @@ def matching_listing(q,title,body,url):
  identifiers=[t for t in tokens if (len(t)>=5 and any(c.isdigit() for c in t) and any(c.isalpha() for c in t)) or re.fullmatch(r'[0-9]{7,14}',t)]
  searchable=search_text(title+' '+body)
  primary=search_text(title+' '+unquote(urlparse(url).path))
+ if not matching_position(search_text(q),primary):return False
  def exact(t):return bool(re.search(r'(?<![a-z0-9])'+re.escape(t)+r'(?![a-z0-9])',primary))
  if any(not exact(t) for t in model_codes):return False
  if identifiers and not any(exact(t) for t in identifiers):return False
