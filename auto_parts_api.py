@@ -178,6 +178,40 @@ def handle(h):
                     token=auth.issue_session()
                     register_session(token)
                     reply(h,200,{"ok":True},auth.session_cookie(token))
+            elif path=="/api/passkey/login/options":
+                import auto_parts_passkeys as passkeys
+                reply(h,200,passkeys.authentication_options())
+            elif path=="/api/passkey/login/verify":
+                import auto_parts_passkeys as passkeys
+                from webauthn.helpers.exceptions import WebAuthnException
+                credentials=body(h)
+                if not store.reserve_login_attempt(h.client_address[0]):
+                    reply(h,429,{"error":"Per daug bandymų. Bandykite vėliau."})
+                else:
+                    try:
+                        passkeys.authenticate(credentials)
+                    except (WebAuthnException, ValueError, TypeError, KeyError):
+                        reply(h,401,{"error":"Nepavyko patvirtinti prisijungimo rakto"})
+                    else:
+                        token=auth.issue_session()
+                        register_session(token)
+                        reply(h,200,{"ok":True},auth.session_cookie(token))
+            elif path in ("/api/passkey/register/options","/api/passkey/register/verify"):
+                if not admin(h):
+                    reply(h,401,{"error":"Unauthorized"})
+                else:
+                    import auto_parts_passkeys as passkeys
+                    from webauthn.helpers.exceptions import WebAuthnException
+                    binding=session_key(session_token(h))
+                    if path.endswith("/options"):
+                        reply(h,200,passkeys.registration_options(binding))
+                    else:
+                        try:
+                            passkeys.register(body(h),binding)
+                        except (WebAuthnException, ValueError, TypeError, KeyError):
+                            reply(h,400,{"error":"Nepavyko išsaugoti prisijungimo rakto"})
+                        else:
+                            reply(h,200,{"ok":True})
             elif path=="/api/logout":
                 revoke_session(h)
                 reply(h,200,{"ok":True},auth.clear_cookie())
