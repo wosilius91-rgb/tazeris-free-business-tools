@@ -83,6 +83,25 @@ class ListingSearchRegressionTests(unittest.TestCase):
                 self.assertEqual(matching_listing(query,title,query,
                     "https://rrr.lt/autodalis/0281013294"),expected)
 
+    def test_descriptive_query_with_formatted_oem_labels(self):
+        from auto_parts_server import matching_listing
+        cases = [
+            ("Audi 4G0 941 005 F žibintas", "Audi 4G0941005F žibintas", True),
+            ("Audi 4G0941005F žibintas", "Audi 4G0-941-005-F žibintas", True),
+            ("Audi 4G0941005 žibintas", "Audi 4G0 941 005 F žibintas", False),
+            ("Audi 4G0 941 005 F žibintas", "Audi 4G0941005C žibintas", False),
+            ("Audi 4G0941005F žibintas", "Audi žibintas", False),
+            ("0 281 013 294 valdymo blokas", "Valdymo blokas 0281013294", True),
+            ("0281013294 valdymo blokas", "Valdymo blokas 0 281 013 294", True),
+            ("0281013294 valdymo blokas", "Valdymo blokas", False),
+            ("BMW 63 21 7 123 456 žibintas", "BMW žibintas 63217123456", True),
+            ("BMW 63217123456 žibintas", "BMW žibintas 63 21 7 123 457", False),
+        ]
+        for query, title, expected in cases:
+            with self.subTest(query=query,title=title):
+                url = "https://rrr.lt/autodalis/abc123-4g0941005f-0281013294"
+                self.assertEqual(matching_listing(query,title,query,url),expected)
+
     def test_exact_numeric_oem_and_primary_listing(self):
         from auto_parts_server import matching_listing
         cases = [
