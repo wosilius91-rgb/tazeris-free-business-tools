@@ -18,6 +18,52 @@ from PIL import Image
 
 @unittest.skipUnless(os.environ.get("AUTO_PARTS_TEST_DATABASE_URL"), "isolated test database not configured")
 class EndToEnd(unittest.TestCase):
+    def test_linked_listing_price_reversal_and_sale(self):
+        # Synthetic remote ID only: no connector and no live listing involved.
+        import auto_parts_storage as store
+        import auto_parts_publication as pub
+        url = os.environ["AUTO_PARTS_TEST_DATABASE_URL"]
+        parsed = urlparse(url)
+        self.assertIn(parsed.hostname, ("127.0.0.1", "localhost"))
+        self.assertEqual(parsed.path, "/auto_parts_test")
+        with patch.dict(os.environ, {"AUTO_PARTS_DATABASE_URL": url}):
+            store.initialize()
+            with store.connection() as conn:
+                pub.initialize(conn)
+                key = str(uuid.uuid4())
+                conn.execute("INSERT INTO auto_parts_inventory (id,payload) VALUES (%s,'{}'::jsonb)", (key,))
+                for platform in pub.PLATFORMS:
+                    pub.record_blocked(conn,key,platform,"publish",8500)
+                conn.execute("""INSERT INTO auto_parts_external_listings
+                    (inventory_id,platform,external_id,status,last_price_cents)
+                    VALUES (%s,'skelbiu_lt','synthetic-test-id','active',7000)""",(key,))
+                def sync(price):
+                    pub.refresh_unpublished_intents(conn,key,price)
+                    pub.record_price_update_intents(conn,key,price)
+                    return {(j["platform"],j["action"],j["price_cents"]):j["status"]
+                            for j in pub.listing_status(conn,key)["jobs"]}
+                jobs=sync(8500)
+                self.assertEqual(jobs["skelbiu_lt","publish",8500],"superseded")
+                self.assertEqual(jobs["skelbiu_lt","update",8500],"blocked")
+                jobs=sync(7500)
+                self.assertEqual(jobs["skelbiu_lt","update",8500],"superseded")
+                self.assertEqual(jobs["skelbiu_lt","update",7500],"blocked")
+                jobs=sync(8500)
+                self.assertEqual(jobs["skelbiu_lt","update",8500],"blocked")
+                self.assertEqual(jobs["skelbiu_lt","update",7500],"superseded")
+                jobs=sync(7000)
+                self.assertFalse(any(k[:2]==("skelbiu_lt","update") and v=="blocked"
+                                     for k,v in jobs.items()))
+                pub.cancel_unsent_intents(conn,key)
+                pub.record_sale_closures(conn,key)
+                pub.record_sale_closures(conn,key)
+                state=pub.listing_status(conn,key)
+                self.assertEqual(len([j for j in state["jobs"] if j["action"]=="close"]),1)
+                self.assertEqual(state["listings"][0]["status"],"active")
+                self.assertTrue(all(j["status"]=="cancelled" for j in state["jobs"]
+                                    if j["action"] in ("publish","update")))
+                conn.rollback()
+
     def test_inventory_cycle(self):
         from auto_parts_server import Handler, ThreadingHTTPServer
         import auto_parts_storage as store
