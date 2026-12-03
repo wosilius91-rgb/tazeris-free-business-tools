@@ -190,11 +190,19 @@ def matching_listing(q,title,body,url):
  if formatted is not None:return formatted
  q=compact_oem_labels(q)
  title_normalized=compact_oem_labels(title)
+ # A short number alone may be a price, year or listing ID rather than an OEM.
+ # Standalone mixed codes must occur as complete tokens in the listing title.
+ # The path and related snippets are not sufficient identity evidence.
+ single=q.strip()
+ if re.fullmatch(r'[a-z0-9]+',single) and any(c.isdigit() for c in single):
+  if len(single)<4 or (single.isdigit() and len(single)<7):return False
+  return bool(re.search(r'(?<![a-z0-9])'+re.escape(single)+r'(?![a-z0-9])',title_normalized))
  tokens=re.findall(r'[\w-]+',q.replace('mercedes-benz','mercedes'))
  # Short model and generation identifiers (A6, C7, E70, W212, Mk5) must
  # appear in the actual listing, not just in related recommendations.
  model_codes=[t for t in tokens if re.fullmatch(r'(?:[a-z][0-9]{1,3}|mk[0-9]{1,2})',t)]
  tokens=[t for t in tokens if len(t)>=3 and t not in model_codes]
+ if not tokens and not model_codes:return False
  identifiers=[t for t in tokens if (len(t)>=5 and any(c.isdigit() for c in t) and any(c.isalpha() for c in t)) or re.fullmatch(r'[0-9]{7,14}',t)]
  primary=search_text(title+' '+unquote(urlparse(url).path))
  if not matching_make(search_text(q),primary):return False
