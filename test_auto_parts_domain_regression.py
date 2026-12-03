@@ -23,6 +23,16 @@ class InventoryRulesTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate_valuation("42.50", "36.13", [sources[0], {"url": "http://example2.lt/2", "price": "45", "admin_confirmed": True}])
 
+    def test_rrr_locale_variants_identify_the_same_listing(self):
+        from auto_parts_domain import comparable_listing_key
+        lt = "https://rrr.lt/autodalis/abc123-radio"
+        en = "https://rrr.lt/en/used-part/ABC123-radio-cd"
+        self.assertEqual(comparable_listing_key(lt), comparable_listing_key(en))
+        with self.assertRaises(ValueError):
+            comparable_listing_key("https://rrr.lt/en/used-part/")
+        with self.assertRaises(ValueError):
+            comparable_listing_key("https://rrr.lt/en/used-part/abc123/extra")
+
     def test_sold_visibility_one_month(self):
         now = datetime(2026, 11, 22, tzinfo=timezone.utc)
         item = {"status": "sold", "sold_at": (now - timedelta(days=10)).isoformat()}
