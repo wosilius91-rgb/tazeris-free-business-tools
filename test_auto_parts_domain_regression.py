@@ -102,6 +102,28 @@ class ListingSearchRegressionTests(unittest.TestCase):
                 url = "https://rrr.lt/autodalis/abc123-4g0941005f-0281013294"
                 self.assertEqual(matching_listing(query,title,query,url),expected)
 
+    def test_standalone_label_candidates_require_identity_evidence(self):
+        from auto_parts_server import matching_listing
+        cases = [
+            ("1234", "Automobilio detalė 1234 €", False),
+            ("2007", "Automobilio detalė 2007", False),
+            ("A6", "Audi A6 žibintas", False),
+            ("AB12", "Detalė AB123", False),
+            ("AB12", "Detalė", False),
+            ("AB12", "Detalė AB12", True),
+            ("ABC123", "Detalė ABC1234", False),
+            ("ABC123", "Detalė ABC123", True),
+            ("1234567", "Detalė 1234567", True),
+            ("1234567", "Detalė", False),
+            ("!!!", "Detalė", False),
+            ("ab cd", "Detalė", False),
+            ("Audi A6 žibintas", "Audi A6 žibintas", True),
+        ]
+        for query, title, expected in cases:
+            with self.subTest(query=query,title=title):
+                self.assertEqual(matching_listing(query,title,query,
+                    "https://rrr.lt/autodalis/abc123-ab12-1234567"),expected)
+
     def test_exact_numeric_oem_and_primary_listing(self):
         from auto_parts_server import matching_listing
         cases = [
