@@ -1,0 +1,42 @@
+"""Client-side regression tests for valuation state and evidence keys."""
+import pathlib
+import re
+import shutil
+import subprocess
+import unittest
+
+ROOT=pathlib.Path(__file__).resolve().parent
+NODE=shutil.which("node")
+
+@unittest.skipUnless(NODE,"Node unavailable")
+class ValuationClientTests(unittest.TestCase):
+    def test_private_draft_refresh_and_source_keys(self):
+        html=(ROOT/"auto_parts.html").read_text(encoding="utf-8")
+        scripts=re.findall(r"<script(?:\s[^>]*)?>(.*?)</script>",html,re.S)
+        self.assertTrue(scripts)
+        for script in scripts:
+            run=subprocess.run([NODE,"--check"],input=script,capture_output=True,text=True,timeout=10)
+            self.assertEqual(run.returncode,0,run.stderr)
+        snippets=[]
+        for name in ("canApplyPhotoResult","comparableKey"):
+            m=re.search(r"^function "+name+r"\(.*?^\}",html,re.M|re.S)
+            self.assertIsNotNone(m)
+            snippets.append(m.group())
+        checks="""
+const assert=require('node:assert/strict');
+const waiting={id:'a',g:2,name:'',description:''};
+const current={...waiting,busy:false,activeSearch:null};
+const ready={id:'a',status:'ready'};
+assert.equal(canApplyPhotoResult(waiting,ready,current),true);
+assert.equal(canApplyPhotoResult(waiting,{...ready,status:'needs_review'},current),true);
+for(const changed of [{id:'b'},{g:3},{name:'OEM'},{description:'changed'},{busy:true},{activeSearch:{id:'a'}}]){
+  assert.equal(canApplyPhotoResult(waiting,ready,{...current,...changed}),false);
+}
+for(const status of ['pending','rejected','completed'])assert.equal(canApplyPhotoResult(waiting,{...ready,status},current),false);
+assert.equal(canApplyPhotoResult(waiting,{...ready,id:'b'},current),false);
+assert.equal(comparableKey('https://autoplius.lt/skelbimai/bmw-123.html'),comparableKey('https://m.autoplius.lt/skelbimai/bmw-123.html?utm_source=x'));
+assert.throws(()=>comparableKey('https://autoplius.lt/skelbimai/naudoti-automobiliai'));
+assert.equal(comparableKey('https://rrr.lt/autodalis/abc123-radio'),comparableKey('https://rrr.lt/en/used-part/ABC123-radio-cd'));
+"""
+        run=subprocess.run([NODE,"-"],input="\n".join(snippets)+"\n"+checks,capture_output=True,text=True,timeout=10)
+        self.assertEqual(run.returncode,0,run.stderr)

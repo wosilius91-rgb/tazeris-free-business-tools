@@ -314,6 +314,9 @@ class EndToEnd(unittest.TestCase):
                 self.assertEqual(reviewed["status"],"ready")
                 self.assertTrue(reviewed["draft"]["reviewed_by_admin"])
                 self.assertEqual(reviewed["draft"]["market"],100)
+                replay=post("/api/valuation-requests",dict(red_job,request_id=review_key),202)[0]
+                self.assertEqual(replay["status"],"ready")
+                self.assertEqual(replay["draft"],reviewed["draft"])
                 self.assertTrue(all(x["admin_confirmed"] for x in reviewed["draft"]["sources"]))
                 self.assertFalse(any(i["id"]==review_key for i in get("/api/items",200,True)["items"]))
                 self.assertFalse(any(i["id"]==review_key for i in get("/api/preview/items",200,True)["items"]))

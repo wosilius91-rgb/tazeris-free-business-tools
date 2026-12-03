@@ -70,7 +70,7 @@ def enqueue_details(key, photos, hint=""):
                     queued_at=datetime.now(timezone.utc).timestamp())
     query="""SELECT photos,CASE WHEN rejected_at IS NOT NULL THEN 'rejected'
         WHEN status='needs_review' AND draft_payload IS NOT NULL THEN 'ready'
-        ELSE status END,identity_payload,search_payload - 'token',label_payload
+        ELSE status END,identity_payload,search_payload - 'token',label_payload,draft_payload
         FROM auto_parts_valuation_queue WHERE id=%s"""
     def response(row):
         if row[0]!=photos: raise store.InventoryConflict("Different photos for same request")
@@ -79,6 +79,7 @@ def enqueue_details(key, photos, hint=""):
             if row[2] is not None: result["identity"]=row[2]
             if row[3] is not None: result["search"]=row[3]
             if row[4] is not None: result["labels"]=row[4]
+            if row[1]=="ready" and row[5] is not None: result["draft"]=row[5]
         return result
     with store.connection() as conn:
         initialize(conn)

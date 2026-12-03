@@ -103,7 +103,7 @@ function clearAdminView(invalidateCatalog=true){admin=false;sessionGeneration++;
 el('sharedLogout').onclick=async()=>{try{await api('logout',{});clearAdminView();await refresh()}catch(e){msg(e.message)}};
 
 let sharedPhotos=[], sharedQuote=null, autoDescription='', uploadGeneration=0, searchGeneration=0, commitBusy=false, submissionId=null, uploadAttemptId=null;
-let requestGeneration=0,requestPollTimer=null,pendingRequestIds=new Set(),knownRequestStates=null,activeSearch=null;
+let requestGeneration=0,requestPollTimer=null,pendingRequestIds=new Set(),knownRequestStates=null,activeSearch=null,waitingPhotoDraft=null;
 function catalogChanged(previous, requests) {
   if(previous===null)return false;
   const next=new Map(requests.map(job=>[job.id,job.status]));
@@ -116,6 +116,13 @@ function scheduleRequestPoll(){
   stopRequestPoll();
   if(admin&&!document.hidden)requestPollTimer=setTimeout(()=>void refreshRequests(),pendingRequestIds.size?5000:30000);
 }
+// Refresh the current photo-only draft when the reserve worker finishes, without
+// replacing a locally edited form or switching away from another draft.
+function canApplyPhotoResult(waiting,job,current){
+  return !!(waiting&&job&&job.id===waiting.id&&current.id===waiting.id&&
+    current.g===waiting.g&&current.name===waiting.name&&current.description===waiting.description&&
+    !current.busy&&!current.activeSearch&&['ready','needs_review'].includes(job.status));
+}
 function openDraft(job, hint=''){
   resetUpload();el('sharedPhoto').value='';
   submissionId=job.id;sharedPhotos=job.photos;el('sharedUploadStatus').dataset.photo=job.photo;
@@ -127,6 +134,11 @@ function openDraft(job, hint=''){
   el('sharedName').value=identity.name||'';
   el('sharedDescription').value=identity.description||'';
   suggestLithuanianDescription();
+  if(job.status==='pending'&&!identity.name){
+    waitingPhotoDraft={id:job.id,g:searchGeneration,name:el('sharedName').value,description:el('sharedDescription').value};
+  }
+  if(job.status==='needs_review'&&job.note)el('sharedUploadStatus').textContent='Reikia patikslinimo: '+job.note;
+  if(job.status==='ready')el('sharedUploadStatus').textContent='Privatus vertinimas parengtas. Peržiūrėkite ir patvirtinkite prieš įrašydami į sandėlį.';
   if(!identity.name&&job.labels)renderLabelCodes(job.labels.codes||[],()=>admin&&submissionId===job.id,job.labels.state==='failed'?'Serverio etikečių skaitymas nepavyko.':'');
   if(job.status==='ready'&&job.draft?.reviewed_by_admin===true&&job.draft.name===el('sharedName').value.trim()){
     const d=job.draft,g=searchGeneration,session=sessionGeneration;
@@ -156,6 +168,15 @@ async function refreshRequests(){
     const completed=catalogChanged(knownRequestStates,requests);
     knownRequestStates=new Map(requests.map(job=>[job.id,job.status]));
     pendingRequestIds=new Set(requests.filter(job=>job.status==='pending'||job.search?.state==='queued'||job.search?.state==='evaluating').map(job=>job.id));
+    const waiting=waitingPhotoDraft;
+    if(waiting){
+      const job=requests.find(j=>j.id===waiting.id);
+      const current={id:submissionId,g:searchGeneration,name:el('sharedName').value,description:el('sharedDescription').value,
+        busy:commitBusy||el('sharedUpload').disabled||el('sharedFind').disabled||el('sharedDraftSave').disabled,activeSearch};
+      if(canApplyPhotoResult(waiting,job,current))openDraft(job);
+      else if(current.id!==waiting.id||current.g!==waiting.g||current.name!==waiting.name||current.description!==waiting.description||
+        (job&&['completed','rejected'].includes(job.status)))waitingPhotoDraft=null;
+    }
     const a=activeSearch;
     if(a&&admin&&a.session===sessionGeneration&&a.g===searchGeneration&&a.id===submissionId&&a.name===el('sharedName').value.trim()){
       const job=requests.find(j=>j.id===a.id),d=job?.search;
@@ -205,6 +226,7 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden)stopRequest
 function clearQuote(){
   searchGeneration++;
   activeSearch=null;
+  waitingPhotoDraft=null;
   sharedQuote=null;
   el('sharedCommit').disabled=true;
   el('sharedEvidence').replaceChildren();
@@ -349,7 +371,7 @@ el('sharedUpload').onclick=async()=>{
     }
     const queued=await api('valuation-requests',{request_id:requestId,photo:paths[0],photos:paths,hint});
     if(g!==uploadGeneration)return;
-    if(queued.status==='pending'||queued.status==='needs_review'){
+    if(['pending','needs_review','ready'].includes(queued.status)){
       openDraft({...queued,id:requestId,photo:paths[0],photos:paths},hint);
       el('sharedHint').value='';
       el('sharedValuation').scrollIntoView({block:'start'});
@@ -379,6 +401,11 @@ function comparableKey(value){
     const m=u.pathname.match(/^\/(?:autodalis|en\/used-part)\/([a-z0-9]+)(?:-[^/]+)?\/?$/i);
     if(!m)throw Error('Reikalinga konkreti RRR detalės nuoroda.');
     return JSON.stringify([host,m[1].toLowerCase()]);
+  }
+  if(host==='autoplius.lt'||host==='m.autoplius.lt'){
+    const m=u.pathname.match(/^\/skelbimai\/[^/]+-(\d+)\.html\/?$/i);
+    if(!m)throw Error('Reikalinga konkreti Autoplius.lt skelbimo nuoroda.');
+    return JSON.stringify(['autoplius.lt',m[1]]);
   }
   if(host==='skelbiu.lt'){
     const m=u.pathname.match(/^\/skelbimai\/[^/]+-(\d+)\.html\/?$/i);
