@@ -257,6 +257,7 @@ def deployment_smoke_check(port):
   ('anonymous_website','/svetaine','GET',origin,401,lambda v:True),
   ('anonymous_website_catalogue','/svetaine/dalys','GET',origin,401,lambda v:True),
   ('anonymous_preview_catalogue','/api/preview/items','GET',origin,401,lambda v:True),
+  ('anonymous_preview_config','/api/preview/config','GET',origin,401,lambda v:True),
   ('anonymous_draft_edit','/api/valuation-requests/00000000-0000-4000-8000-000000000000/identity','POST',origin,401,lambda v:True),
   ('anonymous_draft_search','/api/valuation-requests/00000000-0000-4000-8000-000000000000/search','POST',origin,401,lambda v:True),
   ('anonymous_draft_reject','/api/valuation-requests/00000000-0000-4000-8000-000000000000/reject','POST',origin,401,lambda v:True),

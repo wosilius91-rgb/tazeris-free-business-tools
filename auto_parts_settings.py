@@ -5,7 +5,7 @@ import auto_parts_storage as store
 import json
 import re
 
-DEFAULTS={"name":"AUTOVALTA","phone":"","territory":"","purchase_budget_cents":100000,
+DEFAULTS={"name":"AUTOVALTA","phone":"","territory":"","purchase_budget_cents":100000,"transport_details":"",
           "services":{"buy":True,"transport":False,"parts":True}}
 SERVICES=frozenset(DEFAULTS["services"])
 
@@ -15,7 +15,8 @@ def clean_text(value,limit):
     return value.strip()
 
 def validate(data):
-    if not isinstance(data,dict) or set(data)!={"name","phone","territory","purchase_budget","services","revision"}:
+    required={"name","phone","territory","purchase_budget","services","revision"}
+    if not isinstance(data,dict) or not required.issubset(data) or set(data)-required-{"transport_details"}:
         raise ValueError("Invalid configuration fields")
     name=clean_text(data["name"],80)
     if not name: raise ValueError("Name required")
@@ -28,8 +29,11 @@ def validate(data):
     if type(data["purchase_budget"]) is bool: raise ValueError("Invalid budget")
     budget=money(data["purchase_budget"])
     if type(data["revision"]) is not int or data["revision"]<0: raise ValueError("Invalid revision")
-    return {"name":name,"phone":phone,"territory":clean_text(data["territory"],300),
+    result={"name":name,"phone":phone,"territory":clean_text(data["territory"],300),
             "purchase_budget_cents":budget,"services":dict(services)}
+    if "transport_details" in data:
+        result["transport_details"]=clean_text(data["transport_details"],500)
+    return result
 
 def initialize(conn):
     conn.execute("""CREATE TABLE IF NOT EXISTS auto_parts_business_settings (
@@ -42,7 +46,7 @@ def read():
         initialize(conn)
         row=conn.execute("SELECT payload,revision FROM auto_parts_business_settings WHERE singleton").fetchone()
         payload,revision=row if row else (deepcopy(DEFAULTS),0)
-        return dict(payload,revision=revision,public_launch=False,external_advertising=False)
+        return dict({**deepcopy(DEFAULTS),**payload},revision=revision,public_launch=False,external_advertising=False)
 
 def save(data):
     payload=validate(data)
@@ -51,11 +55,11 @@ def save(data):
         initialize(conn)
         if expected==0:
             row=conn.execute("""INSERT INTO auto_parts_business_settings (singleton,payload,revision)
-                VALUES (true,%s::jsonb,1) ON CONFLICT DO NOTHING RETURNING revision""",
-                (json.dumps(payload),)).fetchone()
+                VALUES (true,%s::jsonb,1) ON CONFLICT DO NOTHING RETURNING payload,revision""",
+                (json.dumps({**deepcopy(DEFAULTS),**payload}),)).fetchone()
         else:
-            row=conn.execute("""UPDATE auto_parts_business_settings SET payload=%s::jsonb,
-                revision=revision+1,updated_at=now() WHERE singleton AND revision=%s RETURNING revision""",
+            row=conn.execute("""UPDATE auto_parts_business_settings SET payload=payload || %s::jsonb,
+                revision=revision+1,updated_at=now() WHERE singleton AND revision=%s RETURNING payload,revision""",
                 (json.dumps(payload),expected)).fetchone()
         if row is None: raise store.InventoryConflict("Stale settings")
-        return dict(payload,revision=row[0],public_launch=False,external_advertising=False)
+        return dict({**deepcopy(DEFAULTS),**row[0]},revision=row[1],public_launch=False,external_advertising=False)

@@ -110,6 +110,13 @@ def handle(h):
     try:
         if h.command=="GET":
             if path=="/api/session": reply(h,200,{"admin":admin(h)})
+            elif path=="/api/preview/config":
+                if not admin(h):
+                    reply(h,401,{"error":"Unauthorized"})
+                else:
+                    import auto_parts_settings as settings
+                    config=settings.read()
+                    reply(h,200,{key:config[key] for key in ("phone","territory","transport_details","services")})
             elif path=="/api/preview/items":
                 if not admin(h):
                     reply(h,401,{"error":"Unauthorized"})

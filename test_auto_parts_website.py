@@ -110,6 +110,14 @@ async function run(){
   check($('modal').open&&$('modalBody').textContent.includes('+370 600 00000'),'Demo number modal');
   check(!d.querySelector('a[href^="tel:"]'),'No accidental call');
   $('close').click();check(!$('modal').open,'Close modal');
+  await until(()=>$('serviceTerritory').textContent.includes('Testinė teritorija'));
+  check($('transportDetails').textContent.includes('Testinis tralo aprašymas'),'Private transport information connected');
+  w.__config.phone='+37060000001';await w.loadPreviewConfig();
+  check(d.querySelector('.headerphone').textContent==='+37060000001','Configured private phone updated');
+  check(d.querySelector('[data-phone-text]').textContent==='+37060000001','Same phone in contacts');
+  d.querySelector('.headerphone').click();
+  check($('modalBody').textContent.includes('+37060000001')&&!d.querySelector('a[href^="tel:"]'),'Configured phone still not a live call');
+  $('close').click();
   nav('parts');$('search').value='';$('search').dispatchEvent(new w.Event('input'));
   $('kind').value='car';$('kind').dispatchEvent(new w.Event('change'));
   check($('cards').querySelectorAll('article').length===2,'Car filter');
@@ -158,12 +166,13 @@ class WebsiteTests(unittest.TestCase):
     def test_customer_website_in_browser(self):
         source=(ROOT/"auto_parts_preview.html").read_text(encoding="utf-8")
         mock="""<script>
-window.__requests=0;window.__unexpected=0;window.__errors=[];
+window.__requests=0;window.__unexpected=0;window.__errors=[];window.__config={phone:'',territory:'Testinė teritorija',transport_details:'Testinis tralo aprašymas'};
 window.addEventListener('error',e=>{if(e.message)window.__errors.push(e.message)});
 window.addEventListener('unhandledrejection',e=>window.__errors.push(String(e.reason)));
 window.fetch=async (url,options={})=>{
  if(url==='/api/preview/items'&&(!options.method||options.method==='GET')){
  window.__requests++;return new Response(JSON.stringify(FIXTURE),{status:200,headers:{'Content-Type':'application/json'}})}
+ if(url==='/api/preview/config'&&(!options.method||options.method==='GET'))return new Response(JSON.stringify(window.__config),{status:200,headers:{'Content-Type':'application/json'}});
  window.__unexpected++;throw Error('Unexpected request '+url);
 };
 </script>""".replace("FIXTURE",json.dumps(FIXTURE,ensure_ascii=False))
