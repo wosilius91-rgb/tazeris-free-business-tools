@@ -270,8 +270,10 @@ def handle(h):
                 import auto_parts_valuation_queue as queue
                 data=body(h)
                 photos=photo_paths(data)
-                status=queue.enqueue(data["request_id"],photos)
-                reply(h,202,{"id":data["request_id"],"status":status})
+                result=queue.enqueue_details(data["request_id"],photos,data.get("hint",""))
+                if result.get("search",{}).get("state") in ("queued","evaluating"):
+                    h.wake_search_worker()
+                reply(h,202,dict(result,id=data["request_id"]))
             elif re.fullmatch(r"/api/valuation-requests/[0-9a-f-]{36}/search",path):
                 import auto_parts_valuation_queue as queue
                 data=body(h)

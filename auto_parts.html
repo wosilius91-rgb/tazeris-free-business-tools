@@ -298,6 +298,7 @@ el('sharedUpload').onclick=async()=>{
   const files=Array.from(el('sharedPhoto').files),b=el('sharedUpload');
   if(!files.length||b.disabled||commitBusy)return;
   const hint=el('sharedHint').value.trim();
+  if(hint&&hint.length<3){el('sharedUploadStatus').textContent='Įrašykite bent 3 pavadinimo ar OEM simbolius arba palikite lauką tuščią.';return;}
   const requestId=uploadAttemptId||crypto.randomUUID();
   resetUpload();submissionId=requestId;uploadAttemptId=requestId;
   const g=uploadGeneration;
@@ -327,14 +328,16 @@ el('sharedUpload').onclick=async()=>{
     for(const path of paths.slice(1)){
       const im=document.createElement('img');im.src=path;im.alt='Papildoma detalės nuotrauka';im.style.maxWidth='100px';im.style.margin='4px';el('sharedExtraPreview').append(im);
     }
-    const queued=await api('valuation-requests',{request_id:requestId,photo:paths[0],photos:paths});
+    const queued=await api('valuation-requests',{request_id:requestId,photo:paths[0],photos:paths,hint});
     if(g!==uploadGeneration)return;
     if(queued.status==='pending'||queued.status==='needs_review'){
-      openDraft({id:requestId,photo:paths[0],photos:paths,status:queued.status},hint);
+      openDraft({...queued,id:requestId,photo:paths[0],photos:paths},hint);
       el('sharedHint').value='';
       el('sharedValuation').scrollIntoView({block:'start'});
-      if(hint)void el('sharedFind').onclick();
-      else void offerLabelCodes(scanFiles,uploadGeneration,requestId);
+      // A known model/OEM search is already saved server-side and will
+      // complete even if the browser closes before receiving this response.
+      if(hint&&!queued.search)void el('sharedFind').onclick();
+      else if(!hint&&!queued.identity)void offerLabelCodes(scanFiles,uploadGeneration,requestId);
     }else{
       resetUpload();el('sharedPhoto').value='';el('sharedHint').value='';
       el('sharedUploadStatus').textContent='Nuotraukos išsaugotos. Peržiūrėkite juodraščio būseną.';

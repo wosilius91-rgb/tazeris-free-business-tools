@@ -49,14 +49,38 @@ def preview(data):
                 return base64.b64encode(out.getvalue()).decode("ascii")
     raise ValueError("Preview too large")
 
-def enqueue(key, photos):
+def enqueue_details(key, photos, hint=""):
+    """Save photos and a known identity's search atomically, before HTTP acknowledgement.
+    The hint is supplied by the administrator, not inferred from the image.
+    Replaying the upload cannot restart or overwrite an existing draft.
+    """
     key=request_id(key)
+    if not isinstance(hint,str) or len(hint.strip())>200:
+        raise ValueError("Invalid name")
+    hint=hint.strip()
+    if hint and len(hint)<3:
+        raise ValueError("Search query too short")
+    identity={"name":hint,"description":""} if hint else None
+    search=None
+    if identity:
+        from datetime import datetime, timezone
+        search=dict(state="queued",name=hint,search_id=str(uuid.uuid4()),
+                    queued_at=datetime.now(timezone.utc).timestamp())
+    query="""SELECT photos,CASE WHEN rejected_at IS NOT NULL THEN 'rejected'
+        WHEN status='needs_review' AND draft_payload IS NOT NULL THEN 'ready'
+        ELSE status END,identity_payload,search_payload - 'token'
+        FROM auto_parts_valuation_queue WHERE id=%s"""
+    def response(row):
+        if row[0]!=photos: raise store.InventoryConflict("Different photos for same request")
+        result=dict(status=row[1])
+        if row[1] not in ("completed","rejected"):
+            if row[2] is not None: result["identity"]=row[2]
+            if row[3] is not None: result["search"]=row[3]
+        return result
     with store.connection() as conn:
         initialize(conn)
-        existing=conn.execute("SELECT photos,CASE WHEN rejected_at IS NOT NULL THEN 'rejected' WHEN status='needs_review' AND draft_payload IS NOT NULL THEN 'ready' ELSE status END FROM auto_parts_valuation_queue WHERE id=%s",(key,)).fetchone()
-        if existing:
-            if existing[0]!=photos: raise store.InventoryConflict("Different photos for same request")
-            return existing[1]
+        existing=conn.execute(query,(key,)).fetchone()
+        if existing: return response(existing)
     previews=[]
     for path in photos:
         photo=store.get_image(path.rsplit("/",1)[1])
@@ -64,12 +88,18 @@ def enqueue(key, photos):
         previews.append(preview(photo[1]))
     with store.connection() as conn:
         initialize(conn)
-        conn.execute("""INSERT INTO auto_parts_valuation_queue(id,photos,previews)
-            VALUES (%s,%s::jsonb,%s::jsonb) ON CONFLICT(id) DO NOTHING""",
-            (key,json.dumps(photos),json.dumps(previews)))
-        row=conn.execute("SELECT photos,CASE WHEN rejected_at IS NOT NULL THEN 'rejected' WHEN status='needs_review' AND draft_payload IS NOT NULL THEN 'ready' ELSE status END FROM auto_parts_valuation_queue WHERE id=%s",(key,)).fetchone()
-        if row[0]!=photos: raise store.InventoryConflict("Different photos for same request")
-        return row[1]
+        conn.execute("""INSERT INTO auto_parts_valuation_queue
+            (id,photos,previews,status,identity_payload,search_payload)
+            VALUES (%s,%s::jsonb,%s::jsonb,%s,%s::jsonb,%s::jsonb)
+            ON CONFLICT(id) DO NOTHING""",
+            (key,json.dumps(photos),json.dumps(previews),
+             "needs_review" if identity else "pending",
+             json.dumps(identity,ensure_ascii=False) if identity else None,
+             json.dumps(search,ensure_ascii=False) if search else None))
+        return response(conn.execute(query,(key,)).fetchone())
+
+def enqueue(key, photos):
+    return enqueue_details(key,photos)["status"]
 
 def list_requests():
     with store.connection() as conn:

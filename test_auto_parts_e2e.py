@@ -327,6 +327,26 @@ class EndToEnd(unittest.TestCase):
                 post("/api/valuation-requests/"+async_key+"/identity",dict(identity,name="Naujas OEM"),200)
                 self.assertIsNone(queue.claim_async_search())
                 self.assertFalse(queue.apply_one(dict(result,id=async_key)))
+                # The upload itself queues the known-identity search, even
+                # when the browser disappears before a second HTTP request.
+                hinted_key=str(uuid.uuid4())
+                hinted={"request_id":hinted_key,"photo":other,"photos":[other],"hint":identity["name"]}
+                post("/api/valuation-requests",hinted,401,False)
+                initial=post("/api/valuation-requests",hinted,202)[0]
+                self.assertEqual(initial["status"],"needs_review")
+                self.assertEqual(initial["identity"]["name"],identity["name"])
+                self.assertEqual(initial["search"]["state"],"queued")
+                self.assertNotIn("token",initial["search"])
+                repeated=post("/api/valuation-requests",dict(hinted,hint="Kitas modelis"),202)[0]
+                self.assertEqual(repeated["search"]["search_id"],initial["search"]["search_id"])
+                self.assertEqual(repeated["identity"],initial["identity"])
+                self.assertFalse(any(i["id"]==hinted_key for i in get("/api/preview/items",200,True)["items"]))
+                self.assertTrue(queue.process_async_search(lambda name:(200,fixture)))
+                finished=next(j for j in get("/api/valuation-requests",200,True)["requests"] if j["id"]==hinted_key)
+                self.assertEqual(finished["search"]["state"],"needs_review")
+                self.assertEqual(finished["search"]["search_id"],initial["search"]["search_id"])
+                self.assertEqual(call(other)[0],404)
+                self.assertFalse(queue.apply_one(dict(result,id=hinted_key)))
                 # A long history must not hide an older unresolved valuation.
                 old_pending=str(uuid.uuid4())
                 with store.connection() as conn:
