@@ -151,6 +151,8 @@ class Handler(BaseHTTPRequestHandler):
   p=urlparse(self.path)
   if p.path=='/':
    with open('auto_parts.html','rb') as f:self.send(200,f.read(),'text/html; charset=utf-8')
+  elif p.path=='/autovalta-logo.png':
+   with open(os.path.join(os.path.dirname(__file__),'autovalta-logo.png'),'rb') as f:self.send(200,f.read(),'image/png')
   elif p.path=='/auto-parts-workshop.webp':
    with open(os.path.join(os.path.dirname(__file__),'auto-parts-workshop.webp'),'rb') as f:
     self.send(200,f.read(),'image/webp')
