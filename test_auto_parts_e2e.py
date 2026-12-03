@@ -213,6 +213,47 @@ class EndToEnd(unittest.TestCase):
                 get("/api/items/"+reject_key+"/publications",404,True)
                 self.assertEqual(call(other)[0],404)
                 post("/api/valuation-requests/"+manual_key+"/reject",{},409)
+                # Event-driven search is durable and never approves a draft.
+                async_key=str(uuid.uuid4())
+                post("/api/valuation-requests",{"request_id":async_key,"photo":other,"photos":[other]},202)
+                async_path="/api/valuation-requests/"+async_key+"/search"
+                request=dict(identity,**{"async":True})
+                post(async_path,request,401,False)
+                accepted=post(async_path,request,202)[0]
+                self.assertEqual(post(async_path,request,202)[0]["search_id"],accepted["search_id"])
+                entry=next(j for j in get("/api/valuation-requests",200,True)["requests"] if j["id"]==async_key)
+                self.assertEqual(entry["search"]["state"],"queued")
+                self.assertNotIn("token",entry["search"])
+                claim=queue.claim_async_search()
+                self.assertEqual(claim[:2],(async_key,identity["name"]))
+                self.assertIsNone(queue.claim_async_search())
+                # Simulate a crash after a lease was claimed.
+                with store.connection() as conn:
+                    conn.execute("""UPDATE auto_parts_valuation_queue SET
+                        search_payload=jsonb_set(search_payload,'{started_at}','0'::jsonb)
+                        WHERE id=%s""",(async_key,))
+                replacement=queue.claim_async_search()
+                self.assertEqual(replacement[:2],claim[:2])
+                self.assertNotEqual(replacement[2],claim[2])
+                self.assertFalse(queue.finish_search(async_key,claim[2],200,fixture))
+                self.assertTrue(queue.finish_search(async_key,replacement[2],200,fixture))
+                entry=next(j for j in get("/api/valuation-requests",200,True)["requests"] if j["id"]==async_key)
+                self.assertEqual(entry["search"]["search_id"],accepted["search_id"])
+                self.assertEqual(entry["search"]["prices"],fixture["prices"])
+                self.assertEqual(entry["search"]["state"],"needs_review")
+                self.assertNotIn("token",entry["search"])
+                self.assertFalse(any(i["id"]==async_key for i in get("/api/preview/items",200,True)["items"]))
+                self.assertFalse(any(i["id"]==async_key for i in get("/api/items",200)["items"]))
+                self.assertEqual(call(other)[0],404)
+                accepted=post(async_path,request,202)[0]
+                self.assertTrue(queue.process_async_search(lambda name:(200,fixture)))
+                entry=next(j for j in get("/api/valuation-requests",200,True)["requests"] if j["id"]==async_key)
+                self.assertEqual(entry["search"]["state"],"needs_review")
+                self.assertEqual(entry["search"]["search_id"],accepted["search_id"])
+                post(async_path,request,202)
+                post("/api/valuation-requests/"+async_key+"/identity",dict(identity,name="Naujas OEM"),200)
+                self.assertIsNone(queue.claim_async_search())
+                self.assertFalse(queue.apply_one(dict(result,id=async_key)))
                 # A long history must not hide an older unresolved valuation.
                 old_pending=str(uuid.uuid4())
                 with store.connection() as conn:

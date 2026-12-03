@@ -247,6 +247,14 @@ def handle(h):
                 data=body(h)
                 key=path.split("/")[3]
                 name=data["name"]
+                if data.get("async") is True:
+                    search_id=queue.enqueue_search(key,name,data.get("description",""))
+                    if search_id is None:
+                        reply(h,404,{"error":"Not found"})
+                    else:
+                        h.wake_search_worker()
+                        reply(h,202,{"search_id":search_id,"state":"queued"})
+                    return True
                 token=queue.begin_search(key,name,data.get("description",""))
                 if token is None:
                     reply(h,404,{"error":"Not found"})

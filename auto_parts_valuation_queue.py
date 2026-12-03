@@ -112,8 +112,10 @@ def edit_identity(key, name, description):
             raise store.InventoryConflict("Draft is no longer editable")
         conn.execute("""UPDATE auto_parts_valuation_queue SET
             search_payload=CASE WHEN identity_payload->>'name'=%s THEN search_payload ELSE NULL END,
+            draft_payload=CASE WHEN draft_payload->>'name'=%s THEN draft_payload ELSE NULL END,
+            status='needs_review',note=NULL,
             identity_payload=%s::jsonb, updated_at=now() WHERE id=%s""",
-            (identity["name"],json.dumps(identity,ensure_ascii=False),key))
+            (identity["name"],identity["name"],json.dumps(identity,ensure_ascii=False),key))
     return True
 
 def begin_search(key, name, description):
@@ -145,6 +147,75 @@ def begin_search(key, name, description):
             WHERE id=%s""",(json.dumps(identity,ensure_ascii=False),json.dumps(claim),key))
     return token
 
+def enqueue_search(key, name, description):
+    """Persist a private price job before acknowledging an HTTP request."""
+    key=request_id(key)
+    if not isinstance(name,str) or not 3<=len(name.strip())<=200:
+        raise ValueError("Invalid name")
+    if not isinstance(description,str) or len(description.strip())>10000:
+        raise ValueError("Invalid description")
+    identity=dict(name=name.strip(),description=description.strip())
+    from datetime import datetime, timezone
+    now=datetime.now(timezone.utc).timestamp()
+    with store.connection() as conn:
+        initialize(conn)
+        row=conn.execute("""SELECT status,rejected_at,search_payload FROM auto_parts_valuation_queue
+            WHERE id=%s FOR UPDATE""",(key,)).fetchone()
+        if not row: return None
+        if row[0]=="completed" or row[1] is not None or conn.execute(
+            "SELECT 1 FROM auto_parts_inventory WHERE id=%s",(key,)).fetchone():
+            raise store.InventoryConflict("Draft is no longer editable")
+        prior=row[2] or {}
+        if prior.get("name")==identity["name"]:
+            if prior.get("search_id") and prior.get("state") in ("queued","evaluating"):
+                conn.execute("UPDATE auto_parts_valuation_queue SET identity_payload=%s::jsonb WHERE id=%s",
+                    (json.dumps(identity,ensure_ascii=False),key))
+                return prior["search_id"]
+            if prior.get("state")=="evaluating" and now-prior.get("started_at",0)<120:
+                raise store.InventoryConflict("Search already running")
+        search_id=str(uuid.uuid4())
+        payload=dict(state="queued",name=identity["name"],search_id=search_id,queued_at=now)
+        conn.execute("""UPDATE auto_parts_valuation_queue SET status='needs_review',note=NULL,
+            draft_payload=CASE WHEN draft_payload->>'name'=%s THEN draft_payload ELSE NULL END,
+            identity_payload=%s::jsonb,search_payload=%s::jsonb,updated_at=now() WHERE id=%s""",
+            (identity["name"],json.dumps(identity,ensure_ascii=False),json.dumps(payload,ensure_ascii=False),key))
+    return search_id
+
+def claim_async_search():
+    """Lease one queued or interrupted search, fenced against stale writes."""
+    from datetime import datetime, timezone
+    now=datetime.now(timezone.utc).timestamp()
+    with store.connection() as conn:
+        initialize(conn)
+        row=conn.execute("""SELECT id,search_payload FROM auto_parts_valuation_queue
+            WHERE status='needs_review' AND rejected_at IS NULL
+              AND search_payload ? 'search_id'
+              AND (search_payload->>'state'='queued' OR
+                (search_payload->>'state'='evaluating' AND
+                 (search_payload->>'started_at')::double precision <= %s))
+              AND NOT EXISTS (SELECT 1 FROM auto_parts_inventory i WHERE i.id=auto_parts_valuation_queue.id)
+            ORDER BY (search_payload->>'queued_at')::double precision ASC,id
+            LIMIT 1 FOR UPDATE SKIP LOCKED""",(now-180,)).fetchone()
+        if not row: return None
+        key,payload=row
+        token=str(uuid.uuid4())
+        payload.update(state="evaluating",token=token,started_at=now)
+        conn.execute("""UPDATE auto_parts_valuation_queue SET search_payload=%s::jsonb,
+            updated_at=now() WHERE id=%s""",(json.dumps(payload,ensure_ascii=False),key))
+        return str(key),payload["name"],token
+
+def process_async_search(lookup):
+    job=claim_async_search()
+    if job is None: return False
+    key,name,token=job
+    try:
+        status,result=lookup(name)
+        if not isinstance(result,dict): raise ValueError("Invalid search result")
+    except Exception:
+        status,result=503,{"error":"Paieška laikinai nepasiekiama","prices":[],"candidates":[]}
+    finish_search(key,token,status,result)
+    return True
+
 def finish_search(key, token, status, result):
     from datetime import datetime, timezone
     key=request_id(key)
@@ -159,6 +230,8 @@ def finish_search(key, token, status, result):
             name=previous["name"],finished_at=datetime.now(timezone.utc).timestamp(),
             prices=result.get("prices",[])[:60],candidates=result.get("candidates",[])[:40],
             notice=result.get("notice",""),error=result.get("error",""))
+        if previous.get("search_id"):
+            saved["search_id"]=previous["search_id"]
         conn.execute("""UPDATE auto_parts_valuation_queue SET search_payload=%s::jsonb,
             updated_at=now() WHERE id=%s""",(json.dumps(saved,ensure_ascii=False),key))
     return True

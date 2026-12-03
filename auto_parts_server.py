@@ -166,7 +166,22 @@ def price_results(q):
   return 200,{'prices':out,'candidates':candidates,'verification':'unverified_search_snippets','notice':'Kainos rastos Lietuvos svetainių paieškos ištraukose; originalūs skelbimai nepatikrinti. Nevertinti kaip patvirtintų rinkos kainų.'}
  except Exception:return 503,{'error':'Paieška laikinai nepasiekiama','prices':[],'candidates':[]}
 
+# Wake immediately on a submitted request; recover expired claims after restart.
+from threading import Event
+_search_wake=Event()
+def run_private_search_worker():
+ import logging
+ from auto_parts_valuation_queue import process_async_search
+ while True:
+  try:
+   if process_async_search(price_results):continue
+  except Exception as exc:
+   logging.warning("AUTOVALTA private search worker: %s",type(exc).__name__)
+  _search_wake.wait(30)
+  _search_wake.clear()
+
 class Handler(BaseHTTPRequestHandler):
+ def wake_search_worker(self):_search_wake.set()
  def price_results(self,q):return price_results(q)
  def send(self,status,data,kind):
   self.send_response(status);self.send_header('Content-Type',kind);self.send_header('Cache-Control','no-store');self.send_header('X-Content-Type-Options','nosniff');self.send_header('Content-Length',str(len(data)));self.end_headers();self.wfile.write(data)
@@ -302,6 +317,7 @@ if __name__=='__main__':
  from threading import Thread
  apply_worker_results()
  server=ThreadingHTTPServer(('0.0.0.0',int(os.getenv('PORT','10000'))),Handler)
+ Thread(target=run_private_search_worker,daemon=True).start()
  if os.getenv('RENDER')=='true':
   Thread(target=deployment_smoke_check,args=(server.server_port,),daemon=True).start()
  server.serve_forever()
