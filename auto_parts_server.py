@@ -185,7 +185,58 @@ class Handler(BaseHTTPRequestHandler):
     self.send(200,json.dumps({'prices':out,'candidates':candidates,'verification':'unverified_search_snippets','notice':'Kainos rastos Lietuvos svetainių paieškos ištraukose; originalūs skelbimai nepatikrinti. Nevertinti kaip patvirtintų rinkos kainų.'}).encode(),'application/json')
    except Exception:self.send(503,b'{"error":"Paieska laikinai nepasiekiama","prices":[]}','application/json')
   else:self.send(404,b'Not found','text/plain')
+def deployment_smoke_check(port):
+ # Exercise the actual deployed HTTP handler without creating inventory,
+ # registering credentials, consuming login attempts or logging secrets.
+ import logging
+ from urllib.request import Request, urlopen
+ from urllib.error import HTTPError
+ origin='https://tazeris-auto-parts.onrender.com'
+ def request(path, method='GET', request_origin=origin):
+  headers={'Origin':request_origin,'Content-Type':'application/json'}
+  req=Request(f'http://127.0.0.1:{port}'+path,headers=headers,
+              data=b'{}' if method=='POST' else None,method=method)
+  try:
+   with urlopen(req,timeout=10) as response:
+    return response.status,json.loads(response.read())
+  except HTTPError as exc:
+   return exc.code,None
+ checks=(
+  ('passkey_options','/api/passkey/login/options','POST',origin,200,
+   lambda v:isinstance(v,dict) and isinstance(v.get('token'),str)
+       and isinstance(v.get('options'),dict)
+       and isinstance(v['options'].get('challenge'),str)
+       and v['options'].get('rpId')=='tazeris-auto-parts.onrender.com'
+       and v['options'].get('userVerification')=='required'),
+  ('anonymous_session','/api/session','GET',origin,200,lambda v:v=={'admin':False}),
+  ('anonymous_enrollment','/api/passkey/register/options','POST',origin,401,lambda v:True),
+  ('anonymous_upload','/api/upload','POST',origin,401,lambda v:True),
+  ('anonymous_reports','/api/report?period=7d','GET',origin,401,lambda v:True),
+  ('anonymous_backup','/api/backup','GET',origin,401,lambda v:True),
+  ('foreign_origin','/api/passkey/login/options','POST','https://invalid.example',403,lambda v:True),
+  ('public_catalogue','/api/items','GET',origin,200,
+   lambda v:isinstance(v,dict) and isinstance(v.get('items'),list)
+       and all(isinstance(item,dict) and set(item)<=
+               {'id','name','description','market','quick','status','sold_at','photo','photos'}
+               for item in v['items'])),
+ )
+ passed=0
+ for name,path,method,request_origin,expected,validate in checks:
+  try:
+   status,payload=request(path,method,request_origin)
+   ok=status==expected and validate(payload)
+   passed+=int(ok)
+   logging.warning('Auto Parts deployment smoke %s: %s (HTTP %s)',
+                   name,'PASS' if ok else 'FAIL',status)
+  except Exception as exc:
+   logging.warning('Auto Parts deployment smoke %s: FAIL (%s)',name,type(exc).__name__)
+ logging.warning('Auto Parts deployment smoke summary: %s/%s passed',passed,len(checks))
+
 if __name__=='__main__':
  from auto_parts_valuation_queue import apply_worker_results
+ from threading import Thread
  apply_worker_results()
- ThreadingHTTPServer(('0.0.0.0',int(os.getenv('PORT','10000'))),Handler).serve_forever()
+ server=ThreadingHTTPServer(('0.0.0.0',int(os.getenv('PORT','10000'))),Handler)
+ if os.getenv('RENDER')=='true':
+  Thread(target=deployment_smoke_check,args=(server.server_port,),daemon=True).start()
+ server.serve_forever()
