@@ -61,6 +61,28 @@ class InventoryRulesTests(unittest.TestCase):
 
 
 class ListingSearchRegressionTests(unittest.TestCase):
+    def test_formatted_single_oem_requires_matching_title_and_suffix(self):
+        from auto_parts_server import matching_listing
+        cases = [
+            ("4G0 941 005 F", "Audi žibintas 4G0941005F", True),
+            ("4G0941005F", "Audi žibintas 4G0-941-005-F", True),
+            ("4G0941005", "Audi žibintas 4G0 941 005 F", False),
+            ("4G0941005F", "Audi žibintas 4G0 941 005 C", False),
+            ("03G906016", "03G906016AT modulis", False),
+            ("0 281 013 294", "Valdymo blokas 0281013294", True),
+            ("0281013294", "Valdymo blokas 0 281 013 294", True),
+            ("0281013294", "Valdymo blokas 02810132940", False),
+            ("63 21 7 123 456", "BMW žibintas 63217123456", True),
+            ("63217123456", "BMW žibintas 63 21 7 123 457", False),
+            ("0281013294", "Kita detalė", False),
+        ]
+        for query, title, expected in cases:
+            with self.subTest(query=query,title=title):
+                # Even an exact number in the snippet or listing URL is
+                # insufficient when the listing title does not match.
+                self.assertEqual(matching_listing(query,title,query,
+                    "https://rrr.lt/autodalis/0281013294"),expected)
+
     def test_exact_numeric_oem_and_primary_listing(self):
         from auto_parts_server import matching_listing
         cases = [
