@@ -232,6 +232,38 @@ def deployment_smoke_check(port):
    logging.warning('Auto Parts deployment smoke %s: FAIL (%s)',name,type(exc).__name__)
  logging.warning('Auto Parts deployment smoke summary: %s/%s passed',passed,len(checks))
 
+ # Verify persisted worker results on real HTTP after startup. Do not log descriptions,
+ # prices, image contents or credentials. Sold/expired records need not be public.
+ try:
+  from datetime import datetime,timezone
+  from auto_parts_domain import public_visible
+  import hashlib
+  results=json.loads(os.getenv('AUTO_PARTS_WORKER_RESULTS') or '[]')
+  for result in results[:20]:
+   if result.get('status')!='completed':continue
+   key=result.get('id')
+   item=auto_parts_api.load_item(key)
+   if item is None:
+    logging.warning('Auto Parts live valuation persistence: FAIL (inventory missing)')
+    continue
+   if not public_visible(item,datetime.now(timezone.utc)):
+    logging.warning('Auto Parts live valuation persistence: PASS (retained non-public item)')
+    continue
+   status,payload=request('/api/items')
+   found=next((x for x in payload.get('items',[]) if x.get('id')==key),None) if status==200 and isinstance(payload,dict) else None
+   expected=auto_parts_api.public_item(item)
+   if found!=expected or not found.get('description') or not (0<found.get('quick',0)<=found.get('market',0)):
+    logging.warning('Auto Parts live valuation persistence: FAIL (public inventory mismatch)')
+    continue
+   photo=found['photo']
+   with urlopen(f'http://127.0.0.1:{port}'+photo,timeout=10) as response:
+    raw=response.read(8*1024*1024+1)
+    photo_ok=response.status==200 and len(raw)<=8*1024*1024 and hashlib.sha256(raw).hexdigest()==photo.rsplit('/',1)[1]
+   logging.warning('Auto Parts live valuation persistence: %s (catalogue, description, prices and original image)', 'PASS' if photo_ok else 'FAIL')
+ except Exception as exc:
+  logging.warning('Auto Parts live valuation persistence: FAIL (%s)',type(exc).__name__)
+
+
 if __name__=='__main__':
  from auto_parts_valuation_queue import apply_worker_results
  from threading import Thread
