@@ -43,7 +43,7 @@ def comparable_listing_key(url):
     if parsed.scheme!='https' or not host.endswith('.lt') or parsed.username or parsed.password or parsed.port not in (None,443) or parsed.path in ('','/'):
         raise ValueError('Reikalinga originalaus Lietuvos skelbimo HTTPS nuoroda')
     if host=='rrr.lt':
-        match=re.fullmatch(r'/autodalis/([a-z0-9]+)(?:-[^/]+)?/?',parsed.path,re.I)
+        match=re.fullmatch(r'/(?:autodalis|en/used-part)/([a-z0-9]+)(?:-[^/]+)?/?',parsed.path,re.I)
         if not match: raise ValueError('Reikalinga konkreti RRR detalės nuoroda')
         return (host,match.group(1).lower())
     if host=='skelbiu.lt':
