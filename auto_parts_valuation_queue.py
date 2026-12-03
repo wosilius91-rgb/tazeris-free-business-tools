@@ -85,16 +85,27 @@ def enqueue_details(key, photos, hint=""):
         existing=conn.execute(query,(key,)).fetchone()
         if existing: return response(existing)
     previews=[]
+    label_results=[]
     for path in photos:
         photo=store.get_image(path.rsplit("/",1)[1])
         if photo is None: raise ValueError("Missing photo")
-        previews.append(preview(photo[1]))
-    # Scan only bounded private previews; a decoded serial number is not an OEM.
-    # The administrator must select a candidate before any external price lookup.
+        encoded=preview(photo[1])
+        previews.append(encoded)
+        # Keep the original in durable storage. A small-label second pass
+        # only runs when the compressed preview did not decode any code.
+        if not identity:
+            from auto_parts_labels import label_candidates, original_label_candidates
+            result=label_candidates([encoded])
+            if not result["codes"]:
+                second=original_label_candidates(photo[1])
+                if second["state"]!="failed": result=second
+                elif result["state"]!="found": result=second
+            label_results.append(result)
+    # A decoded serial number is not an OEM; administrator selection is required.
     labels=None
     if not identity:
-        from auto_parts_labels import label_candidates
-        labels=label_candidates(previews)
+        from auto_parts_labels import merge_candidates
+        labels=merge_candidates(label_results)
     with store.connection() as conn:
         initialize(conn)
         conn.execute("""INSERT INTO auto_parts_valuation_queue
