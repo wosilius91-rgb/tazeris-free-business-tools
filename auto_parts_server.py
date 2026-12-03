@@ -156,7 +156,29 @@ def matching_make(query,primary):
     if has(q,model) and not has(p,model):return False
  return True
 
+# Common single-label OEM formats. Match the entire code, including its
+# variant suffix, rather than treating the separated groups as search words.
+_OEM_SEP=r'[ ._-]*'
+_OEM_FORMATS=(
+ r'(?:[0-9][a-z][a-z0-9]|[0-9][a-z0-9][a-z])'+_OEM_SEP+r'[0-9]{3}'+_OEM_SEP+r'[0-9]{3}(?:'+_OEM_SEP+r'[a-z]{1,2})?',
+ r'0'+_OEM_SEP+r'[0-9]{3}'+_OEM_SEP+r'[0-9]{3}'+_OEM_SEP+r'[0-9]{3}',
+ r'[0-9]{2}'+_OEM_SEP+r'[0-9]{2}'+_OEM_SEP+r'[0-9]'+_OEM_SEP+r'[0-9]{3}'+_OEM_SEP+r'[0-9]{3}',
+)
+
+def formatted_oem_match(query,title):
+ query=search_text(query).strip()
+ for pattern in _OEM_FORMATS:
+  if re.fullmatch(pattern,query):
+   compact=lambda value:re.sub(r'[ ._-]','',value)
+   wanted=compact(query)
+   # A URL can contain the marketplace's own listing ID. Require the OEM
+   # in the actual title for these code-only searches, not a URL or snippet.
+   return any(compact(m.group())==wanted for m in re.finditer(r'(?<![a-z0-9])'+pattern+r'(?![a-z0-9])',search_text(title)))
+ return None
+
 def matching_listing(q,title,body,url):
+ formatted=formatted_oem_match(q,title)
+ if formatted is not None:return formatted
  tokens=re.findall(r'[\w-]+',search_text(q).replace('mercedes-benz','mercedes'))
  # Short model and generation identifiers (A6, C7, E70, W212, Mk5) must
  # appear in the actual listing, not just in related recommendations.
