@@ -277,7 +277,46 @@ function renderLabelCodes(values,current,failure=''){
     target.append(b);
   }
 }
-// Optional on-device decoding for small or distant labels missed by server previews.
+// Scan locally, keeping successful codes when a different photo cannot be decoded.
+// Overlapping bounded crops can make a small label visible to the native detector.
+async function collectLabelCodes(files,detector,current,decode=globalThis.createImageBitmap,canvasFactory=()=>document.createElement('canvas')){
+  const codes=new Set();let failed=false;
+  async function scan(source){
+    if(!current())return false;
+    try{
+      const results=await detector.detect(source);
+      if(!current())return false;
+      let found=false;
+      for(const r of results){
+        const code=String(r.rawValue||'').trim();
+        if(/^[A-Za-z0-9][A-Za-z0-9 ._/-]{3,79}$/.test(code)&&/\d/.test(code)){codes.add(code);found=true;}
+      }
+      return found;
+    }catch(e){failed=true;return false;}
+  }
+  for(const file of files){
+    if(!current()||codes.size>=12)break;
+    if(await scan(file))continue;
+    if(!current()||typeof decode!=='function')continue;
+    let bitmap,canvas;
+    try{
+      bitmap=await decode(file,{imageOrientation:'from-image'});
+      if(!current()||Math.min(bitmap.width,bitmap.height)<800)continue;
+      canvas=canvasFactory();const ctx=canvas.getContext('2d',{alpha:false});
+      if(!ctx)continue;
+      const w=Math.ceil(bitmap.width*0.60),h=Math.ceil(bitmap.height*0.60);
+      const scale=Math.min(1,1800/Math.max(w,h));
+      canvas.width=Math.max(1,Math.round(w*scale));canvas.height=Math.max(1,Math.round(h*scale));
+      for(const [x,y] of [[0,0],[bitmap.width-w,0],[0,bitmap.height-h],[bitmap.width-w,bitmap.height-h]]){
+        if(!current()||codes.size>=12)break;
+        ctx.drawImage(bitmap,x,y,w,h,0,0,canvas.width,canvas.height);
+        if(await scan(canvas))break;
+      }
+    }catch(e){failed=true;}
+    finally{if(bitmap)bitmap.close();if(canvas){canvas.width=0;canvas.height=0;}}
+  }
+  return {codes:[...codes].slice(0,12),failed};
+}
 async function offerLabelCodes(files,g,id){
   const current=()=>admin&&g===uploadGeneration&&id===submissionId;
   const target=el('sharedLabelCodes');
@@ -285,29 +324,12 @@ async function offerLabelCodes(files,g,id){
     if(current())target.textContent='Ši naršyklė nepalaiko vietinio brūkšninių kodų skaitymo. Įveskite detalės pavadinimą arba OEM.';
     return;
   }
+  if(!current())return;
   target.textContent='Tikrinamos nuotraukose matomos kodų etiketės…';
-  const codes=new Set();
   try{
-    const detector=new BarcodeDetector();
-    for(const f of files){
-      if(!current())return;
-      const results=await detector.detect(f);
-      for(const r of results){
-        const code=String(r.rawValue||'').trim();
-        if(/^[A-Za-z0-9][A-Za-z0-9 ._/-]{3,79}$/.test(code)&&/\d/.test(code))codes.add(code);
-      }
-    }
-    if(!current())return;
-    target.replaceChildren();
-    const p=document.createElement('p');
-    p.textContent=codes.size?'Nuotraukoje rasti kodai. Tai nėra patvirtintas OEM. Pasirinkite tik kodą, kuris tikrai priklauso detalei.':'Kodo etiketė nenuskaityta. Įveskite pavadinimą arba OEM.';
-    target.append(p);
-    for(const code of [...codes].slice(0,12)){
-      const b=document.createElement('button');b.type='button';b.textContent='Ieškoti pagal '+code;
-      b.onclick=()=>{if(!current()||commitBusy||el('sharedFind').disabled)return;el('sharedName').value=code;el('sharedName').oninput();void el('sharedFind').onclick()};
-      target.append(b);
-    }
-  }catch(e){if(current())target.textContent='Etiketės nuskaityti nepavyko. Įveskite detalės pavadinimą arba OEM.'}
+    const {codes,failed}=await collectLabelCodes(files,new BarcodeDetector(),current);
+    renderLabelCodes(codes,current,failed?'Dalies etikečių nuskaityti nepavyko.':'');
+  }catch(e){renderLabelCodes([],current,'Etiketės nuskaityti nepavyko.');}
 }
 // Keep normal photos byte-for-byte; prepare only images exceeding server limits.
 async function prepareUploadPhoto(file, decode=globalThis.createImageBitmap, canvasFactory=()=>document.createElement('canvas')){
