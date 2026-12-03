@@ -145,7 +145,7 @@ window.fetch=async (url,options={})=>{
 };
 </script>""".replace("FIXTURE",json.dumps(FIXTURE,ensure_ascii=False))
         page=source.replace("<script>",mock+"<script>",1).encode()
-        png=base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLttAAAAABJRU5ErkJggg==")
+        png=base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAGUlEQVR4nGOMSilmIAUwkaR6VMOohiGlAQDX0gFREIN0cwAAAABJRU5ErkJggg==")
         logo=(ROOT/"autovalta-logo.png").read_bytes()
         class Handler(http.server.BaseHTTPRequestHandler):
             def log_message(self,*args):pass
