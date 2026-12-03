@@ -228,6 +228,16 @@ def handle(h):
                 photos=photo_paths(data)
                 status=queue.enqueue(data["request_id"],photos)
                 reply(h,202,{"id":data["request_id"],"status":status})
+            elif re.fullmatch(r"/api/valuation-requests/[0-9a-f-]{36}/(identity|reject)",path):
+                import auto_parts_valuation_queue as queue
+                key=path.split("/")[3]
+                if path.endswith("/identity"):
+                    data=body(h)
+                    found=queue.edit_identity(key,data["name"],data.get("description",""))
+                else:
+                    body(h)
+                    found=queue.reject(key)
+                reply(h,200 if found else 404,{"ok":found} if found else {"error":"Not found"})
             elif path=="/api/items":
                 from auto_parts_domain import validate_valuation
                 data=body(h)

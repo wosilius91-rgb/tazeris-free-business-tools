@@ -154,6 +154,30 @@ class EndToEnd(unittest.TestCase):
                     self.assertIn("auto_parts_valuation_queue.jsonl",z.namelist())
                     self.assertFalse(any("sessions" in n for n in z.namelist()))
                     self.assertEqual(z.read("images/"+photo.rsplit("/",1)[1]+".png"),raw)
+                # Private edits survive reload; rejection and approval cannot race into a publication.
+                reject_key=str(uuid.uuid4())
+                red_job={"request_id":reject_key,"photo":other,"photos":[other]}
+                post("/api/valuation-requests",red_job,202)
+                identity_path="/api/valuation-requests/"+reject_key+"/identity"
+                reject_path="/api/valuation-requests/"+reject_key+"/reject"
+                identity={"name":"Patikslintas OEM","description":"Privatus aprašymas"}
+                post(identity_path,identity,401,False)
+                post(identity_path,identity,403,True,False)
+                post(identity_path,identity,200)
+                draft=next(j for j in get("/api/valuation-requests",200,True)["requests"] if j["id"]==reject_key)
+                self.assertEqual(draft["identity"],identity)
+                self.assertEqual(call(other)[0],404)
+                self.assertFalse(any(i["id"]==reject_key for i in get("/api/items",200)["items"]))
+                post(reject_path,{},401,False)
+                post(reject_path,{},200)
+                post(reject_path,{},200)
+                post(identity_path,identity,409)
+                self.assertEqual(post("/api/valuation-requests",red_job,202)[0]["status"],"rejected")
+                self.assertFalse(queue.apply_one(dict(result,id=reject_key)))
+                post("/api/items",dict(manual,request_id=reject_key,photo=other,photos=[other]),409)
+                get("/api/items/"+reject_key+"/publications",404,True)
+                self.assertEqual(call(other)[0],404)
+                post("/api/valuation-requests/"+manual_key+"/reject",{},409)
                 # A long history must not hide an older unresolved valuation.
                 old_pending=str(uuid.uuid4())
                 with store.connection() as conn:

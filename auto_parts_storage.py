@@ -95,8 +95,10 @@ def insert_item(payload, request_id=None):
             from auto_parts_valuation_queue import initialize as initialize_queue
             initialize_queue(conn)
             queued = conn.execute(
-                "SELECT photos FROM auto_parts_valuation_queue WHERE id=%s FOR UPDATE",
+                "SELECT photos,rejected_at FROM auto_parts_valuation_queue WHERE id=%s FOR UPDATE",
                 (key,)).fetchone()
+            if queued is not None and queued[1] is not None:
+                raise InventoryConflict("Rejected valuation request")
             if queued is not None and queued[0] != payload.get("photos"):
                 raise InventoryConflict("Different photos for same valuation request")
         inserted = conn.execute(

@@ -20,6 +20,13 @@ def initialize(conn):
         AND column_name='draft_payload'""").fetchone():
         conn.execute("ALTER TABLE auto_parts_valuation_queue ADD COLUMN IF NOT EXISTS draft_payload jsonb")
 
+    # Rejection and manual identification are private, additive fields.
+    for column, kind in (("rejected_at", "timestamptz"), ("identity_payload", "jsonb")):
+        if not conn.execute("""SELECT 1 FROM information_schema.columns
+            WHERE table_schema=current_schema() AND table_name='auto_parts_valuation_queue'
+            AND column_name=%s""", (column,)).fetchone():
+            conn.execute("ALTER TABLE auto_parts_valuation_queue ADD COLUMN IF NOT EXISTS "+column+" "+kind)
+
 def request_id(value):
     if not isinstance(value,str) or not re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",value):
         raise ValueError("Invalid request ID")
@@ -46,7 +53,7 @@ def enqueue(key, photos):
     key=request_id(key)
     with store.connection() as conn:
         initialize(conn)
-        existing=conn.execute("SELECT photos,CASE WHEN status='needs_review' AND draft_payload IS NOT NULL THEN 'ready' ELSE status END FROM auto_parts_valuation_queue WHERE id=%s",(key,)).fetchone()
+        existing=conn.execute("SELECT photos,CASE WHEN rejected_at IS NOT NULL THEN 'rejected' WHEN status='needs_review' AND draft_payload IS NOT NULL THEN 'ready' ELSE status END FROM auto_parts_valuation_queue WHERE id=%s",(key,)).fetchone()
         if existing:
             if existing[0]!=photos: raise store.InventoryConflict("Different photos for same request")
             return existing[1]
@@ -60,7 +67,7 @@ def enqueue(key, photos):
         conn.execute("""INSERT INTO auto_parts_valuation_queue(id,photos,previews)
             VALUES (%s,%s::jsonb,%s::jsonb) ON CONFLICT(id) DO NOTHING""",
             (key,json.dumps(photos),json.dumps(previews)))
-        row=conn.execute("SELECT photos,CASE WHEN status='needs_review' AND draft_payload IS NOT NULL THEN 'ready' ELSE status END FROM auto_parts_valuation_queue WHERE id=%s",(key,)).fetchone()
+        row=conn.execute("SELECT photos,CASE WHEN rejected_at IS NOT NULL THEN 'rejected' WHEN status='needs_review' AND draft_payload IS NOT NULL THEN 'ready' ELSE status END FROM auto_parts_valuation_queue WHERE id=%s",(key,)).fetchone()
         if row[0]!=photos: raise store.InventoryConflict("Different photos for same request")
         return row[1]
 
@@ -69,10 +76,12 @@ def list_requests():
         initialize(conn)
         rows=conn.execute("""WITH jobs AS (
             SELECT q.id,CASE WHEN i.id IS NOT NULL THEN 'completed'
+                WHEN q.rejected_at IS NOT NULL THEN 'rejected'
                 WHEN q.status='needs_review' AND q.draft_payload IS NOT NULL THEN 'ready'
                 ELSE q.status END AS status,
                 q.note,q.photos,q.created_at,q.updated_at,
-                CASE WHEN i.id IS NULL THEN q.draft_payload ELSE NULL END AS draft
+                CASE WHEN i.id IS NULL AND q.rejected_at IS NULL THEN q.draft_payload ELSE NULL END AS draft,
+                CASE WHEN i.id IS NULL AND q.rejected_at IS NULL THEN q.identity_payload ELSE NULL END AS identity
             FROM auto_parts_valuation_queue q LEFT JOIN auto_parts_inventory i ON i.id=q.id
         ), ranked AS (
             SELECT *,ROW_NUMBER() OVER (PARTITION BY status ORDER BY
@@ -80,10 +89,44 @@ def list_requests():
                 updated_at DESC,id ASC) AS position
             FROM jobs
         )
-        SELECT id,status,note,photos,created_at,draft FROM ranked WHERE position<=50
+        SELECT id,status,note,photos,created_at,draft,identity FROM ranked WHERE position<=50
         ORDER BY CASE status WHEN 'ready' THEN 0 WHEN 'needs_review' THEN 1 WHEN 'pending' THEN 2 ELSE 3 END,position""").fetchall()
-        return [dict(id=str(k),status=s,note=n,photo=p[0],photos=p,created_at=t.isoformat(),draft=d)
-                for k,s,n,p,t,d in rows]
+        return [dict(id=str(k),status=s,note=n,photo=p[0],photos=p,created_at=t.isoformat(),draft=d,identity=identity)
+                for k,s,n,p,t,d,identity in rows]
+
+def edit_identity(key, name, description):
+    key=request_id(key)
+    if not isinstance(name,str) or not 1<=len(name.strip())<=200:
+        raise ValueError("Invalid name")
+    if not isinstance(description,str) or len(description.strip())>10000:
+        raise ValueError("Invalid description")
+    identity=dict(name=name.strip(),description=description.strip())
+    with store.connection() as conn:
+        initialize(conn)
+        row=conn.execute("""SELECT status,rejected_at FROM auto_parts_valuation_queue
+            WHERE id=%s FOR UPDATE""",(key,)).fetchone()
+        if not row: return False
+        if row[0]=="completed" or row[1] is not None or conn.execute(
+            "SELECT 1 FROM auto_parts_inventory WHERE id=%s",(key,)).fetchone():
+            raise store.InventoryConflict("Draft is no longer editable")
+        conn.execute("""UPDATE auto_parts_valuation_queue SET identity_payload=%s::jsonb,
+            updated_at=now() WHERE id=%s""",(json.dumps(identity,ensure_ascii=False),key))
+    return True
+
+def reject(key):
+    key=request_id(key)
+    with store.connection() as conn:
+        initialize(conn)
+        row=conn.execute("""SELECT status,rejected_at FROM auto_parts_valuation_queue
+            WHERE id=%s FOR UPDATE""",(key,)).fetchone()
+        if not row: return False
+        if row[0]=="completed" or conn.execute(
+            "SELECT 1 FROM auto_parts_inventory WHERE id=%s",(key,)).fetchone():
+            raise store.InventoryConflict("Approved item cannot be rejected")
+        if row[1] is None:
+            conn.execute("""UPDATE auto_parts_valuation_queue SET status='needs_review',
+                rejected_at=now(),updated_at=now(),note=NULL WHERE id=%s""",(key,))
+    return True
 
 def valuation(result):
     name=result.get("name")

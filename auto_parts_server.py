@@ -214,6 +214,8 @@ def deployment_smoke_check(port):
   ('anonymous_reports','/api/report?period=7d','GET',origin,401,lambda v:True),
   ('anonymous_backup','/api/backup','GET',origin,401,lambda v:True),
   ('anonymous_drafts','/api/valuation-requests','GET',origin,401,lambda v:True),
+  ('anonymous_draft_edit','/api/valuation-requests/00000000-0000-4000-8000-000000000000/identity','POST',origin,401,lambda v:True),
+  ('anonymous_draft_reject','/api/valuation-requests/00000000-0000-4000-8000-000000000000/reject','POST',origin,401,lambda v:True),
   ('foreign_origin','/api/passkey/login/options','POST','https://invalid.example',403,lambda v:True),
   ('public_catalogue','/api/items','GET',origin,200,
    lambda v:isinstance(v,dict) and isinstance(v.get('items'),list)
