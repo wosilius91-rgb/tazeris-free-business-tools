@@ -91,7 +91,7 @@ el('sharedPasskeyRegister').onclick=()=>void usePasskey(true);
 function clearAdminView(invalidateCatalog=true){admin=false;sessionGeneration++;if(invalidateCatalog)catalogGeneration++;clearPrivateRequests();resetUpload();el('sharedPhoto').value='';el('sharedUploadStatus').textContent='';el('sharedReport').textContent='';el('sharedList').replaceChildren();el('sharedAdmin').hidden=true;el('localArchive').hidden=true;el('localArchive').open=false;el('loginPanel').hidden=false;}
 el('sharedLogout').onclick=async()=>{try{await api('logout',{});clearAdminView();await refresh()}catch(e){msg(e.message)}};
 
-let sharedPhotos=[], sharedQuote=null, autoDescription='', uploadGeneration=0, searchGeneration=0, commitBusy=false, submissionId=null;
+let sharedPhotos=[], sharedQuote=null, autoDescription='', uploadGeneration=0, searchGeneration=0, commitBusy=false, submissionId=null, uploadAttemptId=null;
 let requestGeneration=0,requestPollTimer=null,pendingRequestIds=new Set(),knownRequestStates=null;
 function catalogChanged(previous, requests) {
   if(previous===null)return false;
@@ -138,7 +138,7 @@ async function refreshRequests(){
       const row=document.createElement('article');
       const im=document.createElement('img');im.src=job.photo;im.loading='lazy';im.alt='Vertinama detalė';im.style.maxWidth='100px';row.append(im);
       const note=document.createElement('p');
-      note.textContent=({pending:'Privatus juodraštis – rezervinė vertinimo eilė (ne momentinis vertinimas)',ready:'Privatus vertinimas parengtas – peržiūrėkite ir patvirtinkite',completed:'Įrašyta į bendrą sandėlį',needs_review:'Reikia patikslinimo',rejected:'Atmestas privatus juodraštis'}[job.status]||'Nežinoma būsena')+(job.note?' · '+job.note:'');row.append(note);
+      note.textContent=({pending:'Privatus juodraštis – galite iškart ieškoti pagal modelį / OEM; automatinis nuotraukos vertinimas dar laukia',ready:'Privatus vertinimas parengtas – peržiūrėkite ir patvirtinkite',completed:'Įrašyta į bendrą sandėlį',needs_review:'Reikia patikslinimo',rejected:'Atmestas privatus juodraštis'}[job.status]||'Nežinoma būsena')+(job.note?' · '+job.note:'');row.append(note);
       if(job.status==='needs_review'||job.status==='pending'||job.status==='ready'){
         const button=document.createElement('button');button.textContent=job.status==='ready'?'Peržiūrėti juodraštį':'Įvertinti rankiniu būdu';
         button.onclick=()=>{
@@ -181,6 +181,7 @@ function resetUpload(){
   el('sharedDescription').value='';
   sharedPhotos=[];
   submissionId=null;
+  uploadAttemptId=null;
   el('sharedExtraPreview').replaceChildren();
   el('sharedUploadStatus').dataset.photo='';
   el('sharedValuation').hidden=true;
@@ -254,8 +255,8 @@ el('sharedUpload').onclick=async()=>{
   const files=Array.from(el('sharedPhoto').files),b=el('sharedUpload');
   if(!files.length||b.disabled||commitBusy)return;
   const hint=el('sharedHint').value.trim();
-  const requestId=crypto.randomUUID();
-  resetUpload();submissionId=requestId;
+  const requestId=uploadAttemptId||crypto.randomUUID();
+  resetUpload();submissionId=requestId;uploadAttemptId=requestId;
   const g=uploadGeneration;
   b.disabled=true;
   el('sharedUploadStatus').textContent='Įkeliamos nuotraukos…';
@@ -346,7 +347,7 @@ function showComparableEvidence(name,initial,current,note=''){
     if(confirmed&&!validPrice(x.price))throw Error('Netinkama skelbimo kaina.');
     known.add(key);
     const p=document.createElement('p'),a=document.createElement('a'),check=document.createElement('input'),label=document.createElement('label'),remove=document.createElement('button');
-    a.href=x.url;a.target='_blank';a.rel='noopener noreferrer';a.textContent=(x.price===null?'Kaina nepatvirtinta':euro(x.price)+(confirmed?' (patikrinta)':' (paieškos ištrauka)'))+' · '+(x.title||x.url);
+    a.href=x.url;a.target='_blank';a.rel='noopener noreferrer';a.textContent=(x.price===null?'Kaina nepatvirtinta':euro(x.price)+(confirmed?' (patikrinta administratoriaus)':x.verified_by==='chatgpt_original_listing'?' (originalą tikrino vertintojas; patvirtinkite)':' (paieškos ištrauka)'))+' · '+(x.title||x.url);
     const amount=document.createElement('input');amount.inputMode='decimal';amount.placeholder='Originaliame skelbime nurodyta kaina (€)';amount.setAttribute('aria-label','Patikrinta skelbimo kaina eurais');amount.value=validPrice(x.price)?String(x.price):'';
     check.type='checkbox';check.style.width='auto';check.checked=confirmed;
     const readAmount=()=>priceInput(amount.value);
