@@ -59,6 +59,39 @@ const assert=require('node:assert/strict');
         )
         self.assertEqual(process.returncode, 0, process.stderr)
 
+    def test_server_codes_survive_local_scan_and_unavailable_detector(self):
+        html = pathlib.Path(__file__).with_name("auto_parts.html").read_text(encoding="utf-8")
+        start = html.index("async function offerLabelCodes(")
+        end = html.index("// Keep normal photos", start)
+        cases = r"""
+const assert=require('node:assert/strict');
+let admin=true,uploadGeneration=1,submissionId='draft';
+const target={textContent:'existing server hints'};
+const el=()=>target;
+const rendered=[];
+function renderLabelCodes(codes,current,failure){if(current())rendered.push({codes,failure});}
+let collectLabelCodes=async()=>({codes:['LOCAL123'],failed:false});
+(async()=>{
+  globalThis.BarcodeDetector=class {};
+  await offerLabelCodes([],1,'draft',['SERVER123']);
+  assert.deepEqual(rendered.pop().codes,['SERVER123','LOCAL123']);
+  assert.equal(target.textContent,'existing server hints');
+  collectLabelCodes=async()=>{throw Error('decode')};
+  await offerLabelCodes([],1,'draft',['SERVER123']);
+  assert.deepEqual(rendered.pop().codes,['SERVER123']);
+  delete globalThis.BarcodeDetector;
+  await offerLabelCodes([],1,'draft',['SERVER123']);
+  assert.deepEqual(rendered.pop().codes,['SERVER123']);
+  await offerLabelCodes([],0,'draft',['STALE123']);
+  assert.equal(rendered.length,0);
+})().catch(error=>{console.error(error);process.exit(1)});
+"""
+        process = subprocess.run(
+            ["node", "-"], input=html[start:end] + "\n" + cases,
+            text=True, capture_output=True, timeout=20,
+        )
+        self.assertEqual(process.returncode, 0, process.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
