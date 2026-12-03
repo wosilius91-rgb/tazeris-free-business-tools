@@ -14,3 +14,13 @@ services:
         fromDatabase:
           name: tazeris-auto-parc-db
           property: connectionString
+
+databases:
+  - name: tazeris-auto-parc-db
+    plan: 0.1c-256mb
+    region: frankfurt
+    databaseName: tazeris_auto_parc_db
+    user: tazeris_auto_parc_db_user
+    postgresMajorVersion: "18"
+    diskSizeGB: 1
+    ipAllowList: []
