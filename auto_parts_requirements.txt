@@ -2,3 +2,4 @@ ddgs==9.5.5
 psycopg[binary]==3.2.13
 Pillow>=12.0,<13
 webauthn==3.0.1
+zxing-cpp==3.0.0

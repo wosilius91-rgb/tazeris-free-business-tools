@@ -127,6 +127,7 @@ function openDraft(job, hint=''){
   el('sharedName').value=identity.name||'';
   el('sharedDescription').value=identity.description||'';
   suggestLithuanianDescription();
+  if(!identity.name&&job.labels)renderLabelCodes(job.labels.codes||[],()=>admin&&submissionId===job.id,job.labels.state==='failed'?'Serverio etikečių skaitymas nepavyko.':'');
   if(job.status==='ready'&&job.draft?.reviewed_by_admin===true&&job.draft.name===el('sharedName').value.trim()){
     const d=job.draft,g=searchGeneration,session=sessionGeneration;
     const current=()=>admin&&g===searchGeneration&&session===sessionGeneration&&submissionId===job.id&&el('sharedName').value.trim()===d.name;
@@ -235,7 +236,21 @@ function suggestLithuanianDescription(){
   autoDescription='Parduodama naudota automobilio detalė: '+name+'. Būklę ir komplektaciją vertinkite pagal pateiktą nuotrauką. Suderinamumą su konkrečiu automobiliu būtina patikrinti pagal OEM kodą arba detalės žymėjimą.';
   field.value=autoDescription;
 }
-// Optional on-device decoding; a decoded value is not a verified OEM.
+// Decoded codes are private suggestions, not verified OEM identifiers.
+function renderLabelCodes(values,current,failure=''){
+  if(!current())return;
+  const target=el('sharedLabelCodes'),codes=[...new Set(values.filter(code=>typeof code==='string'&&/^[A-Za-z0-9][A-Za-z0-9 ._/-]{3,79}$/.test(code)&&/\d/.test(code)))].slice(0,12);
+  target.replaceChildren();
+  const p=document.createElement('p');
+  p.textContent=codes.length?'Nuotraukoje rasti kodai. Tai nėra patvirtintas OEM. Pasirinkite tik kodą, kuris tikrai priklauso detalei.':(failure?failure+' ':'')+'Kodo etiketė nenuskaityta. Įveskite pavadinimą arba OEM.';
+  target.append(p);
+  for(const code of codes){
+    const b=document.createElement('button');b.type='button';b.textContent='Ieškoti pagal '+code;
+    b.onclick=()=>{if(!current()||commitBusy||el('sharedFind').disabled)return;el('sharedName').value=code;el('sharedName').oninput();void el('sharedFind').onclick()};
+    target.append(b);
+  }
+}
+// Optional on-device decoding for small or distant labels missed by server previews.
 async function offerLabelCodes(files,g,id){
   const current=()=>admin&&g===uploadGeneration&&id===submissionId;
   const target=el('sharedLabelCodes');
@@ -341,7 +356,7 @@ el('sharedUpload').onclick=async()=>{
       // A known model/OEM search is already saved server-side and will
       // complete even if the browser closes before receiving this response.
       if(hint&&!queued.search)void el('sharedFind').onclick();
-      else if(!hint&&!queued.identity)void offerLabelCodes(scanFiles,uploadGeneration,requestId);
+      else if(!hint&&!queued.identity&&!queued.labels?.codes?.length)void offerLabelCodes(scanFiles,uploadGeneration,requestId);
     }else{
       resetUpload();el('sharedPhoto').value='';el('sharedHint').value='';
       el('sharedUploadStatus').textContent='Nuotraukos išsaugotos. Peržiūrėkite juodraščio būseną.';

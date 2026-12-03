@@ -132,6 +132,21 @@ class EndToEnd(unittest.TestCase):
                 photo = post("/api/upload", {"data":base64.b64encode(raw).decode(),"mime":"image/png"},201)[0]["photo"]
                 self.assertEqual(call(photo)[0],404)
                 self.assertEqual(call(photo,authenticated=True)[:2],(200,raw))
+                # Synthetic QR is decoded locally and remains a private suggestion.
+                from test_auto_parts_labels import fixture
+                coded=post("/api/upload",{"data":fixture("OEM-1234567"),"mime":"image/jpeg"},201)[0]["photo"]
+                label_key=str(uuid.uuid4())
+                label_job={"request_id":label_key,"photo":coded,"photos":[coded]}
+                label=post("/api/valuation-requests",label_job,202)[0]
+                self.assertEqual(label["labels"],{"state":"found","codes":["OEM-1234567"]})
+                self.assertNotIn("identity",label)
+                self.assertNotIn("search",label)
+                self.assertEqual(post("/api/valuation-requests",label_job,202)[0]["labels"],label["labels"])
+                saved=next(j for j in get("/api/valuation-requests",200,True)["requests"] if j["id"]==label_key)
+                self.assertEqual(saved["labels"],label["labels"])
+                self.assertFalse(any(i["id"]==label_key for i in get("/api/items",200,True)["items"]))
+                self.assertEqual(call(coded)[0],404)
+                post("/api/valuation-requests/"+label_key+"/reject",{},200)
                 key=str(uuid.uuid4())
                 job={"request_id":key,"photo":photo,"photos":[photo]}
                 self.assertEqual(post("/api/valuation-requests",job,202)[0]["status"],"pending")

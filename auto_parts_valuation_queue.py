@@ -23,7 +23,7 @@ def initialize(conn):
         conn.execute("ALTER TABLE auto_parts_valuation_queue ADD COLUMN IF NOT EXISTS draft_payload jsonb")
 
     # Rejection and manual identification are private, additive fields.
-    for column, kind in (("rejected_at", "timestamptz"), ("identity_payload", "jsonb"), ("search_payload", "jsonb")):
+    for column, kind in (("rejected_at", "timestamptz"), ("identity_payload", "jsonb"), ("search_payload", "jsonb"), ("label_payload", "jsonb")):
         if not conn.execute("""SELECT 1 FROM information_schema.columns
             WHERE table_schema=current_schema() AND table_name='auto_parts_valuation_queue'
             AND column_name=%s""", (column,)).fetchone():
@@ -70,7 +70,7 @@ def enqueue_details(key, photos, hint=""):
                     queued_at=datetime.now(timezone.utc).timestamp())
     query="""SELECT photos,CASE WHEN rejected_at IS NOT NULL THEN 'rejected'
         WHEN status='needs_review' AND draft_payload IS NOT NULL THEN 'ready'
-        ELSE status END,identity_payload,search_payload - 'token'
+        ELSE status END,identity_payload,search_payload - 'token',label_payload
         FROM auto_parts_valuation_queue WHERE id=%s"""
     def response(row):
         if row[0]!=photos: raise store.InventoryConflict("Different photos for same request")
@@ -78,6 +78,7 @@ def enqueue_details(key, photos, hint=""):
         if row[1] not in ("completed","rejected"):
             if row[2] is not None: result["identity"]=row[2]
             if row[3] is not None: result["search"]=row[3]
+            if row[4] is not None: result["labels"]=row[4]
         return result
     with store.connection() as conn:
         initialize(conn)
@@ -88,16 +89,23 @@ def enqueue_details(key, photos, hint=""):
         photo=store.get_image(path.rsplit("/",1)[1])
         if photo is None: raise ValueError("Missing photo")
         previews.append(preview(photo[1]))
+    # Scan only bounded private previews; a decoded serial number is not an OEM.
+    # The administrator must select a candidate before any external price lookup.
+    labels=None
+    if not identity:
+        from auto_parts_labels import label_candidates
+        labels=label_candidates(previews)
     with store.connection() as conn:
         initialize(conn)
         conn.execute("""INSERT INTO auto_parts_valuation_queue
-            (id,photos,previews,status,identity_payload,search_payload)
-            VALUES (%s,%s::jsonb,%s::jsonb,%s,%s::jsonb,%s::jsonb)
+            (id,photos,previews,status,identity_payload,search_payload,label_payload)
+            VALUES (%s,%s::jsonb,%s::jsonb,%s,%s::jsonb,%s::jsonb,%s::jsonb)
             ON CONFLICT(id) DO NOTHING""",
             (key,json.dumps(photos),json.dumps(previews),
              "needs_review" if identity else "pending",
              json.dumps(identity,ensure_ascii=False) if identity else None,
-             json.dumps(search,ensure_ascii=False) if search else None))
+             json.dumps(search,ensure_ascii=False) if search else None,
+             json.dumps(labels,ensure_ascii=False) if labels is not None else None))
         return response(conn.execute(query,(key,)).fetchone())
 
 def enqueue(key, photos):
@@ -114,7 +122,8 @@ def list_requests():
                 q.note,q.photos,q.created_at,q.updated_at,
                 CASE WHEN i.id IS NULL AND q.rejected_at IS NULL THEN q.search_payload - 'token' ELSE NULL END AS search,
                 CASE WHEN i.id IS NULL AND q.rejected_at IS NULL THEN q.draft_payload ELSE NULL END AS draft,
-                CASE WHEN i.id IS NULL AND q.rejected_at IS NULL THEN q.identity_payload ELSE NULL END AS identity
+                CASE WHEN i.id IS NULL AND q.rejected_at IS NULL THEN q.identity_payload ELSE NULL END AS identity,
+                CASE WHEN i.id IS NULL AND q.rejected_at IS NULL THEN q.label_payload ELSE NULL END AS labels
             FROM auto_parts_valuation_queue q LEFT JOIN auto_parts_inventory i ON i.id=q.id
         ), ranked AS (
             SELECT *,ROW_NUMBER() OVER (PARTITION BY status ORDER BY
@@ -122,10 +131,10 @@ def list_requests():
                 updated_at DESC,id ASC) AS position
             FROM jobs
         )
-        SELECT id,status,note,photos,created_at,draft,identity,search FROM ranked WHERE position<=50
+        SELECT id,status,note,photos,created_at,draft,identity,search,labels FROM ranked WHERE position<=50
         ORDER BY CASE status WHEN 'ready' THEN 0 WHEN 'needs_review' THEN 1 WHEN 'pending' THEN 2 ELSE 3 END,position""").fetchall()
-        return [dict(id=str(k),status=s,note=n,photo=p[0],photos=p,created_at=t.isoformat(),draft=d,identity=identity,search=search)
-                for k,s,n,p,t,d,identity,search in rows]
+        return [dict(id=str(k),status=s,note=n,photo=p[0],photos=p,created_at=t.isoformat(),draft=d,identity=identity,search=search,labels=labels)
+                for k,s,n,p,t,d,identity,search,labels in rows]
 
 def edit_identity(key, name, description, review=_UNCHANGED):
     key=request_id(key)
