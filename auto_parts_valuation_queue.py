@@ -123,7 +123,9 @@ def enqueue_details(key, photos, hint=""):
 def enqueue(key, photos):
     return enqueue_details(key,photos)["status"]
 
-def list_requests():
+def list_requests(focus=None):
+    # Keep a currently open draft visible even after it falls outside the history window.
+    if focus is not None: focus=request_id(focus)
     with store.connection() as conn:
         initialize(conn)
         rows=conn.execute("""WITH jobs AS (
@@ -143,8 +145,9 @@ def list_requests():
                 updated_at DESC,id ASC) AS position
             FROM jobs
         )
-        SELECT id,status,note,photos,created_at,draft,identity,search,labels FROM ranked WHERE position<=50
-        ORDER BY CASE status WHEN 'ready' THEN 0 WHEN 'needs_review' THEN 1 WHEN 'pending' THEN 2 ELSE 3 END,position""").fetchall()
+        SELECT id,status,note,photos,created_at,draft,identity,search,labels FROM ranked
+        WHERE position<=50 OR id=%s::uuid
+        ORDER BY CASE status WHEN 'ready' THEN 0 WHEN 'needs_review' THEN 1 WHEN 'pending' THEN 2 ELSE 3 END,position""",(focus,)).fetchall()
         return [dict(id=str(k),status=s,note=n,photo=p[0],photos=p,created_at=t.isoformat(),draft=d,identity=identity,search=search,labels=labels)
                 for k,s,n,p,t,d,identity,search,labels in rows]
 
@@ -212,7 +215,8 @@ def begin_search(key, name, description):
         prior=row[2] or {}
         if prior.get("state")=="evaluating" and prior.get("name")==identity["name"] and now-prior.get("started_at",0)<120:
             raise store.InventoryConflict("Search already running")
-        claim=dict(state="evaluating",name=identity["name"],token=token,started_at=now)
+        claim=dict(state="evaluating",name=identity["name"],token=token,started_at=now,
+                   search_id=str(uuid.uuid4()),queued_at=now)
         # A manually identified draft must not be overwritten by a stale reserve worker.
         conn.execute("""UPDATE auto_parts_valuation_queue SET status='needs_review',note=NULL,
             draft_payload=CASE WHEN draft_payload->>'name'=%s THEN draft_payload ELSE NULL END,

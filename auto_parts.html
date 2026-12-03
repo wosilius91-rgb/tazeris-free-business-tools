@@ -114,7 +114,7 @@ function stopRequestPoll(){clearTimeout(requestPollTimer);requestPollTimer=null;
 function clearPrivateRequests(){el('sharedHint').value='';requestGeneration++;stopRequestPoll();pendingRequestIds.clear();knownRequestStates=null;el('sharedRequests').replaceChildren();}
 function scheduleRequestPoll(){
   stopRequestPoll();
-  if(admin&&!document.hidden)requestPollTimer=setTimeout(()=>void refreshRequests(),pendingRequestIds.size?5000:30000);
+  if(admin&&!document.hidden)requestPollTimer=setTimeout(()=>void refreshRequests(),(pendingRequestIds.size||activeSearch||waitingPhotoDraft)?5000:30000);
 }
 // Refresh the current photo-only draft when the reserve worker finishes, without
 // replacing a locally edited form or switching away from another draft.
@@ -163,7 +163,8 @@ async function refreshRequests(){
   if(!admin){clearPrivateRequests();return;}
   const generation=++requestGeneration;
   try{
-    const {requests}=await api('valuation-requests');
+    const focus=submissionId;
+    const {requests}=await api('valuation-requests'+(focus?'?focus='+encodeURIComponent(focus):''));
     if(!admin||generation!==requestGeneration)return;
     const completed=catalogChanged(knownRequestStates,requests);
     knownRequestStates=new Map(requests.map(job=>[job.id,job.status]));

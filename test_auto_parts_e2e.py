@@ -395,6 +395,21 @@ class EndToEnd(unittest.TestCase):
                 self.assertEqual(finished["search"]["search_id"],initial["search"]["search_id"])
                 self.assertEqual(call(other)[0],404)
                 self.assertFalse(queue.apply_one(dict(result,id=hinted_key)))
+                # A synchronous search interrupted before completion is also recoverable.
+                sync_key=str(uuid.uuid4())
+                post("/api/valuation-requests",dict(red_job,request_id=sync_key),202)
+                sync_token=queue.begin_search(sync_key,identity["name"],identity["description"])
+                self.assertIsNone(queue.claim_async_search())
+                with store.connection() as conn:
+                    conn.execute("""UPDATE auto_parts_valuation_queue SET
+                        search_payload=jsonb_set(search_payload,'{started_at}','0'::jsonb)
+                        WHERE id=%s""",(sync_key,))
+                sync_claim=queue.claim_async_search()
+                self.assertEqual(sync_claim[:2],(sync_key,identity["name"]))
+                self.assertNotEqual(sync_claim[2],sync_token)
+                self.assertFalse(queue.finish_search(sync_key,sync_token,200,fixture))
+                self.assertTrue(queue.finish_search(sync_key,sync_claim[2],200,fixture))
+                self.assertFalse(any(i["id"]==sync_key for i in get("/api/preview/items",200,True)["items"]))
                 # A long history must not hide an older unresolved valuation.
                 old_pending=str(uuid.uuid4())
                 with store.connection() as conn:
@@ -411,6 +426,21 @@ class EndToEnd(unittest.TestCase):
                 self.assertIn(old_pending,[j["id"] for j in visible if j["status"]=="pending"])
                 self.assertIn(manual_key,[j["id"] for j in visible if j["status"]=="completed"])
                 self.assertEqual(len([j for j in visible if j["status"]=="completed"]),50)
+                # Keep the currently open draft available even outside its state's 50-row window.
+                with store.connection() as conn:
+                    conn.execute("UPDATE auto_parts_valuation_queue SET updated_at='2000-01-01' WHERE id=%s",(sync_key,))
+                    for _ in range(55):
+                        conn.execute("""INSERT INTO auto_parts_valuation_queue
+                            (id,photos,previews,status,created_at,updated_at)
+                            VALUES (%s,%s::jsonb,'[]','needs_review','2001-01-01','2001-01-01')""",
+                            (str(uuid.uuid4()),json.dumps([photo])))
+                self.assertNotIn(sync_key,[j["id"] for j in get("/api/valuation-requests",200,True)["requests"]])
+                focus_path="/api/valuation-requests?focus="+sync_key
+                get(focus_path,401)
+                focused=next(j for j in get(focus_path,200,True)["requests"] if j["id"]==sync_key)
+                self.assertEqual(focused["search"]["state"],"needs_review")
+                self.assertNotIn("token",focused["search"])
+                get("/api/valuation-requests?focus=invalid",400,True)
                 post("/api/logout",{},200)
                 self.assertFalse(get("/api/session",200,True)["admin"])
                 get("/api/report",401,True)

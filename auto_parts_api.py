@@ -160,7 +160,9 @@ def handle(h):
                 if not admin(h): reply(h,401,{"error":"Unauthorized"})
                 else:
                     import auto_parts_valuation_queue as queue
-                    reply(h,200,{"requests":queue.list_requests()})
+                    from urllib.parse import parse_qs
+                    focus=parse_qs(urlparse(h.path).query).get("focus",[None])[0]
+                    reply(h,200,{"requests":queue.list_requests(focus)})
             elif path=="/api/backup":
                 if not admin(h): reply(h,401,{"error":"Unauthorized"})
                 else:
