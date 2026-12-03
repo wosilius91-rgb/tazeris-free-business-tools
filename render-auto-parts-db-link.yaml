@@ -1,0 +1,16 @@
+services:
+  - type: web
+    name: tazeris-auto-parts
+    runtime: python
+    repo: https://github.com/wosilius91-rgb/tazeris-free-business-tools
+    branch: auto-parts
+    plan: free
+    region: frankfurt
+    buildCommand: pip install -r auto_parts_requirements.txt
+    startCommand: python auto_parts_server.py
+    autoDeployTrigger: commit
+    envVars:
+      - key: AUTO_PARTS_DATABASE_URL
+        fromDatabase:
+          name: tazeris-auto-parc-db
+          property: connectionString
