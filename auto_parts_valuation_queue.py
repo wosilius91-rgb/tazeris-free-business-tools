@@ -144,7 +144,9 @@ def apply_one(result):
 
 def apply_worker_results():
     raw=os.environ.get("AUTO_PARTS_WORKER_RESULTS")
-    if not raw: return
+    if not raw:
+        export_pending_for_authorized_worker()
+        return
     try:
         results=json.loads(raw)
         if not isinstance(results,list) or len(results)>20: raise ValueError("Invalid batch")
@@ -158,3 +160,34 @@ def apply_worker_results():
         except Exception as exc:
             # Do not log data, credentials or listing contents. Pending jobs survive.
             print("Valuation worker result rejected:",type(exc).__name__,flush=True)
+    export_pending_for_authorized_worker()
+
+
+def export_pending_for_authorized_worker():
+    """Opt-in encrypted export through authorized private Render logs.
+    Never log plaintext photos or credentials.
+    """
+    raw_key = os.environ.get("AUTO_PARTS_WORKER_EXPORT_KEY", "")
+    if not re.fullmatch(r"[a-f0-9]{64}", raw_key):
+        return
+    try:
+        from hashlib import sha256
+        from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
+        key = bytes.fromhex(raw_key)
+        tag = sha256(key).hexdigest()[:16]
+        with store.connection() as conn:
+            initialize(conn)
+            row = conn.execute("""SELECT q.id,q.previews FROM auto_parts_valuation_queue q
+                LEFT JOIN auto_parts_inventory i ON i.id=q.id
+                WHERE q.status='pending' AND i.id IS NULL
+                ORDER BY q.created_at ASC LIMIT 1""").fetchone()
+        payload = {"id":str(row[0]),"previews":row[1]} if row else {"id":None,"previews":[]}
+        encoded = json.dumps(payload,separators=(",",":")).encode("ascii")
+        nonce = os.urandom(12)
+        sealed = base64.b64encode(nonce + ChaCha20Poly1305(key).encrypt(nonce,encoded,b"TAZERIS-AUTO-PARTS-EXPORT-v1")).decode("ascii")
+        chunks = [sealed[i:i+1800] for i in range(0,len(sealed),1800)]
+        batch = nonce.hex()
+        for i,chunk in enumerate(chunks):
+            print(f"AP_WORKER_EXPORT_V1 {tag} {batch} {i+1}/{len(chunks)} {chunk}",flush=True)
+    except Exception as exc:
+        print("Auto Parts encrypted worker export failed:", type(exc).__name__,flush=True)
