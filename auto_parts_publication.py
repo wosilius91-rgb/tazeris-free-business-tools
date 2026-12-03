@@ -60,7 +60,10 @@ def record_blocked(conn, inventory_id, platform, action, quick_price_cents):
     conn.execute("""INSERT INTO auto_parts_listing_jobs
         (inventory_id,platform,action,price_cents,status,last_error)
         VALUES (%s,%s,%s,%s,'blocked','No authorized verified connector')
-        ON CONFLICT (inventory_id,platform,action,price_cents) DO NOTHING""",
+        ON CONFLICT (inventory_id,platform,action,price_cents)
+        DO UPDATE SET status='blocked',last_error='No authorized verified connector'
+        WHERE auto_parts_listing_jobs.status='superseded'
+          AND EXCLUDED.action='update'""",
         (inventory_id,platform,action,quick_price_cents))
 
 def record_sale_closures(conn, inventory_id):
@@ -115,6 +118,18 @@ def record_price_update_intents(conn, inventory_id, quick_price_cents):
     if type(quick_price_cents) is not int or quick_price_cents <= 0:
         raise ValueError("Invalid quick sale price")
     initialize(conn)
+    # A linked listing may already have the desired price, or no longer be
+    # active. Preserve obsolete intentions for audit, but do not leave them
+    # actionable even when their price equals the current warehouse price.
+    conn.execute("""UPDATE auto_parts_listing_jobs j
+        SET status='superseded',last_error='No longer requires this price update'
+        WHERE j.inventory_id=%s AND j.action='update' AND j.status='blocked'
+          AND (j.price_cents<>%s OR NOT EXISTS (
+            SELECT 1 FROM auto_parts_external_listings l
+            WHERE l.inventory_id=j.inventory_id AND l.platform=j.platform
+              AND l.external_id IS NOT NULL AND l.status IN ('active','published')
+              AND l.last_price_cents IS DISTINCT FROM j.price_cents))""",
+        (inventory_id,quick_price_cents))
     rows = conn.execute("""SELECT platform FROM auto_parts_external_listings
         WHERE inventory_id=%s AND external_id IS NOT NULL
           AND status IN ('active','published')
@@ -139,6 +154,14 @@ def refresh_unpublished_intents(conn, inventory_id, quick_price_cents):
         WHERE inventory_id=%s AND action IN ('publish','update')
           AND status='blocked' AND price_cents<>%s""",
         (inventory_id, quick_price_cents))
+    # A linked external ID means a second publish is unnecessary even if
+    # the price has not changed. Keep the historical intention, not a duplicate.
+    conn.execute("""UPDATE auto_parts_listing_jobs j
+        SET status='superseded',last_error='External listing already linked'
+        WHERE j.inventory_id=%s AND j.action='publish' AND j.status='blocked'
+          AND EXISTS (SELECT 1 FROM auto_parts_external_listings l
+            WHERE l.inventory_id=j.inventory_id AND l.platform=j.platform
+              AND l.external_id IS NOT NULL)""",(inventory_id,))
     for platform in PLATFORMS:
         # Do not publish a second listing for an existing external ID.
         row=conn.execute("""SELECT 1 FROM auto_parts_external_listings
