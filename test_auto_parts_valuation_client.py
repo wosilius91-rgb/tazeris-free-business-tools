@@ -18,12 +18,18 @@ class ValuationClientTests(unittest.TestCase):
             run=subprocess.run([NODE,"--check"],input=script,capture_output=True,text=True,timeout=10)
             self.assertEqual(run.returncode,0,run.stderr)
         snippets=[]
-        for name in ("canApplyPhotoResult","comparableKey"):
+        for name in ("canApplyPhotoResult","comparableKey","approvalCostFields"):
             m=re.search(r"^function "+name+r"\(.*?^\}",html,re.M|re.S)
             self.assertIsNotNone(m)
             snippets.append(m.group())
         checks="""
 const assert=require('node:assert/strict');
+assert.deepEqual(approvalCostFields('car','',''),{kind:'car'});
+assert.deepEqual(approvalCostFields('car','0','2026-12-03'),{kind:'car',purchase_cost:'0.00',purchased_on:'2026-12-03'});
+assert.deepEqual(approvalCostFields('part','12,34','2026-12-03'),{kind:'part',purchase_cost:'12.34',purchased_on:'2026-12-03'});
+for(const v of ['-2','1e3','1.999','1000001'])assert.throws(()=>approvalCostFields('car',v,'2026-12-03'));
+assert.throws(()=>approvalCostFields('car','20',''));
+assert.throws(()=>approvalCostFields('other','',''));
 const waiting={id:'a',g:2,name:'',description:''};
 const current={...waiting,busy:false,activeSearch:null};
 const ready={id:'a',status:'ready'};

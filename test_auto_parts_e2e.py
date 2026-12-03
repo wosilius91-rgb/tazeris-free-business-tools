@@ -246,9 +246,17 @@ class EndToEnd(unittest.TestCase):
                     "sources":[{"url":"https://example.lt/test/3","price":80,"admin_confirmed":True},
                                {"url":"https://example.lt/test/4","price":120,"admin_confirmed":True}]}
                 post("/api/items",manual,409)
-                manual.update(photo=photo,photos=[photo])
+                manual.update(photo=photo,photos=[photo],kind="car",purchase_cost="42.50",purchased_on="2026-12-03")
                 post("/api/items",manual,201)
                 post("/api/items",manual,201)
+                car=next(i for i in get("/api/items",200,True)["items"] if i["id"]==manual_key)
+                self.assertEqual(car["kind"],"car")
+                self.assertEqual(car["purchase_cost_cents"],4250)
+                public_car=next(i for i in get("/api/preview/items",200,True)["items"] if i["id"]==manual_key)
+                self.assertEqual(public_car["kind"],"car")
+                self.assertNotIn("purchase_cost_cents",public_car)
+                with store.connection() as conn:
+                    self.assertEqual(conn.execute("SELECT count(*) FROM auto_parts_cost_audit WHERE item_id=%s",(manual_key,)).fetchone()[0],1)
                 self.assertFalse(queue.apply_one(dict(result,id=manual_key)))
                 with store.connection() as conn:
                     self.assertEqual(conn.execute("SELECT status FROM auto_parts_valuation_queue WHERE id=%s",(manual_key,)).fetchone()[0],"completed")

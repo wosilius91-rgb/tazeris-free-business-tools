@@ -23,7 +23,7 @@ button {background:#42a5f5;color:#071b2e} a{color:#8bcaff}
 @media(max-width:370px){#adminMenu{grid-template-columns:repeat(2,minmax(0,1fr))}}
 </style><h1 class="workshop-banner"><img src="/autovalta-logo.png" width="2172" height="724" alt="AUTOVALTA – automobilių supirkimas, transportavimas, dalys"></h1><section id="shared"><h2>AUTOVALTA valdymas</h2><p id="sharedStatus" role="status"></p><details id="loginPanel" open><summary>Administratoriaus prisijungimas</summary><button id="sharedPasskeyLogin" type="button">Prisijungti su telefono atrakinimu</button><p id="passkeyLoginStatus" role="status"></p><details><summary>Pirmasis susiejimas arba prieigos atkūrimas</summary><form id="sharedLogin"><input id="sharedPassword" type="password" autocomplete="current-password" required placeholder="Slaptažodis"><button>Prisijungti</button></form><small>Prisijungus vieną kartą, susiek telefoną. Vėliau svetainės slaptažodžio įvesti nereikės.</small></details></details><div id="sharedAdmin" hidden><nav id="adminMenu" aria-label="Valdymo meniu"><button type="button" data-admin-page="valuation">Vertinimas</button><button type="button" data-admin-page="stock">Sandėlis</button><button type="button" data-admin-page="buy">Supirkimas</button><button type="button" data-admin-page="transport">Transportavimas</button><button type="button" data-admin-page="ads">Reklama</button><button type="button" data-admin-page="clients">Klientai</button><button type="button" data-admin-page="finance">Finansai</button><button type="button" data-admin-page="settings">Nustatymai</button></nav>
 <div data-admin-panel="settings" hidden><h3 class="panelTitle">Nustatymai</h3><p class="panelNote">Vidinė konfigūracija. Viešas pavadinimas AUTOVALTA ir esamas domenas nekeičiami. Paslaugų pasirinkimas nėra leidimas skelbti reklamą ar priimti užsakymus.</p><form id="settingsForm"><label for="settingsName">Numatomas pavadinimas</label><input id="settingsName" maxlength="80" required><label for="settingsPhone">Numatomas telefono numeris (nepublikuojamas)</label><input id="settingsPhone" type="tel" maxlength="32" placeholder="+370…"><label for="settingsTerritory">Paslaugų teritorija</label><input id="settingsTerritory" maxlength="300"><label for="settingsTransportDetails">Tralo duomenys (privati svetainės peržiūra)</label><input id="settingsTransportDetails" maxlength="500" placeholder="Markė, modelis, leistina apkrova, kita svarbi informacija"><label for="settingsBudget">Vidinis supirkimo biudžetas (€)</label><input id="settingsBudget" inputmode="decimal" required><fieldset><legend>Planuojamos veiklos</legend><label><input id="settingsBuy" type="checkbox">Supirkimas</label><label><input id="settingsTransport" type="checkbox">Transportavimas</label><label><input id="settingsParts" type="checkbox">Dalys</label></fieldset><button type="submit" id="settingsSave" disabled>Išsaugoti nustatymus</button></form><p id="settingsStatus" role="status"></p><p><a href="/svetaine" style="display:block;padding:14px;border:1px solid #8bcaff;border-radius:9px;text-align:center;font-weight:750">AUTOVALTA – klientams skirta svetainė</a></p><button id="sharedLogout">Atsijungti</button> <button id="sharedPasskeyRegister" type="button">Susieti telefoną be slaptažodžio</button><p id="passkeyRegisterStatus" role="status"></p><p><a href="/api/backup" download>Atsisiųsti sandėlio atsarginę kopiją (ZIP)</a></p></div>
-<div data-admin-panel="valuation"><h3 class="panelTitle">Vertinimas</h3><h3>Įkelti detalės nuotraukas (iki 6)</h3><input id="sharedPhoto" type="file" multiple accept="image/jpeg,image/png,image/webp"><p id="sharedUploadStatus" role="status"></p><img id="sharedPreview" alt="Įkelta detalės nuotrauka" hidden><div id="sharedExtraPreview"></div><label for="sharedHint">Detalės pavadinimas ar OEM (jei žinomas)</label><input id="sharedHint" maxlength="200" placeholder="Pvz., detalės pavadinimas ir OEM"><button id="sharedUpload">Įkelti nuotraukas vertinimui</button><h3>Vertinimo užklausos</h3><button id="sharedRequestsRefresh" type="button">Atnaujinti būsenas</button><div id="sharedRequests" role="status"></div><div id="sharedValuation" hidden><input id="sharedName" placeholder="Detalės pavadinimas / OEM kodas"><textarea id="sharedDescription" placeholder="Lietuviškas detalės aprašymas" rows="4" style="width:100%;box-sizing:border-box"></textarea><button id="sharedDraftSave" type="button">Išsaugoti juodraštį</button><button id="sharedFind">Ieškoti kainų</button><div id="sharedLabelCodes" role="status"></div><div id="sharedEvidence" aria-live="polite"></div><button id="sharedCommit" disabled>Į sandėlį</button></div></div><div id="sharedStock" data-admin-panel="stock" hidden><h3 class="panelTitle">Sandėlis</h3><label for="stockKind">Kategorija</label><select id="stockKind"><option value="all">Visos prekės</option><option value="car">Automobiliai</option><option value="part">Detalės</option></select><label for="stockStatus">Būsena</label><select id="stockStatus"><option value="available">Parduodama</option><option value="sold">Parduota (visa istorija)</option><option value="all">Visos</option></select><div id="sharedList"></div></div>
+<div data-admin-panel="valuation"><h3 class="panelTitle">Vertinimas</h3><h3>Įkelti automobilio arba detalės nuotraukas (iki 6)</h3><input id="sharedPhoto" type="file" multiple accept="image/jpeg,image/png,image/webp"><p id="sharedUploadStatus" role="status"></p><img id="sharedPreview" alt="Įkelta detalės nuotrauka" hidden><div id="sharedExtraPreview"></div><label for="sharedHint">Detalės pavadinimas ar OEM (jei žinomas)</label><input id="sharedHint" maxlength="200" placeholder="Pvz., detalės pavadinimas ir OEM"><button id="sharedUpload">Įkelti nuotraukas vertinimui</button><h3>Vertinimo užklausos</h3><button id="sharedRequestsRefresh" type="button">Atnaujinti būsenas</button><div id="sharedRequests" role="status"></div><div id="sharedValuation" hidden><input id="sharedName" placeholder="Detalės pavadinimas / OEM kodas"><textarea id="sharedDescription" placeholder="Lietuviškas detalės aprašymas" rows="4" style="width:100%;box-sizing:border-box"></textarea><button id="sharedDraftSave" type="button">Išsaugoti juodraštį</button><button id="sharedFind">Ieškoti kainų</button><div id="sharedLabelCodes" role="status"></div><div id="sharedEvidence" aria-live="polite"></div><div id="sharedApprovalFields" hidden><label for="sharedKind">Prekės kategorija</label><select id="sharedKind"><option value="part">Detalė</option><option value="car">Automobilis</option></select><label for="sharedPurchaseCost">Faktinė įsigijimo suma (€), jei žinoma</label><input id="sharedPurchaseCost" inputmode="decimal" placeholder="Neįvesta – savikaina nežinoma"><label for="sharedPurchasedOn">Įsigijimo data (jei įvesta suma)</label><input id="sharedPurchasedOn" type="date"></div><button id="sharedCommit" disabled>Į sandėlį</button></div></div><div id="sharedStock" data-admin-panel="stock" hidden><h3 class="panelTitle">Sandėlis</h3><label for="stockKind">Kategorija</label><select id="stockKind"><option value="all">Visos prekės</option><option value="car">Automobiliai</option><option value="part">Detalės</option></select><label for="stockStatus">Būsena</label><select id="stockStatus"><option value="available">Parduodama</option><option value="sold">Parduota (visa istorija)</option><option value="all">Visos</option></select><div id="sharedList"></div></div>
 <div data-admin-panel="buy" hidden><h3 class="panelTitle">Supirkimas</h3><p id="buyBudget">Vidinis supirkimo biudžetas: 1 000 €.</p><p class="panelNote">Užklausų registras dar neįdiegtas. Biudžetą galima keisti nustatymuose.</p><button type="button" data-admin-go="settings">Keisti biudžetą</button></div>
 <div data-admin-panel="transport" hidden><h3 class="panelTitle">Transportavimas</h3><p class="panelNote">Paslauga neaktyvuota. Užsakymai dar nepriimami.</p><button type="button" data-admin-go="settings">Paslaugų nustatymai</button></div>
 <div data-admin-panel="ads" hidden><h3 class="panelTitle">Reklama</h3><p class="panelNote">Reklama ir automatinis publikavimas išjungti. Facebook ir Skelbiu.lt jungtys nepatvirtintos. Jokie skelbimai automatiškai nesiunčiami.</p></div>
@@ -230,6 +230,7 @@ function clearQuote(){
   waitingPhotoDraft=null;
   sharedQuote=null;
   el('sharedCommit').disabled=true;
+  el('sharedApprovalFields').hidden=true;
   el('sharedEvidence').replaceChildren();
 }
 function resetUpload(){
@@ -238,6 +239,9 @@ function resetUpload(){
   autoDescription='';
   el('sharedName').value='';
   el('sharedDescription').value='';
+  el('sharedKind').value='part';
+  el('sharedPurchaseCost').value='';
+  el('sharedPurchasedOn').value=financeToday();
   sharedPhotos=[];
   submissionId=null;
   uploadAttemptId=null;
@@ -431,6 +435,7 @@ function showComparableEvidence(name,initial,current,note='',restoreConfirmed=fa
     if(!current())return;
     sharedQuote=calculateQuote(name,[...selected.values()]);
     el('sharedCommit').disabled=!sharedQuote||commitBusy;
+    el('sharedApprovalFields').hidden=!sharedQuote;
     summary.textContent=sharedQuote?'Orientacinė rinkos kaina: '+euro(sharedQuote.market)+' · Greito pardavimo: '+euro(sharedQuote.quick)+' (85 % rinkos kainos; pagal patikrintus pasiūlymus).':(note?note+' ':'')+'Atverkite ir patvirtinkite bent du skirtingus aktyvius skelbimus, atitinkančius detalę ir kainą.';
   };
   const appendSource=(x,confirmed=false)=>{
@@ -521,23 +526,36 @@ el('sharedFind').onclick=async()=>{
   }catch(e){if(current())showComparableEvidence(name,[],current,'Automatinė paieška nepavyko. Galite pridėti originalius skelbimus.')}
   finally{b.disabled=false;if(admin)void refreshRequests()}
 };
+function approvalCostFields(kind,value,date){
+  if(!['car','part'].includes(kind))throw Error('Pasirinkite prekės kategoriją.');
+  const raw=String(value).trim();
+  if(!raw)return {kind};
+  if(!/^\d+(?:[,.]\d{1,2})?$/.test(raw))throw Error('Įveskite faktinę įsigijimo sumą arba palikite tuščią.');
+  const [whole,fraction='']=raw.replace(',','.').split('.');
+  const cents=Number(whole)*100+Number(fraction.padEnd(2,'0'));
+  if(!Number.isSafeInteger(cents)||cents<0||cents>100000000)throw Error('Netinkama įsigijimo suma.');
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(date))throw Error('Nurodykite įsigijimo datą.');
+  return {kind,purchase_cost:(cents/100).toFixed(2),purchased_on:date};
+}
 el('sharedCommit').onclick=async()=>{
   const q=sharedQuote,description=el('sharedDescription').value.trim(),photo=el('sharedUploadStatus').dataset.photo;
   if(!q||!description||!photo||commitBusy||q.name!==el('sharedName').value.trim())return;
+  let cost;
+  try{cost=approvalCostFields(el('sharedKind').value,el('sharedPurchaseCost').value,el('sharedPurchasedOn').value)}catch(e){el('sharedUploadStatus').textContent=e.message;return}
   const b=el('sharedCommit');
   commitBusy=true;b.disabled=true;
-  for(const id of ['sharedPhoto','sharedName','sharedDescription','sharedUpload','sharedFind','sharedDraftSave','sharedLogout'])el(id).disabled=true;
+  for(const id of ['sharedPhoto','sharedName','sharedDescription','sharedKind','sharedPurchaseCost','sharedPurchasedOn','sharedUpload','sharedFind','sharedDraftSave','sharedLogout'])el(id).disabled=true;
   try{
     submissionId??=crypto.randomUUID();
-    await api('items',{...q,description,photo,photos:[...sharedPhotos],request_id:submissionId});
+    await api('items',{...q,...cost,description,photo,photos:[...sharedPhotos],request_id:submissionId});
     resetUpload();
     el('sharedPhoto').value='';
-    el('sharedUploadStatus').textContent='Detalė įrašyta į bendrą sandėlį.';
+    el('sharedUploadStatus').textContent='Prekė įrašyta į bendrą sandėlį.';
     await refresh();
   }catch(e){el('sharedUploadStatus').textContent=e.message}
   finally{
     commitBusy=false;
-    for(const id of ['sharedPhoto','sharedName','sharedDescription','sharedUpload','sharedFind','sharedDraftSave','sharedLogout'])el(id).disabled=false;
+    for(const id of ['sharedPhoto','sharedName','sharedDescription','sharedKind','sharedPurchaseCost','sharedPurchasedOn','sharedUpload','sharedFind','sharedDraftSave','sharedLogout'])el(id).disabled=false;
     b.disabled=!sharedQuote;
   }
 };
