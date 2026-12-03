@@ -141,7 +141,33 @@ def summarize_listings(groups):
  prices.sort(key=lambda x:x['price'])
  return prices,candidates
 
+def price_results(q):
+ out=[];candidates=[];groups={}
+ # Reject obviously unrelated search hits; snippets remain unverified evidence.
+ try:
+  if q:
+   results=[]; failures=[]
+   def lookup(request):
+    query,region=request
+    try:return DDGS(timeout=8).text(query,region=region,max_results=15)
+    except Exception as e:
+     failures.append(type(e).__name__);return []
+   with ThreadPoolExecutor(max_workers=4) as pool:
+    for batch in pool.map(lookup,[(q+' naudota detalė kaina €','lt-lt'),(q+' naudotos autodetalės parduoda €','lt-lt'),(q+' site:rrr.lt','lt-lt'),(q+' site:skelbiu.lt','lt-lt')]):results.extend(batch)
+   for x in results:
+    url=x.get('href','');title=x.get('title','');body=x.get('body','')
+    if not lithuanian_listing_url(url):continue
+    key=listing_key(url)
+    if key is None or not matching_listing(q,title,body,url):continue
+    accumulate_listing(groups,key,url,title,body)
+  out,candidates=summarize_listings(groups)
+  if q and not results and failures:
+   return 503,{'error':'Paieškos šaltiniai laikinai nepasiekiami','prices':[],'candidates':[]}
+  return 200,{'prices':out,'candidates':candidates,'verification':'unverified_search_snippets','notice':'Kainos rastos Lietuvos svetainių paieškos ištraukose; originalūs skelbimai nepatikrinti. Nevertinti kaip patvirtintų rinkos kainų.'}
+ except Exception:return 503,{'error':'Paieška laikinai nepasiekiama','prices':[],'candidates':[]}
+
 class Handler(BaseHTTPRequestHandler):
+ def price_results(self,q):return price_results(q)
  def send(self,status,data,kind):
   self.send_response(status);self.send_header('Content-Type',kind);self.send_header('Cache-Control','no-store');self.send_header('X-Content-Type-Options','nosniff');self.send_header('Content-Length',str(len(data)));self.end_headers();self.wfile.write(data)
  def do_POST(self):
@@ -163,29 +189,8 @@ class Handler(BaseHTTPRequestHandler):
    q=parse_qs(p.query).get('q',[''])[0].strip()[:200]
    if len(q)<3:
     self.send(400,b'{"error":"Search query too short"}','application/json');return
-   out=[];candidates=[];groups={}
-   # Reject obviously unrelated search hits; snippets remain unverified evidence.
-   try:
-    if q:
-     results=[]; failures=[]
-     def lookup(request):
-      query,region=request
-      try:return DDGS(timeout=8).text(query,region=region,max_results=15)
-      except Exception as e:
-       failures.append(type(e).__name__);return []
-     with ThreadPoolExecutor(max_workers=4) as pool:
-      for batch in pool.map(lookup,[(q+' naudota detalė kaina €','lt-lt'),(q+' naudotos autodetalės parduoda €','lt-lt'),(q+' site:rrr.lt','lt-lt'),(q+' site:skelbiu.lt','lt-lt')]):results.extend(batch)
-     for x in results:
-      url=x.get('href','');title=x.get('title','');body=x.get('body','')
-      if not lithuanian_listing_url(url):continue
-      key=listing_key(url)
-      if key is None or not matching_listing(q,title,body,url):continue
-      accumulate_listing(groups,key,url,title,body)
-    out,candidates=summarize_listings(groups)
-    if q and not results and failures:
-     self.send(503,json.dumps({'error':'Paieškos šaltiniai laikinai nepasiekiami','prices':[]}).encode(),'application/json');return
-    self.send(200,json.dumps({'prices':out,'candidates':candidates,'verification':'unverified_search_snippets','notice':'Kainos rastos Lietuvos svetainių paieškos ištraukose; originalūs skelbimai nepatikrinti. Nevertinti kaip patvirtintų rinkos kainų.'}).encode(),'application/json')
-   except Exception:self.send(503,b'{"error":"Paieska laikinai nepasiekiama","prices":[]}','application/json')
+   status,payload=self.price_results(q)
+   self.send(status,json.dumps(payload,ensure_ascii=False).encode(),'application/json')
   else:self.send(404,b'Not found','text/plain')
 def deployment_smoke_check(port):
  # Exercise the actual deployed HTTP handler without creating inventory,
@@ -217,6 +222,7 @@ def deployment_smoke_check(port):
   ('anonymous_backup','/api/backup','GET',origin,401,lambda v:True),
   ('anonymous_drafts','/api/valuation-requests','GET',origin,401,lambda v:True),
   ('anonymous_draft_edit','/api/valuation-requests/00000000-0000-4000-8000-000000000000/identity','POST',origin,401,lambda v:True),
+  ('anonymous_draft_search','/api/valuation-requests/00000000-0000-4000-8000-000000000000/search','POST',origin,401,lambda v:True),
   ('anonymous_draft_reject','/api/valuation-requests/00000000-0000-4000-8000-000000000000/reject','POST',origin,401,lambda v:True),
   ('foreign_origin','/api/passkey/login/options','POST','https://invalid.example',403,lambda v:True),
   ('public_catalogue','/api/items','GET',origin,200,

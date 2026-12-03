@@ -168,6 +168,21 @@ class EndToEnd(unittest.TestCase):
                 self.assertEqual(draft["identity"],identity)
                 self.assertEqual(call(other)[0],404)
                 self.assertFalse(any(i["id"]==reject_key for i in get("/api/items",200)["items"]))
+                search_path="/api/valuation-requests/"+reject_key+"/search"
+                post(search_path,identity,401,False)
+                fixture={"prices":[{"url":"https://example.lt/test/9","price":80,"verified":False,"source":"search_snippet"}],"candidates":[]}
+                with patch("auto_parts_server.price_results",return_value=(200,fixture)):
+                    post(search_path,identity,200)
+                draft=next(j for j in get("/api/valuation-requests",200,True)["requests"] if j["id"]==reject_key)
+                self.assertEqual(draft["search"]["state"],"needs_review")
+                self.assertEqual(draft["search"]["prices"],fixture["prices"])
+                self.assertNotIn("token",draft["search"])
+                self.assertEqual(call(other)[0],404)
+                self.assertFalse(any(i["id"]==reject_key for i in get("/api/items",200)["items"]))
+                token=queue.begin_search(reject_key,identity["name"],identity["description"])
+                post(identity_path,dict(identity,name="Pakeistas OEM"),200)
+                self.assertFalse(queue.finish_search(reject_key,token,200,fixture))
+                self.assertFalse(queue.apply_one(dict(result,id=reject_key)))
                 post(reject_path,{},401,False)
                 post(reject_path,{},200)
                 post(reject_path,{},200)

@@ -228,6 +228,20 @@ def handle(h):
                 photos=photo_paths(data)
                 status=queue.enqueue(data["request_id"],photos)
                 reply(h,202,{"id":data["request_id"],"status":status})
+            elif re.fullmatch(r"/api/valuation-requests/[0-9a-f-]{36}/search",path):
+                import auto_parts_valuation_queue as queue
+                data=body(h)
+                key=path.split("/")[3]
+                name=data["name"]
+                token=queue.begin_search(key,name,data.get("description",""))
+                if token is None:
+                    reply(h,404,{"error":"Not found"})
+                else:
+                    status,result=h.price_results(name.strip())
+                    if not queue.finish_search(key,token,status,result):
+                        reply(h,409,{"error":"Juodraštis pakeistas. Ieškokite iš naujo."})
+                    else:
+                        reply(h,status,result)
             elif re.fullmatch(r"/api/valuation-requests/[0-9a-f-]{36}/(identity|reject)",path):
                 import auto_parts_valuation_queue as queue
                 key=path.split("/")[3]

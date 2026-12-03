@@ -117,7 +117,11 @@ function openDraft(job, hint=''){
   el('sharedName').value=identity.name||'';
   el('sharedDescription').value=identity.description||'';
   suggestLithuanianDescription();
-  if(job.status==='ready'&&job.draft&&job.draft.name===el('sharedName').value.trim()){
+  if(job.search&&job.search.name===el('sharedName').value.trim()&&['needs_review','failed'].includes(job.search.state)){
+    const d=job.search,g=searchGeneration,session=sessionGeneration;
+    const current=()=>admin&&g===searchGeneration&&session===sessionGeneration&&submissionId===job.id&&el('sharedName').value.trim()===d.name;
+    showComparableEvidence(d.name,[...(d.prices||[]),...(d.candidates||[])],current,d.error||'Išsaugoti nepatvirtinti paieškos rezultatai. Atverkite originalius skelbimus.');
+  }else if(job.status==='ready'&&job.draft&&job.draft.name===el('sharedName').value.trim()){
     const d=job.draft,g=searchGeneration,session=sessionGeneration;
     const current=()=>admin&&g===searchGeneration&&session===sessionGeneration&&submissionId===job.id&&el('sharedName').value.trim()===d.name;
     showComparableEvidence(d.name,d.sources||[],current,'Privatus vertinimas: rinkos '+euro(d.market)+' · greito pardavimo '+euro(d.quick)+'. Patvirtinkite šaltinius prieš įrašydami.');
@@ -133,13 +137,13 @@ async function refreshRequests(){
     if(!admin||generation!==requestGeneration)return;
     const completed=catalogChanged(knownRequestStates,requests);
     knownRequestStates=new Map(requests.map(job=>[job.id,job.status]));
-    pendingRequestIds=new Set(requests.filter(job=>job.status==='pending').map(job=>job.id));
+    pendingRequestIds=new Set(requests.filter(job=>job.status==='pending'||(job.search?.state==='evaluating'&&Date.now()/1000-job.search.started_at<120)).map(job=>job.id));
     target.replaceChildren();
     for(const job of requests){
       const row=document.createElement('article');
       const im=document.createElement('img');im.src=job.photo;im.loading='lazy';im.alt='Vertinama detalė';im.style.maxWidth='100px';row.append(im);
       const note=document.createElement('p');
-      note.textContent=({pending:'Privatus juodraštis – galite iškart ieškoti pagal modelį / OEM; automatinis nuotraukos vertinimas dar laukia',ready:'Privatus vertinimas parengtas – peržiūrėkite ir patvirtinkite',completed:'Įrašyta į bendrą sandėlį',needs_review:'Reikia patikslinimo',rejected:'Atmestas privatus juodraštis'}[job.status]||'Nežinoma būsena')+(job.note?' · '+job.note:'');row.append(note);
+      note.textContent=({pending:'Privatus juodraštis – galite iškart ieškoti pagal modelį / OEM; automatinis nuotraukos vertinimas dar laukia',ready:'Privatus vertinimas parengtas – peržiūrėkite ir patvirtinkite',completed:'Įrašyta į bendrą sandėlį',needs_review:'Reikia patikslinimo',rejected:'Atmestas privatus juodraštis'}[job.status]||'Nežinoma būsena')+(job.note?' · '+job.note:'')+(job.search?.state==='evaluating'?(Date.now()/1000-job.search.started_at<120?' · Ieškoma kainų…':' · Paieška nutrūko, galima kartoti'):job.search?.state==='failed'?' · Paieška nepavyko, galima kartoti':'');row.append(note);
       if(job.status==='needs_review'||job.status==='pending'||job.status==='ready'){
         const button=document.createElement('button');button.textContent=job.status==='ready'?'Peržiūrėti juodraštį':'Įvertinti rankiniu būdu';
         button.onclick=()=>{
@@ -413,17 +417,13 @@ el('sharedFind').onclick=async()=>{
   b.disabled=true;
   el('sharedEvidence').textContent='Ieškoma kainų…';
   try{
-    if(submissionId)await api('valuation-requests/'+submissionId+'/identity',{name,description:el('sharedDescription').value.trim()});
+    if(!submissionId)throw Error('Nėra privataus juodraščio');
+    const d=await api('valuation-requests/'+submissionId+'/search',{name,description:el('sharedDescription').value.trim()});
     if(!current())return;
-    const r=await fetch('/prices?q='+encodeURIComponent(name),{signal:AbortSignal.timeout(60000),cache:'no-store'});
-    checkUnauthorized(r.status,generation);
-    const d=await r.json();
-    if(!current())return;
-    if(!r.ok)throw Error(d.error||'Paieška nepavyko');
     const sources=[...(Array.isArray(d.prices)?d.prices:[]),...(Array.isArray(d.candidates)?d.candidates:[])];
     showComparableEvidence(name,sources,current,sources.length<2?'Automatinė paieška nerado pakankamai pasiūlymų.':'Atverkite originalų skelbimą, įrašykite arba pataisykite jo kainą ir patvirtinkite.');
   }catch(e){if(current())showComparableEvidence(name,[],current,'Automatinė paieška nepavyko. Galite pridėti originalius skelbimus.')}
-  finally{b.disabled=false}
+  finally{b.disabled=false;if(admin)void refreshRequests()}
 };
 el('sharedCommit').onclick=async()=>{
   const q=sharedQuote,description=el('sharedDescription').value.trim(),photo=el('sharedUploadStatus').dataset.photo;
