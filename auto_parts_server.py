@@ -176,10 +176,21 @@ def formatted_oem_match(query,title):
    return any(compact(m.group())==wanted for m in re.finditer(r'(?<![a-z0-9])'+pattern+r'(?![a-z0-9])',search_text(title)))
  return None
 
+def compact_oem_labels(value):
+ # Normalize known label formats inside a longer descriptive query/title.
+ # Do not compact unrelated words or use the listing URL as OEM evidence.
+ value=search_text(value)
+ for pattern in _OEM_FORMATS:
+  value=re.sub(r'(?<![a-z0-9])'+pattern+r'(?![a-z0-9])',
+               lambda m:re.sub(r'[ ._-]','',m.group()),value)
+ return value
+
 def matching_listing(q,title,body,url):
  formatted=formatted_oem_match(q,title)
  if formatted is not None:return formatted
- tokens=re.findall(r'[\w-]+',search_text(q).replace('mercedes-benz','mercedes'))
+ q=compact_oem_labels(q)
+ title_normalized=compact_oem_labels(title)
+ tokens=re.findall(r'[\w-]+',q.replace('mercedes-benz','mercedes'))
  # Short model and generation identifiers (A6, C7, E70, W212, Mk5) must
  # appear in the actual listing, not just in related recommendations.
  model_codes=[t for t in tokens if re.fullmatch(r'(?:[a-z][0-9]{1,3}|mk[0-9]{1,2})',t)]
@@ -191,7 +202,7 @@ def matching_listing(q,title,body,url):
  if not matching_part_family(search_text(q),primary):return False
  def exact(t):return bool(re.search(r'(?<![a-z0-9])'+re.escape(t)+r'(?![a-z0-9])',primary))
  if any(not exact(t) for t in model_codes):return False
- if identifiers and not all(exact(t) for t in identifiers):return False
+ if identifiers and not all(re.search(r'(?<![a-z0-9])'+re.escape(t)+r'(?![a-z0-9])',title_normalized) for t in identifiers):return False
  words=[t for t in tokens if t not in identifiers]
  # Require descriptive matches in the primary title/path; a related item in
  # the snippet must not establish the listing's identity.
