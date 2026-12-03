@@ -110,6 +110,8 @@ def insert_item(payload, request_id=None):
             if existing is None or existing[0] != payload:
                 raise InventoryConflict("Submission already exists with different data")
             return key
+        from auto_parts_finance import cost_audit
+        if "purchase_cost_cents" in payload: cost_audit(conn,key,1,payload)
         # Persist publication intentions atomically; never post without a verified connector.
         from auto_parts_domain import money
         import auto_parts_publication
@@ -140,6 +142,14 @@ def update_item(key, payload, revision):
             auto_parts_publication.cancel_unsent_intents(conn, key)
             auto_parts_publication.record_sale_closures(conn, key)
     return row[0]
+
+def update_cost(key, fields, revision):
+    from auto_parts_finance import cost_audit
+    with connection() as conn:
+        row=conn.execute("UPDATE auto_parts_inventory SET payload=payload || %s::jsonb,revision=revision+1 WHERE id=%s AND revision=%s RETURNING revision,payload",(json.dumps(fields),key,revision)).fetchone()
+        if not row: raise InventoryConflict("Missing item or conflicting revision")
+        cost_audit(conn,key,row[0],row[1])
+        return row[0]
 
 def list_items():
     with connection() as conn:

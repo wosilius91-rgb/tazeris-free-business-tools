@@ -249,6 +249,8 @@ def deployment_smoke_check(port):
   ('anonymous_enrollment','/api/passkey/register/options','POST',origin,401,lambda v:True),
   ('anonymous_upload','/api/upload','POST',origin,401,lambda v:True),
   ('anonymous_reports','/api/report?period=7d','GET',origin,401,lambda v:True),
+  ('anonymous_finance','/api/finance','GET',origin,401,lambda v:True),
+  ('anonymous_finance_write','/api/finance','POST',origin,401,lambda v:True),
   ('anonymous_backup','/api/backup','GET',origin,401,lambda v:True),
   ('anonymous_drafts','/api/valuation-requests','GET',origin,401,lambda v:True),
   ('anonymous_preview','/perziura','GET',origin,401,lambda v:True),

@@ -166,6 +166,13 @@ def handle(h):
                 else:
                     from auto_parts_backup import send_backup
                     send_backup(h,reply)
+            elif path=="/api/finance":
+                if not admin(h): reply(h,401,{"error":"Unauthorized"})
+                else:
+                    from urllib.parse import parse_qs
+                    import auto_parts_finance as finance
+                    query=parse_qs(urlparse(h.path).query)
+                    reply(h,200,finance.load_report(query.get("period",["1m"])[0],query.get("activity",["all"])[0]))
             elif path=="/api/report":
                 if not admin(h): reply(h,401,{"error":"Unauthorized"})
                 else:
@@ -230,6 +237,21 @@ def handle(h):
                 revoke_session(h)
                 reply(h,200,{"ok":True},auth.clear_cookie())
             elif not admin(h): reply(h,401,{"error":"Unauthorized"})
+            elif path=="/api/finance":
+                import auto_parts_finance as finance
+                reply(h,200,finance.save(body(h)))
+            elif re.fullmatch(r"/api/items/[0-9a-f-]{36}/cost",path):
+                import auto_parts_finance as finance
+                data=body(h)
+                key=finance.uuid(path.split("/")[3])
+                item=load_item(key)
+                if not item: reply(h,404,{"error":"Not found"})
+                elif item["revision"]!=data["revision"]: reply(h,409,{"error":"Conflict"})
+                else:
+                    fields=finance.cost_fields(data)
+                    if "purchase_cost_cents" not in fields: raise ValueError("Actual purchase cost required")
+                    revision=store.update_cost(key,fields,item["revision"])
+                    reply(h,200,{"revision":revision})
             elif path=="/api/upload":
                 data=body(h)
                 raw=base64.b64decode(data["data"],validate=True)
@@ -287,6 +309,8 @@ def handle(h):
                     if not store.get_image(image_path.rsplit("/",1)[1]): raise ValueError("Missing photo")
                 market,quick=validate_valuation(data["market"],data["quick"],sources)
                 payload=dict(name=name,description=description,photo=photo,photos=photos,market=market/100,quick=quick/100,sources=sources,status="available")
+                from auto_parts_finance import cost_fields
+                payload.update(cost_fields(data))
                 request_id=data.get("request_id")
                 if request_id is not None and (not isinstance(request_id,str) or not re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",request_id)):
                     raise ValueError("Invalid submission identifier")

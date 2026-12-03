@@ -64,6 +64,8 @@ class EndToEnd(unittest.TestCase):
             try:
                 self.assertFalse(get("/api/session", 200)["admin"])
                 get("/api/report", 401)
+                get("/api/finance",401)
+                post("/api/finance",{},401,False)
                 get("/api/valuation-requests", 401)
                 get("/api/backup", 401)
                 self.assertEqual(call("/perziura")[0],401)
@@ -161,6 +163,34 @@ class EndToEnd(unittest.TestCase):
                 jobs=get("/api/items/"+key+"/publications",200,True)["jobs"]
                 self.assertEqual(len(jobs),4)
                 self.assertTrue(all(j["status"]=="cancelled" for j in jobs))
+                # Actual costs and manual ledger entries are private and auditable.
+                sold_item=next(i for i in get("/api/items",200,True)["items"] if i["id"]==key)
+                from datetime import datetime
+                from zoneinfo import ZoneInfo
+                today=datetime.now(ZoneInfo("Europe/Vilnius")).date().isoformat()
+                cost={"revision":sold_item["revision"],"purchase_cost":"40.00","purchased_on":today,"kind":"part"}
+                post("/api/items/"+key+"/cost",cost,401,False)
+                post("/api/items/"+key+"/cost",cost,200)
+                post("/api/items/"+key+"/cost",cost,409)
+                ledger={"id":str(uuid.uuid4()),"category":"item_cost","activity":"parts","amount":"5.10","date":today,"item_id":key,"note":"Testinis remontas"}
+                post("/api/finance",ledger,200)
+                post("/api/finance",ledger,200)
+                post("/api/finance",dict(ledger,amount=6),409)
+                post("/api/finance",dict(ledger,revision=1,amount=6),200)
+                post("/api/finance",dict(ledger,revision=1,amount=7),409)
+                report=get("/api/finance?period=7d&activity=parts",200,True)
+                entries=[x for x in report["entries"] if x.get("item_id")==key]
+                self.assertEqual(len(entries),3)
+                self.assertEqual(sum(x["amount_cents"] for x in entries if x["category"]!="sale"),4600)
+                self.assertEqual(sum(x["amount_cents"] for x in entries if x["category"]=="sale"),7321)
+                self.assertEqual(len([x for x in entries if x["automatic"]]),2)
+                self.assertGreaterEqual(report["sold_known_margin_cents"],2721)
+                public=next(i for i in get("/api/items",200)["items"] if i["id"]==key)
+                self.assertNotIn("purchase_cost_cents",public)
+                self.assertNotIn("purchased_on",public)
+                with store.connection() as conn:
+                    self.assertEqual(conn.execute("SELECT count(*) FROM auto_parts_cashbook_audit WHERE entry_id=%s",(ledger["id"],)).fetchone()[0],2)
+                    self.assertEqual(conn.execute("SELECT count(*) FROM auto_parts_cost_audit WHERE item_id=%s",(key,)).fetchone()[0],1)
                 # Manual fallback cannot create an item for a different gallery.
                 manual_key=str(uuid.uuid4())
                 post("/api/valuation-requests",{"request_id":manual_key,"photo":photo,"photos":[photo]},202)
