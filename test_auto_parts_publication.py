@@ -65,7 +65,15 @@ class PublicationSafetyTests(unittest.TestCase):
         self.assertIn("external_id IS NOT NULL", sql)
         self.assertIn("last_price_cents IS DISTINCT FROM %s", sql)
         self.assertEqual(params, ("item-id", 3499))
-        self.assertEqual(conn.execute.call_count, 3)
+        # Two CREATE TABLEs, supersede obsolete updates, then select active listings.
+        self.assertEqual(conn.execute.call_count, 4)
+        supersede_sql, supersede_params = conn.execute.call_args_list[-2].args
+        self.assertIn("UPDATE auto_parts_listing_jobs", supersede_sql)
+        self.assertIn("status=\'superseded\'", supersede_sql)
+        self.assertIn("j.action=\'update\' AND j.status=\'blocked\'", supersede_sql)
+        self.assertIn("j.price_cents<>%s OR NOT EXISTS", supersede_sql)
+        self.assertIn("l.last_price_cents IS DISTINCT FROM j.price_cents", supersede_sql)
+        self.assertEqual(supersede_params, ("item-id", 3499))
 
     def test_price_update_rejects_invalid_quick_sale_price(self):
         for price in (0, -100, True, 1.5, "2000", None):
