@@ -127,7 +127,11 @@ function openDraft(job, hint=''){
   el('sharedName').value=identity.name||'';
   el('sharedDescription').value=identity.description||'';
   suggestLithuanianDescription();
-  if(job.search&&job.search.name===el('sharedName').value.trim()&&['needs_review','failed'].includes(job.search.state)){
+  if(job.status==='ready'&&job.draft?.reviewed_by_admin===true&&job.draft.name===el('sharedName').value.trim()){
+    const d=job.draft,g=searchGeneration,session=sessionGeneration;
+    const current=()=>admin&&g===searchGeneration&&session===sessionGeneration&&submissionId===job.id&&el('sharedName').value.trim()===d.name;
+    showComparableEvidence(d.name,d.sources||[],current,'Išsaugoti administratoriaus patikrinti skelbimai. Prieš įrašydami patikrinkite, ar kainos vis dar aktualios.',true);
+  }else if(job.search&&job.search.name===el('sharedName').value.trim()&&['needs_review','failed'].includes(job.search.state)){
     const d=job.search,g=searchGeneration,session=sessionGeneration;
     const current=()=>admin&&g===searchGeneration&&session===sessionGeneration&&submissionId===job.id&&el('sharedName').value.trim()===d.name;
     showComparableEvidence(d.name,[...(d.prices||[]),...(d.candidates||[])],current,d.error||'Išsaugoti nepatvirtinti paieškos rezultatai. Atverkite originalius skelbimus.');
@@ -376,7 +380,7 @@ function priceInput(value){
   const cents=Number(whole)*100+Number(fraction.padEnd(2,'0'));
   return Number.isSafeInteger(cents)&&cents>0&&cents<=100000000?cents/100:NaN;
 }
-function showComparableEvidence(name,initial,current,note=''){
+function showComparableEvidence(name,initial,current,note='',restoreConfirmed=false){
   if(!current())return;
   const evidence=el('sharedEvidence'),summary=document.createElement('p'),rows=document.createElement('div'),selected=new Map(),known=new Set();
   evidence.replaceChildren(summary,rows);
@@ -418,7 +422,7 @@ function showComparableEvidence(name,initial,current,note=''){
     refreshQuote();
   };
   // Leave room for manually verified listings when search returns many weak candidates.
-  for(const x of initial){if(known.size>=40)break;try{appendSource(x)}catch(e){}}
+  for(const x of initial){if(known.size>=(restoreConfirmed?50:40))break;try{appendSource(x,restoreConfirmed&&x.admin_confirmed===true)}catch(e){}}
   const manual=document.createElement('div'),heading=document.createElement('p'),url=document.createElement('input'),price=document.createElement('input'),add=document.createElement('button'),error=document.createElement('p');
   heading.textContent='Papildyti tikru patikrintu skelbimu';
   url.type='url';url.placeholder='Originalaus skelbimo HTTPS nuoroda';url.setAttribute('aria-label','Originalaus skelbimo nuoroda');
@@ -445,8 +449,13 @@ el('sharedDraftSave').onclick=async()=>{
   if(!name){el('sharedUploadStatus').textContent='Įveskite detalės pavadinimą arba OEM.';return;}
   const b=el('sharedDraftSave');b.disabled=true;
   try{
-    await api('valuation-requests/'+id+'/identity',{name,description});
-    if(submissionId===id)el('sharedUploadStatus').textContent='Privatus juodraštis išsaugotas.';
+    const quote=sharedQuote&&sharedQuote.name===name?sharedQuote:null;
+    const review=quote?{market:quote.market,quick:quote.quick,sources:quote.sources}:null;
+    await api('valuation-requests/'+id+'/identity',{name,description,review});
+    if(submissionId===id){
+      if(review)activeSearch=null;
+      el('sharedUploadStatus').textContent=review?'Privatus juodraštis su patikrintomis kainomis išsaugotas. Į sandėlį neįrašytas.':'Privatus juodraštis išsaugotas.';
+    }
     await refreshRequests();
   }catch(e){if(submissionId===id)el('sharedUploadStatus').textContent=e.message}
   finally{b.disabled=false}

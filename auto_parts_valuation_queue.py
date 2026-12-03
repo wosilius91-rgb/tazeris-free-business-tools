@@ -4,7 +4,9 @@ import os, json, uuid, base64, re
 from io import BytesIO
 from PIL import Image, ImageOps
 import auto_parts_storage as store
-from auto_parts_domain import money, comparable_listing_key
+from auto_parts_domain import money, comparable_listing_key, validate_valuation
+
+_UNCHANGED = object()
 
 def initialize(conn):
     conn.execute("""CREATE TABLE IF NOT EXISTS auto_parts_valuation_queue (
@@ -125,13 +127,22 @@ def list_requests():
         return [dict(id=str(k),status=s,note=n,photo=p[0],photos=p,created_at=t.isoformat(),draft=d,identity=identity,search=search)
                 for k,s,n,p,t,d,identity,search in rows]
 
-def edit_identity(key, name, description):
+def edit_identity(key, name, description, review=_UNCHANGED):
     key=request_id(key)
     if not isinstance(name,str) or not 1<=len(name.strip())<=200:
         raise ValueError("Invalid name")
     if not isinstance(description,str) or len(description.strip())>10000:
         raise ValueError("Invalid description")
     identity=dict(name=name.strip(),description=description.strip())
+    reviewed=None
+    if review is not _UNCHANGED and review is not None:
+        if not isinstance(review,dict) or set(review)!={"market","quick","sources"}:
+            raise ValueError("Invalid reviewed quote")
+        m,q=validate_valuation(review["market"],review["quick"],review["sources"])
+        sources=[dict(url=s["url"],price=money(s["price"])/100,
+                      title=str(s.get("title",""))[:300],admin_confirmed=True)
+                 for s in review["sources"]]
+        reviewed=dict(identity,market=m/100,quick=q/100,sources=sources,reviewed_by_admin=True)
     with store.connection() as conn:
         initialize(conn)
         row=conn.execute("""SELECT status,rejected_at FROM auto_parts_valuation_queue
@@ -140,12 +151,22 @@ def edit_identity(key, name, description):
         if row[0]=="completed" or row[1] is not None or conn.execute(
             "SELECT 1 FROM auto_parts_inventory WHERE id=%s",(key,)).fetchone():
             raise store.InventoryConflict("Draft is no longer editable")
-        conn.execute("""UPDATE auto_parts_valuation_queue SET
-            search_payload=CASE WHEN identity_payload->>'name'=%s THEN search_payload ELSE NULL END,
-            draft_payload=CASE WHEN draft_payload->>'name'=%s THEN draft_payload ELSE NULL END,
-            status='needs_review',note=NULL,
-            identity_payload=%s::jsonb, updated_at=now() WHERE id=%s""",
-            (identity["name"],identity["name"],json.dumps(identity,ensure_ascii=False),key))
+        if reviewed is not None:
+            # Explicitly save reviewed evidence, not inventory. Cancel an obsolete
+            # search lease so its eventual result cannot replace this saved review.
+            conn.execute("""UPDATE auto_parts_valuation_queue SET status='needs_review',
+                note=NULL,search_payload=NULL,draft_payload=%s::jsonb,
+                identity_payload=%s::jsonb,updated_at=now() WHERE id=%s""",
+                (json.dumps(reviewed,ensure_ascii=False),json.dumps(identity,ensure_ascii=False),key))
+        else:
+            conn.execute("""UPDATE auto_parts_valuation_queue SET
+                search_payload=CASE WHEN identity_payload->>'name'=%s THEN search_payload ELSE NULL END,
+                draft_payload=CASE WHEN draft_payload->>'name'=%s
+                    AND NOT (%s AND COALESCE(draft_payload->>'reviewed_by_admin'='true',false))
+                    THEN draft_payload ELSE NULL END,
+                status='needs_review',note=NULL,
+                identity_payload=%s::jsonb, updated_at=now() WHERE id=%s""",
+                (identity["name"],identity["name"],review is None,json.dumps(identity,ensure_ascii=False),key))
     return True
 
 def begin_search(key, name, description):
@@ -173,8 +194,9 @@ def begin_search(key, name, description):
         claim=dict(state="evaluating",name=identity["name"],token=token,started_at=now)
         # A manually identified draft must not be overwritten by a stale reserve worker.
         conn.execute("""UPDATE auto_parts_valuation_queue SET status='needs_review',note=NULL,
+            draft_payload=CASE WHEN draft_payload->>'name'=%s THEN draft_payload ELSE NULL END,
             identity_payload=%s::jsonb, search_payload=%s::jsonb,updated_at=now()
-            WHERE id=%s""",(json.dumps(identity,ensure_ascii=False),json.dumps(claim),key))
+            WHERE id=%s""",(identity["name"],json.dumps(identity,ensure_ascii=False),json.dumps(claim),key))
     return token
 
 def enqueue_search(key, name, description):

@@ -301,7 +301,8 @@ def handle(h):
                 key=path.split("/")[3]
                 if path.endswith("/identity"):
                     data=body(h)
-                    found=queue.edit_identity(key,data["name"],data.get("description",""))
+                    review={"review":data["review"]} if "review" in data else {}
+                    found=queue.edit_identity(key,data["name"],data.get("description",""),**review)
                 else:
                     body(h)
                     found=queue.reject(key)
