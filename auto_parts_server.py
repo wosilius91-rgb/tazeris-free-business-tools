@@ -170,6 +170,17 @@ class Handler(BaseHTTPRequestHandler):
  def price_results(self,q):return price_results(q)
  def send(self,status,data,kind):
   self.send_response(status);self.send_header('Content-Type',kind);self.send_header('Cache-Control','no-store');self.send_header('X-Content-Type-Options','nosniff');self.send_header('Content-Length',str(len(data)));self.end_headers();self.wfile.write(data)
+ def send_private_preview(self,status,data):
+  self.send_response(status)
+  self.send_header('Content-Type','text/html; charset=utf-8')
+  self.send_header('Cache-Control','private, no-store')
+  self.send_header('X-Robots-Tag','noindex, nofollow, noarchive')
+  self.send_header('X-Content-Type-Options','nosniff')
+  self.send_header('X-Frame-Options','DENY')
+  self.send_header('Referrer-Policy','no-referrer')
+  self.send_header('Content-Security-Policy',"default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self'; connect-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'")
+  self.send_header('Content-Length',str(len(data)))
+  self.end_headers();self.wfile.write(data)
  def do_POST(self):
   if not auto_parts_api.handle(self):self.send(404,b'Not found','text/plain')
  def do_GET(self):
@@ -177,6 +188,11 @@ class Handler(BaseHTTPRequestHandler):
   p=urlparse(self.path)
   if p.path=='/':
    with open('auto_parts.html','rb') as f:self.send(200,f.read(),'text/html; charset=utf-8')
+  elif p.path=='/perziura':
+   if not auto_parts_api.admin(self):
+    self.send_private_preview(401,('<!doctype html><html lang="lt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Privati AUTOVALTA peržiūra</title><style>body{background:#0b1421;color:#f6f8fc;font:16px system-ui;max-width:440px;margin:12vh auto;padding:24px}a{display:inline-block;background:#f4bd63;color:#18202a;padding:14px 20px;border-radius:8px;font-weight:700;text-decoration:none}img{width:100%;height:auto}p{line-height:1.55;color:#c3d0df}</style><img src="/autovalta-logo.png" alt="AUTOVALTA"><h1>Privati svetainės peržiūra</h1><p>Šis demonstracinis puslapis skirtas tik administratoriui. Prisijunkite esamoje valdymo sistemoje, tada atidarykite peržiūrą.</p><a href="/">Prisijungti</a></html>').encode('utf-8'))
+    return
+   with open(os.path.join(os.path.dirname(__file__),'auto_parts_preview.html'),'rb') as f:self.send_private_preview(200,f.read())
   elif p.path=='/autovalta-logo.png':
    with open(os.path.join(os.path.dirname(__file__),'autovalta-logo.png'),'rb') as f:self.send(200,f.read(),'image/png')
   elif p.path=='/auto-parts-workshop.webp':
@@ -221,6 +237,8 @@ def deployment_smoke_check(port):
   ('anonymous_reports','/api/report?period=7d','GET',origin,401,lambda v:True),
   ('anonymous_backup','/api/backup','GET',origin,401,lambda v:True),
   ('anonymous_drafts','/api/valuation-requests','GET',origin,401,lambda v:True),
+  ('anonymous_preview','/perziura','GET',origin,401,lambda v:True),
+  ('anonymous_preview_catalogue','/api/preview/items','GET',origin,401,lambda v:True),
   ('anonymous_draft_edit','/api/valuation-requests/00000000-0000-4000-8000-000000000000/identity','POST',origin,401,lambda v:True),
   ('anonymous_draft_search','/api/valuation-requests/00000000-0000-4000-8000-000000000000/search','POST',origin,401,lambda v:True),
   ('anonymous_draft_reject','/api/valuation-requests/00000000-0000-4000-8000-000000000000/reject','POST',origin,401,lambda v:True),

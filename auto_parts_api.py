@@ -110,6 +110,20 @@ def handle(h):
     try:
         if h.command=="GET":
             if path=="/api/session": reply(h,200,{"admin":admin(h)})
+            elif path=="/api/preview/items":
+                if not admin(h):
+                    reply(h,401,{"error":"Unauthorized"})
+                else:
+                    # Only approved inventory, never drafts, private prices or financial data.
+                    store.initialize()
+                    from datetime import datetime, timezone
+                    from auto_parts_domain import public_visible
+                    now=datetime.now(timezone.utc)
+                    fields=("id","name","description","quick","status","photo","photos")
+                    items=[dict({k:x[k] for k in fields if k in x},
+                                kind="car" if x.get("kind")=="car" else "part")
+                           for x in store.list_items() if public_visible(x,now)]
+                    reply(h,200,{"items":items})
             elif path=="/api/items":
                 store.initialize()
                 from datetime import datetime, timezone
