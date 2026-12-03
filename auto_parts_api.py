@@ -93,7 +93,7 @@ def image_references(path):
     return [row[0] for row in rows]
 
 def public_item(x):
-    return {k:x[k] for k in ("id","name","description","market","quick","status","sold_at","photo","photos") if k in x}
+    return dict({k:x[k] for k in ("id","name","description","quick","status","sold_at","photo","photos") if k in x},kind="car" if x.get("kind")=="car" else "part")
 
 def publication_intents(item_id, action, quick_price_cents=None):
     import auto_parts_publication as publication
@@ -125,25 +125,18 @@ def handle(h):
                            for x in store.list_items() if public_visible(x,now)]
                     reply(h,200,{"items":items})
             elif path=="/api/items":
-                store.initialize()
-                from datetime import datetime, timezone
-                from auto_parts_domain import public_visible
-                now=datetime.now(timezone.utc)
-                # Retain historical sales in storage and reports, not the catalogue.
-                items=[x for x in store.list_items() if public_visible(x,now)]
+                # Owner has not authorized launch. Even approved stock is private for now.
                 if not admin(h):
-                    items=[public_item(x) for x in items]
-                reply(h,200,{"items":items})
+                    reply(h,200,{"items":[]})
+                else:
+                    store.initialize()
+                    # Keep historical sales visible to the administrator.
+                    reply(h,200,{"items":store.list_items()})
             elif re.fullmatch(r"/api/image/[0-9a-f]{64}",path):
                 image_path=path
                 if not admin(h):
-                    # An uploaded but unpublished image must not be accessible publicly.
-                    from datetime import datetime, timezone
-                    from auto_parts_domain import public_visible
-                    now=datetime.now(timezone.utc)
-                    visible=any(has_photo(x,image_path) and public_visible(x,now) for x in image_references(image_path))
-                    if not visible:
-                        reply(h,404,{"error":"Not found"});return True
+                    # Images cannot become public via their content hash before launch.
+                    reply(h,404,{"error":"Not found"});return True
                 item=store.get_image(path.rsplit("/",1)[1])
                 if not item: reply(h,404,{"error":"Not found"})
                 else: h.send(200,item[1],item[0])
@@ -166,6 +159,11 @@ def handle(h):
                 else:
                     from auto_parts_backup import send_backup
                     send_backup(h,reply)
+            elif path=="/api/settings":
+                if not admin(h): reply(h,401,{"error":"Unauthorized"})
+                else:
+                    import auto_parts_settings as settings
+                    reply(h,200,settings.read())
             elif path=="/api/finance":
                 if not admin(h): reply(h,401,{"error":"Unauthorized"})
                 else:
@@ -237,6 +235,9 @@ def handle(h):
                 revoke_session(h)
                 reply(h,200,{"ok":True},auth.clear_cookie())
             elif not admin(h): reply(h,401,{"error":"Unauthorized"})
+            elif path=="/api/settings":
+                import auto_parts_settings as settings
+                reply(h,200,settings.save(body(h,16384)))
             elif path=="/api/finance":
                 import auto_parts_finance as finance
                 reply(h,200,finance.save(body(h)))

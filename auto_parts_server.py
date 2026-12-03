@@ -261,11 +261,10 @@ def deployment_smoke_check(port):
   ('anonymous_draft_search','/api/valuation-requests/00000000-0000-4000-8000-000000000000/search','POST',origin,401,lambda v:True),
   ('anonymous_draft_reject','/api/valuation-requests/00000000-0000-4000-8000-000000000000/reject','POST',origin,401,lambda v:True),
   ('foreign_origin','/api/passkey/login/options','POST','https://invalid.example',403,lambda v:True),
-  ('public_catalogue','/api/items','GET',origin,200,
-   lambda v:isinstance(v,dict) and isinstance(v.get('items'),list)
-       and all(isinstance(item,dict) and set(item)<=
-               {'id','name','description','market','quick','status','sold_at','photo','photos'}
-               for item in v['items'])),
+  ('private_stock','/api/items','GET',origin,200,lambda v:v=={'items':[]}),
+  ('anonymous_settings','/api/settings','GET',origin,401,lambda v:True),
+  ('anonymous_settings_write','/api/settings','POST',origin,401,lambda v:True),
+  ('anonymous_image','/api/image/'+'0'*64,'GET',origin,404,lambda v:True),
  )
  passed=0
  for name,path,method,request_origin,expected,validate in checks:
@@ -297,20 +296,13 @@ def deployment_smoke_check(port):
     absent=status==200 and isinstance(payload,dict) and not any(x.get('id')==key for x in payload.get('items',[]))
     logging.warning('Auto Parts live draft isolation: %s','PASS' if draft and absent else 'FAIL')
     continue
-   if not public_visible(item,datetime.now(timezone.utc)):
-    logging.warning('Auto Parts live valuation persistence: PASS (retained non-public item)')
-    continue
    status,payload=request('/api/items')
-   found=next((x for x in payload.get('items',[]) if x.get('id')==key),None) if status==200 and isinstance(payload,dict) else None
-   expected=auto_parts_api.public_item(item)
-   if found!=expected or not found.get('description') or not (0<found.get('quick',0)<=found.get('market',0)):
-    logging.warning('Auto Parts live valuation persistence: FAIL (public inventory mismatch)')
-    continue
-   photo=found['photo']
-   with urlopen(f'http://127.0.0.1:{port}'+photo,timeout=10) as response:
-    raw=response.read(8*1024*1024+1)
-    photo_ok=response.status==200 and len(raw)<=8*1024*1024 and hashlib.sha256(raw).hexdigest()==photo.rsplit('/',1)[1]
-   logging.warning('Auto Parts live valuation persistence: %s (catalogue, description, prices and original image)', 'PASS' if photo_ok else 'FAIL')
+   hidden=status==200 and payload=={'items':[]}
+   photo=item.get('photo','')
+   photo_status,_=request(photo) if re.fullmatch(r'/api/image/[0-9a-f]{64}',photo) else (0,None)
+   original=auto_parts_api.store.get_image(photo.rsplit('/',1)[1]) if photo else None
+   intact=bool(original and hashlib.sha256(original[1]).hexdigest()==photo.rsplit('/',1)[1])
+   logging.warning('Auto Parts live valuation persistence: %s (private catalogue and original image)', 'PASS' if hidden and photo_status==404 and intact else 'FAIL')
  except Exception as exc:
   logging.warning('Auto Parts live valuation persistence: FAIL (%s)',type(exc).__name__)
 
