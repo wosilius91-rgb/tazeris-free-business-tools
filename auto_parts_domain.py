@@ -46,6 +46,10 @@ def comparable_listing_key(url):
         match=re.fullmatch(r'/(?:autodalis|en/used-part)/([a-z0-9]+)(?:-[^/]+)?/?',parsed.path,re.I)
         if not match: raise ValueError('Reikalinga konkreti RRR detalės nuoroda')
         return (host,match.group(1).lower())
+    if host in ('autoplius.lt','m.autoplius.lt'):
+        match=re.fullmatch(r'/skelbimai/[^/]+-(\d+)\.html/?',parsed.path,re.I)
+        if not match: raise ValueError('Reikalinga konkreti Autoplius.lt skelbimo nuoroda')
+        return ('autoplius.lt',match.group(1))
     if host=='skelbiu.lt':
         match=re.fullmatch(r'/skelbimai/[^/]+-(\d+)\.html/?',parsed.path,re.I)
         if not match: raise ValueError('Reikalinga konkreti Skelbiu.lt skelbimo nuoroda')

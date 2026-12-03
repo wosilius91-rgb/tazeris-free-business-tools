@@ -33,6 +33,17 @@ class InventoryRulesTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             comparable_listing_key("https://rrr.lt/en/used-part/abc123/extra")
 
+    def test_autoplius_catalog_not_a_comparable_listing(self):
+        from auto_parts_domain import comparable_listing_key
+        first = "https://autoplius.lt/skelbimai/bmw-530-2-0-l-sedanas-2018-benzinas-elektra-32985246.html"
+        other = "https://m.autoplius.lt/skelbimai/bmw-530-32985246.html?utm_source=x"
+        self.assertEqual(comparable_listing_key(first), comparable_listing_key(other))
+        for url in ("https://autoplius.lt/skelbimai/naudoti-automobiliai?qt=bmw-530e",
+                    "https://autoplius.lt/skelbimai/naudoti-automobiliai/bmw",
+                    "https://autoplius.lt/skelbimai/automobiliai"):
+            with self.subTest(url=url), self.assertRaises(ValueError):
+                comparable_listing_key(url)
+
     def test_sold_visibility_one_month(self):
         now = datetime(2026, 11, 22, tzinfo=timezone.utc)
         item = {"status": "sold", "sold_at": (now - timedelta(days=10)).isoformat()}
@@ -80,6 +91,20 @@ class ListingSearchRegressionTests(unittest.TestCase):
         for query, title, body, slug, expected in cases:
             with self.subTest(query=query,title=title):
                 self.assertEqual(matching_listing(query,title,body,"https://rrr.lt/autodalis/"+slug),expected)
+
+    def test_bmw_trim_and_part_family(self):
+        from auto_parts_server import matching_listing
+        cases = [
+            ("BMW 530e zibintas", "BMW 520d zibintas", "BMW 530e", False),
+            ("BMW 530e zibintas", "BMW 530e zibintas", "", True),
+            ("BMW 530e zibintas", "BMW 530 zibintas", "", False),
+            ("BMW 320 radijas", "BMW 320 zibintas", "radijas", False),
+            ("BMW 320 radijas", "BMW 320 magnetola", "", True),
+            ("Audi A4 valdymo blokas", "Audi A4 variklio blokas", "valdymo blokas", False),
+        ]
+        for query,title,body,expected in cases:
+            with self.subTest(query=query,title=title):
+                self.assertEqual(matching_listing(query,title,body,"https://rrr.lt/autodalis/abc"),expected)
 
     def test_search_deduplication_matches_review_validator(self):
         from auto_parts_server import listing_key
@@ -129,6 +154,20 @@ class PriceSnippetRegressionTests(unittest.TestCase):
             ("Paslaugos mokestis: 5 €", set()), ("service fee € 5", set()),
             ("40 € + 5 € pristatymas", {40}), ("40 € + 5 € service fee", {40}),
             ("26,85 € | RRR", {26.85}), ("59.00 €", {59}),
+        ]
+        for snippet, expected in cases:
+            with self.subTest(snippet=snippet):
+                self.assertEqual(snippet_prices(snippet), expected)
+
+
+    def test_finance_and_net_prices(self):
+        from auto_parts_server import snippet_prices
+        cases = [
+            ("7 500 \u20ac 95 \u20ac / 96 m\u0117n.", {7500}),
+            ("6 000 \u20ac 4 958 \u20ac be PVM", {6000}),
+            ("M\u0117nesio \u012fmoka: 89 \u20ac", set()),
+            ("Pradin\u0117 \u012fmoka 900 EUR", set()),
+            ("Bendra mok\u0117tina suma \u2013 4 500 \u20ac", set()),
         ]
         for snippet, expected in cases:
             with self.subTest(snippet=snippet):

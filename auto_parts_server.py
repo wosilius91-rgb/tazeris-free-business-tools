@@ -14,7 +14,9 @@ _PRICE = re.compile(r'(?<![\w.,])(?:€[ \u00a0\u202f]*('+_NUMBER+r')(?![\w.,])|
 _PREFIX = re.compile(r'(?:\b(?:nuo|iki|from|starting at|pristatymas|pristatymo kaina|siuntimas|siuntimo kaina|shipping|delivery|paslaugos mokestis|aptarnavimo mokestis|service fee)\s*[:=]?\s*|\d\s*(?:€|EUR)?\s*[-–—]\s*)$',re.I)
 _SUFFIX = re.compile(r'^\s*[-–—]\s*(?:€\s*)?\d',re.I)
 
-_RATE_SUFFIX = re.compile(r'^\s*/\s*[^\W\d_]',re.I)
+_RATE_SUFFIX = re.compile(r'^\s*/\s*(?:\d+\s*)?[^\W\d_]',re.I)
+_NET_SUFFIX = re.compile(r'^\s*(?:be\s+PVM\b|(?:net|excluding|without)\s+VAT\b)',re.I)
+_FINANCE_PREFIX = re.compile(r'(?:\b(?:menesio\s+imoka|pradine\s+imoka|bendra\s+moketina\s+suma|paskolos\s+suma|administravimo\s+mokestis|monthly\s+payment|down\s+payment|loan\s+amount|total\s+payable)\s*[:=\u2013\u2014-]?\s*)$',re.I)
 _FEE_SUFFIX = re.compile(r'^\s*(?:pristatymas|siuntimas|shipping|delivery|paslaugos mokestis|aptarnavimo mokestis|service fee)\b',re.I)
 
 def snippet_prices(text):
@@ -23,7 +25,8 @@ def snippet_prices(text):
   raw=next(v for v in match.groups() if v is not None)
   before=text[:match.start()];after=text[match.end():]
   if re.search(r'[0-9][ \u00a0\u202f]+$',before) or _PREFIX.search(before) or _SUFFIX.search(after):continue
-  if before.endswith(('-', '−')) or _RATE_SUFFIX.match(after):continue
+  if before.endswith(('-', '−')) or _RATE_SUFFIX.match(after) or _NET_SUFFIX.match(after):continue
+  if _FINANCE_PREFIX.search(search_text(before)):continue
   if before.rstrip().endswith('+') and _FEE_SUFFIX.match(after):continue
   raw=re.sub(r'[ \u00a0\u202f]','',raw)
   if ',' in raw:raw=raw.replace('.','').replace(',','.')
@@ -88,6 +91,12 @@ _PART_FAMILIES=(
  r'\b(?:akumuliator\w*|battery|batteries)\b',
  r'\b(?:kompresor\w*|compressor\w*)\b',
  r'\b(?:siurbl\w*|pump\w*)\b',
+ r'\b(?:radij\w*|magnetol\w*|multimedij\w*|radio|head unit)\b',
+ r'\b(?:pavaru\s+dez\w*|greiciu\s+dez\w*|gearbox|transmission)\b',
+ r'\b(?:sankab\w*|clutch)\b',
+ r'\b(?:smagrat\w*|flywheel)\b',
+ r'\b(?:saugos\s+pagalv\w*|airbag\w*)\b',
+ r'\b(?:valdymo\s+blok\w*|control\s+unit|ecu)\b',
 )
 
 def matching_part_family(query,primary):
@@ -136,6 +145,11 @@ def matching_make(query,primary):
  for aliases in _MAKE_ALIASES:
   if any(has(q,a) for a in aliases) and not any(has(p,a) for a in aliases):
    return False
+ # BMW numeric model/trim identifiers (320, 530e, 520d) are distinct.
+ # Missing suffixes require manual inspection, not an automatic match.
+ if has(q,'bmw'):
+  for model in re.findall(r'\b[1-8][0-9]{2}(?:d|i|e|xd|xi|gt)?\b',q):
+   if not has(p,model):return False
  for aliases,models in zip(_MODEL_MAKES,_NAMED_MODELS):
   if any(has(q,a) for a in aliases):
    for model in models:
