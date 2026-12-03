@@ -142,7 +142,7 @@ def apply_one(result):
         conn.execute("UPDATE auto_parts_valuation_queue SET status='completed',updated_at=now() WHERE id=%s",(key,))
         return True
 
-def apply_worker_results():
+def _apply_worker_results():
     raw=os.environ.get("AUTO_PARTS_WORKER_RESULTS")
     if not raw:
         export_pending_for_authorized_worker()
@@ -191,3 +191,48 @@ def export_pending_for_authorized_worker():
             print(f"AP_WORKER_EXPORT_V1 {tag} {batch} {i+1}/{len(chunks)} {chunk}",flush=True)
     except Exception as exc:
         print("Auto Parts encrypted worker export failed:", type(exc).__name__,flush=True)
+
+def export_pending_for_worker():
+    """Explicit, encrypted, one-batch export via the owner-only Render log connector.
+
+    No public endpoint, no plaintext images or credentials in logs, and no DB
+    network access changes. An ephemeral key must be supplied by the worker.
+    """
+    key_hex=os.environ.get('AUTO_PARTS_WORKER_EXPORT_KEY','')
+    marker=os.environ.get('AUTO_PARTS_WORKER_EXPORT_ID','')
+    if not key_hex or not marker:
+        return
+    if not re.fullmatch(r'[0-9a-f]{64}',key_hex) or not re.fullmatch(r'[0-9a-z]{12,32}',marker):
+        print('Auto Parts worker export: invalid configuration',flush=True)
+        return
+    from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
+    cipher=ChaCha20Poly1305(bytes.fromhex(key_hex))
+    try:
+        with store.connection() as conn:
+            initialize(conn)
+            row=conn.execute('''SELECT id,previews FROM auto_parts_valuation_queue
+                WHERE status='pending' ORDER BY created_at,id LIMIT 1''').fetchone()
+        if row is None:
+            print('APEXPORT '+marker+' EMPTY',flush=True)
+            return
+        job,previews=row
+        if not isinstance(previews,list) or not 1<=len(previews)<=6:
+            raise ValueError('Invalid preview gallery')
+        batch=uuid.uuid4().hex[:12]
+        for i,jpeg in enumerate(previews):
+            if not isinstance(jpeg,str) or len(jpeg)>60000:
+                raise ValueError('Invalid preview')
+            payload=json.dumps(dict(id=str(job),index=i,count=len(previews),jpeg=jpeg),separators=(',',':')).encode('utf-8')
+            nonce=os.urandom(12)
+            encrypted=base64.b64encode(nonce+cipher.encrypt(nonce,payload,b'auto-parts-export-v1')).decode('ascii')
+            parts=[encrypted[k:k+3000] for k in range(0,len(encrypted),3000)]
+            for k,part in enumerate(parts):
+                print(f'APEXPORT {marker} {batch} {i} {k} {len(parts)} {part}',flush=True)
+        print(f'APEXPORT {marker} {batch} COMPLETE {len(previews)}',flush=True)
+    except Exception as exc:
+        print('Auto Parts worker export failed: '+type(exc).__name__,flush=True)
+
+
+def apply_worker_results():
+    _apply_worker_results()
+    export_pending_for_worker()
