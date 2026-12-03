@@ -17,8 +17,27 @@ def connection():
     import psycopg
     url = os.environ.get("AUTO_PARTS_DATABASE_URL")
     if not url:
+        import logging
+        logging.error("Auto Parts database connect failed: kind=missing_configuration")
         raise RuntimeError("Durable database is not configured")
-    with psycopg.connect(url, connect_timeout=5) as conn:
+    # Diagnose connection failures without emitting DSNs, SQL, photos or credentials.
+    import logging
+    try:
+        conn = psycopg.connect(url, connect_timeout=5)
+    except psycopg.Error as exc:
+        # OperationalError may lack SQLSTATE; classify locally and log only fixed labels.
+        message = str(exc).casefold()
+        if "password authentication failed" in message: kind = "authentication_failed"
+        elif "could not translate host name" in message or "name or service not known" in message: kind = "dns_failed"
+        elif "timeout" in message or "timed out" in message: kind = "timeout"
+        elif "connection refused" in message: kind = "connection_refused"
+        elif "no pg_hba.conf entry" in message: kind = "access_denied"
+        elif "does not exist" in message: kind = "database_or_role_missing"
+        elif "invalid connection" in message or "invalid dsn" in message: kind = "invalid_configuration"
+        else: kind = "other"
+        logging.error("Auto Parts database connect failed: kind=%s sqlstate=%s", kind, exc.sqlstate or "none")
+        raise
+    with conn:
         yield conn
 
 def initialize():
