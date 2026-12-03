@@ -66,6 +66,36 @@ class ListingSearchRegressionTests(unittest.TestCase):
             with self.subTest(query=query, title=title):
                 self.assertEqual(matching_listing(query, title, body, "https://rrr.lt/autodalis/" + slug), expected)
 
+    def test_make_and_identifiers_cannot_come_from_related_snippets(self):
+        from auto_parts_server import matching_listing
+        cases = [
+            ("BMW žibintas", "Audi žibintas", "Susiję BMW žibintai", "abc-audi-zibintas", False),
+            ("VW Golf žibintas", "Volkswagen Golf žibintas", "", "abc-volkswagen-golf-zibintas", True),
+            ("VW Golf žibintas", "VW Passat žibintas", "VW Golf", "abc-vw-passat-zibintas", False),
+            ("Audi A6 žibintas", "BMW A6 žibintas", "Audi A6", "abc-bmw-a6-zibintas", False),
+            ("0281013294 03G906016", "Blokas 0281013294 03G906016AT", "03G906016", "abc-0281013294-03g906016at", False),
+            ("0281013294 03G906016", "Blokas 0281013294 03G906016", "", "abc-0281013294-03g906016", True),
+            ("Mercedes-Benz žibintas", "Mercedes žibintas", "", "abc-mercedes-zibintas", True),
+        ]
+        for query, title, body, slug, expected in cases:
+            with self.subTest(query=query,title=title):
+                self.assertEqual(matching_listing(query,title,body,"https://rrr.lt/autodalis/"+slug),expected)
+
+    def test_search_deduplication_matches_review_validator(self):
+        from auto_parts_server import listing_key
+        from auto_parts_domain import comparable_listing_key
+        urls = [
+            "https://rrr.lt/autodalis/abc123-radio?utm_source=x",
+            "https://rrr.lt/en/used-part/ABC123-radio-cd",
+            "https://www.skelbiu.lt/skelbimai/detale-1234.html",
+            "https://example.lt/listing/1?variant=&utm_source=x",
+        ]
+        for url in urls:
+            self.assertEqual(listing_key(url), comparable_listing_key(url))
+        self.assertEqual(listing_key(urls[0]),listing_key(urls[1]))
+        self.assertIsNone(listing_key("https://rrr.lt/autodalis/"))
+        self.assertIsNone(listing_key("https://example.com/item/1"))
+
     def test_model_generation_and_accents(self):
         from auto_parts_server import matching_listing
         cases = [

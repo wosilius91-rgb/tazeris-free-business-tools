@@ -42,16 +42,9 @@ def lithuanian_listing_url(url):
  except (ValueError,TypeError):return False
 
 def listing_key(url):
- try:
-  p=urlparse(url);host=p.hostname.lower().removeprefix('www.')
-  if host=='rrr.lt':
-   m=re.fullmatch(r'/autodalis/([a-z0-9]+)(?:-[^/]+)?/?',p.path,re.I)
-   return (host,m.group(1).lower()) if m else None
-  if host=='skelbiu.lt':
-   m=re.fullmatch(r'/skelbimai/[^/]+-(\d+)\.html/?',p.path,re.I)
-   return (host,m.group(1)) if m else None
-  from urllib.parse import parse_qsl
-  return (host,p.path.rstrip('/'),tuple(sorted((k,v) for k,v in parse_qsl(p.query) if not k.lower().startswith('utm_') and k.lower() not in ('fbclid','gclid'))))
+ # Keep search deduplication identical to the administrator evidence validator.
+ from auto_parts_domain import comparable_listing_key
+ try:return comparable_listing_key(url)
  except (ValueError,TypeError,AttributeError):return None
 
 def search_text(value):
@@ -104,22 +97,69 @@ def matching_part_family(query,primary):
   if re.search(pattern,query) and not re.search(pattern,primary):return False
  return True
 
+# A requested make must be in the actual listing, never only in related
+# recommendations. Aliases are deliberately limited to equivalent makes.
+_MAKE_ALIASES=(
+ ('audi',),('bmw',),('vw','volkswagen'),('mercedes','mercedes benz'),
+ ('skoda',),('seat',),('cupra',),('ford',),('opel','vauxhall'),
+ ('toyota',),('lexus',),('honda',),('nissan',),('mazda',),
+ ('mitsubishi',),('subaru',),('suzuki',),('hyundai',),('kia',),
+ ('renault',),('dacia',),('peugeot',),('citroen',),('volvo',),
+ ('saab',),('fiat',),('alfa romeo',),('lancia',),('jeep',),
+ ('land rover',),('jaguar',),('chevrolet',),('chrysler',),
+ ('dodge',),('porsche',),('tesla',),('mini',),('smart',)
+)
+
+_NAMED_MODELS=(
+ ('golf','passat','polo','tiguan','touran','touareg','sharan','caddy','arteon','bora','jetta'),
+ ('octavia','superb','fabia','kodiaq','karoq','scala','rapid','roomster','yeti'),
+ ('focus','mondeo','fiesta','kuga','transit','smax','galaxy','ranger','mustang'),
+ ('astra','vectra','insignia','corsa','zafira','meriva','mokka','vivaro'),
+ ('corolla','avensis','yaris','rav4','prius','auris','hilux','camry'),
+ ('megane','laguna','clio','scenic','espace','trafic','master','captur','talisman'),
+ ('sandero','logan','duster','lodgy','dokker','jogger'),
+ ('civic','accord','jazz','crv','hrv'),
+ ('qashqai','xtrail','juke','micra','note','navara'),
+ ('sorento','sportage','ceed','picanto','rio'),
+ ('tucson','santafe','i30','i20','i40','kona'),
+ ('leon','ibiza','alhambra','ateca','arona','toledo'),
+)
+# Only apply named model terms where the corresponding make is in the query.
+_MODEL_MAKES=(('vw','volkswagen'),('skoda',),('ford',),('opel','vauxhall'),
+ ('toyota',),('renault',),('dacia',),('honda',),('nissan',),('kia',),
+ ('hyundai',),('seat',))
+
+def matching_make(query,primary):
+ def normalize(value):return re.sub(r'[^a-z0-9]+',' ',value).strip()
+ q,p=normalize(query),normalize(primary)
+ def has(text,alias):return (' '+alias+' ') in (' '+text+' ')
+ for aliases in _MAKE_ALIASES:
+  if any(has(q,a) for a in aliases) and not any(has(p,a) for a in aliases):
+   return False
+ for aliases,models in zip(_MODEL_MAKES,_NAMED_MODELS):
+  if any(has(q,a) for a in aliases):
+   for model in models:
+    if has(q,model) and not has(p,model):return False
+ return True
+
 def matching_listing(q,title,body,url):
- tokens=re.findall(r'[\w-]+',search_text(q))
+ tokens=re.findall(r'[\w-]+',search_text(q).replace('mercedes-benz','mercedes'))
  # Short model and generation identifiers (A6, C7, E70, W212, Mk5) must
  # appear in the actual listing, not just in related recommendations.
  model_codes=[t for t in tokens if re.fullmatch(r'(?:[a-z][0-9]{1,3}|mk[0-9]{1,2})',t)]
  tokens=[t for t in tokens if len(t)>=3 and t not in model_codes]
  identifiers=[t for t in tokens if (len(t)>=5 and any(c.isdigit() for c in t) and any(c.isalpha() for c in t)) or re.fullmatch(r'[0-9]{7,14}',t)]
- searchable=search_text(title+' '+body)
  primary=search_text(title+' '+unquote(urlparse(url).path))
+ if not matching_make(search_text(q),primary):return False
  if not matching_position(search_text(q),primary):return False
  if not matching_part_family(search_text(q),primary):return False
  def exact(t):return bool(re.search(r'(?<![a-z0-9])'+re.escape(t)+r'(?![a-z0-9])',primary))
  if any(not exact(t) for t in model_codes):return False
- if identifiers and not any(exact(t) for t in identifiers):return False
+ if identifiers and not all(exact(t) for t in identifiers):return False
  words=[t for t in tokens if t not in identifiers]
- if not identifiers and words and (sum(t in searchable for t in words)<min(2,len(words)) or not any(t in primary for t in words)):return False
+ # Require descriptive matches in the primary title/path; a related item in
+ # the snippet must not establish the listing's identity.
+ if not identifiers and words and sum(t in primary or (t=='volkswagen' and re.search(r'\bvw\b',primary)) for t in words)<min(2,len(words)):return False
  descriptive=[t for t in words if t.isalpha() and len(t)>=4]
  if identifiers and descriptive and not any(t in primary for t in descriptive):return False
  return True
