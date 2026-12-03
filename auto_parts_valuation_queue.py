@@ -13,6 +13,12 @@ def initialize(conn):
         created_at timestamptz NOT NULL DEFAULT now(),
         updated_at timestamptz NOT NULL DEFAULT now(),
         CHECK(status IN ('pending','completed','needs_review')))""")
+    # Additive migration; preserve inventory and old queue rows. A ready draft
+    # uses the non-pending needs_review storage state, with a private payload.
+    if not conn.execute("""SELECT 1 FROM information_schema.columns
+        WHERE table_schema=current_schema() AND table_name='auto_parts_valuation_queue'
+        AND column_name='draft_payload'""").fetchone():
+        conn.execute("ALTER TABLE auto_parts_valuation_queue ADD COLUMN IF NOT EXISTS draft_payload jsonb")
 
 def request_id(value):
     if not isinstance(value,str) or not re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",value):
@@ -40,7 +46,7 @@ def enqueue(key, photos):
     key=request_id(key)
     with store.connection() as conn:
         initialize(conn)
-        existing=conn.execute("SELECT photos,status FROM auto_parts_valuation_queue WHERE id=%s",(key,)).fetchone()
+        existing=conn.execute("SELECT photos,CASE WHEN status='needs_review' AND draft_payload IS NOT NULL THEN 'ready' ELSE status END FROM auto_parts_valuation_queue WHERE id=%s",(key,)).fetchone()
         if existing:
             if existing[0]!=photos: raise store.InventoryConflict("Different photos for same request")
             return existing[1]
@@ -54,7 +60,7 @@ def enqueue(key, photos):
         conn.execute("""INSERT INTO auto_parts_valuation_queue(id,photos,previews)
             VALUES (%s,%s::jsonb,%s::jsonb) ON CONFLICT(id) DO NOTHING""",
             (key,json.dumps(photos),json.dumps(previews)))
-        row=conn.execute("SELECT photos,status FROM auto_parts_valuation_queue WHERE id=%s",(key,)).fetchone()
+        row=conn.execute("SELECT photos,CASE WHEN status='needs_review' AND draft_payload IS NOT NULL THEN 'ready' ELSE status END FROM auto_parts_valuation_queue WHERE id=%s",(key,)).fetchone()
         if row[0]!=photos: raise store.InventoryConflict("Different photos for same request")
         return row[1]
 
@@ -62,8 +68,11 @@ def list_requests():
     with store.connection() as conn:
         initialize(conn)
         rows=conn.execute("""WITH jobs AS (
-            SELECT q.id,CASE WHEN i.id IS NOT NULL THEN 'completed' ELSE q.status END AS status,
-                q.note,q.photos,q.created_at,q.updated_at
+            SELECT q.id,CASE WHEN i.id IS NOT NULL THEN 'completed'
+                WHEN q.status='needs_review' AND q.draft_payload IS NOT NULL THEN 'ready'
+                ELSE q.status END AS status,
+                q.note,q.photos,q.created_at,q.updated_at,
+                CASE WHEN i.id IS NULL THEN q.draft_payload ELSE NULL END AS draft
             FROM auto_parts_valuation_queue q LEFT JOIN auto_parts_inventory i ON i.id=q.id
         ), ranked AS (
             SELECT *,ROW_NUMBER() OVER (PARTITION BY status ORDER BY
@@ -71,10 +80,10 @@ def list_requests():
                 updated_at DESC,id ASC) AS position
             FROM jobs
         )
-        SELECT id,status,note,photos,created_at FROM ranked WHERE position<=50
-        ORDER BY CASE status WHEN 'pending' THEN 0 WHEN 'needs_review' THEN 1 ELSE 2 END,position""").fetchall()
-        return [dict(id=str(k),status=s,note=n,photo=p[0],photos=p,created_at=t.isoformat())
-                for k,s,n,p,t in rows]
+        SELECT id,status,note,photos,created_at,draft FROM ranked WHERE position<=50
+        ORDER BY CASE status WHEN 'ready' THEN 0 WHEN 'needs_review' THEN 1 WHEN 'pending' THEN 2 ELSE 3 END,position""").fetchall()
+        return [dict(id=str(k),status=s,note=n,photo=p[0],photos=p,created_at=t.isoformat(),draft=d)
+                for k,s,n,p,t,d in rows]
 
 def valuation(result):
     name=result.get("name")
@@ -131,15 +140,12 @@ def apply_one(result):
             return True
         if result.get("status")!="completed": raise ValueError("Invalid result status")
         payload=valuation(result)
-        payload.update(photo=photos[0],photos=photos)
-        inserted=conn.execute("""INSERT INTO auto_parts_inventory(id,payload)
-            VALUES (%s,%s::jsonb) ON CONFLICT(id) DO NOTHING RETURNING id""",
-            (key,json.dumps(payload,ensure_ascii=False))).fetchone()
-        if inserted:
-            import auto_parts_publication as publication
-            for platform in publication.PLATFORMS:
-                publication.record_blocked(conn,key,platform,"publish",money(payload["quick"]))
-        conn.execute("UPDATE auto_parts_valuation_queue SET status='completed',updated_at=now() WHERE id=%s",(key,))
+        # A worker may NEVER approve an item, expose its photos or create
+        # publication jobs. Only the authenticated explicit inventory POST can.
+        payload.pop("status",None)
+        conn.execute("""UPDATE auto_parts_valuation_queue
+            SET status='needs_review',draft_payload=%s::jsonb,note=NULL,updated_at=now()
+            WHERE id=%s""",(json.dumps(payload,ensure_ascii=False),key))
         return True
 
 def apply_worker_results():

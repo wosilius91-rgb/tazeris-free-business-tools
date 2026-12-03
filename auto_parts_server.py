@@ -213,6 +213,7 @@ def deployment_smoke_check(port):
   ('anonymous_upload','/api/upload','POST',origin,401,lambda v:True),
   ('anonymous_reports','/api/report?period=7d','GET',origin,401,lambda v:True),
   ('anonymous_backup','/api/backup','GET',origin,401,lambda v:True),
+  ('anonymous_drafts','/api/valuation-requests','GET',origin,401,lambda v:True),
   ('foreign_origin','/api/passkey/login/options','POST','https://invalid.example',403,lambda v:True),
   ('public_catalogue','/api/items','GET',origin,200,
    lambda v:isinstance(v,dict) and isinstance(v.get('items'),list)
@@ -244,7 +245,11 @@ def deployment_smoke_check(port):
    key=result.get('id')
    item=auto_parts_api.load_item(key)
    if item is None:
-    logging.warning('Auto Parts live valuation persistence: FAIL (inventory missing)')
+    from auto_parts_valuation_queue import list_requests
+    draft=next((x for x in list_requests() if x['id']==key and x['status']=='ready'),None)
+    status,payload=request('/api/items')
+    absent=status==200 and isinstance(payload,dict) and not any(x.get('id')==key for x in payload.get('items',[]))
+    logging.warning('Auto Parts live draft isolation: %s','PASS' if draft and absent else 'FAIL')
     continue
    if not public_visible(item,datetime.now(timezone.utc)):
     logging.warning('Auto Parts live valuation persistence: PASS (retained non-public item)')
