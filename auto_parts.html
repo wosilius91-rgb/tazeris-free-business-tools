@@ -317,19 +317,19 @@ async function collectLabelCodes(files,detector,current,decode=globalThis.create
   }
   return {codes:[...codes].slice(0,12),failed};
 }
-async function offerLabelCodes(files,g,id){
+async function offerLabelCodes(files,g,id,serverCodes=[]){
   const current=()=>admin&&g===uploadGeneration&&id===submissionId;
   const target=el('sharedLabelCodes');
   if(typeof globalThis.BarcodeDetector!=='function'){
-    if(current())target.textContent='Ši naršyklė nepalaiko vietinio brūkšninių kodų skaitymo. Įveskite detalės pavadinimą arba OEM.';
+    renderLabelCodes(serverCodes,current,'Ši naršyklė nepalaiko vietinio brūkšninių kodų skaitymo.');
     return;
   }
   if(!current())return;
-  target.textContent='Tikrinamos nuotraukose matomos kodų etiketės…';
+  if(!serverCodes.length)target.textContent='Tikrinamos nuotraukose matomos kodų etiketės…';
   try{
     const {codes,failed}=await collectLabelCodes(files,new BarcodeDetector(),current);
-    renderLabelCodes(codes,current,failed?'Dalies etikečių nuskaityti nepavyko.':'');
-  }catch(e){renderLabelCodes([],current,'Etiketės nuskaityti nepavyko.');}
+    renderLabelCodes([...serverCodes,...codes],current,failed?'Dalies etikečių nuskaityti nepavyko.':'');
+  }catch(e){renderLabelCodes(serverCodes,current,'Etiketės nuskaityti nepavyko.');}
 }
 // Keep normal photos byte-for-byte; prepare only images exceeding server limits.
 async function prepareUploadPhoto(file, decode=globalThis.createImageBitmap, canvasFactory=()=>document.createElement('canvas')){
@@ -405,7 +405,7 @@ el('sharedUpload').onclick=async()=>{
       // A known model/OEM search is already saved server-side and will
       // complete even if the browser closes before receiving this response.
       if(hint&&!queued.search)void el('sharedFind').onclick();
-      else if(!hint&&!queued.identity&&!queued.labels?.codes?.length)void offerLabelCodes(scanFiles,uploadGeneration,requestId);
+      else if(!hint&&!queued.identity&&(queued.labels?.codes?.length||0)<12)void offerLabelCodes(scanFiles,uploadGeneration,requestId,queued.labels?.codes||[]);
     }else{
       resetUpload();el('sharedPhoto').value='';el('sharedHint').value='';
       el('sharedUploadStatus').textContent='Nuotraukos išsaugotos. Peržiūrėkite juodraščio būseną.';
