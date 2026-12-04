@@ -387,6 +387,16 @@ class EndToEnd(unittest.TestCase):
                 self.assertFalse(any(i["id"]==review_key for i in get("/api/items",200,True)["items"]))
                 self.assertFalse(any(i["id"]==review_key for i in get("/api/preview/items",200,True)["items"]))
                 get("/api/items/"+review_key+"/publications",404,True)
+                # A changed condition/description invalidates the reviewed quote
+                # even if the OEM is unchanged. The old approval must not publish.
+                post(review_path,dict(identity,description="Įtrūkusi detalė",edit_revision=reviewed["edit_revision"]),200)
+                modified=next(j for j in get("/api/valuation-requests",200,True)["requests"] if j["id"]==review_key)
+                self.assertEqual(modified["status"],"needs_review")
+                self.assertIsNone(modified["draft"])
+                post("/api/items",dict(reviewed["draft"],request_id=review_key,photo=other,photos=[other],search_id=reviewed["draft"]["review_id"],edit_revision=modified["edit_revision"]),409)
+                self.assertFalse(any(i["id"]==review_key for i in get("/api/preview/items",200,True)["items"]))
+                post(review_path,review_data,200)
+                reviewed=next(j for j in get("/api/valuation-requests",200,True)["requests"] if j["id"]==review_key)
                 # A fresh search for the same OEM must not restore a stale reviewed
                 # quote when the phone reloads while the new search is pending.
                 same_search=queue.enqueue_search(review_key,identity["name"],identity["description"])
@@ -551,6 +561,7 @@ class EndToEnd(unittest.TestCase):
                 current=next(j for j in get("/api/valuation-requests",200,True)["requests"] if j["id"]==async_key)
                 self.assertEqual(current["search"]["state"],"failed")
                 self.assertEqual(current["search"]["search_id"],interrupted["search_id"])
+                self.assertEqual(current["search"]["attempts"],3)
                 self.assertNotIn("token",current["search"])
                 self.assertEqual(current["search"]["prices"],[])
                 for expired in expired_tokens:
