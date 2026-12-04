@@ -400,13 +400,15 @@ class DuplicateSearchSnippetTests(unittest.TestCase):
 
 
 class BodyOnlyPriceTests(unittest.TestCase):
-    def test_worldwide_search_preserves_currency_and_requires_matching_identity(self):
+    def test_local_search_preserves_currency_and_requires_matching_identity(self):
         from unittest.mock import patch
         from auto_parts_server import price_results
         hits=[
-            {'href':'https://shop.de/used/audi-a6-radio','title':'Audi A6 radio 75 EUR','body':''},
+            {'href':'https://shop.lt/used/audi-a6-radio','title':'Audi A6 radio 75 EUR','body':''},
+            {'href':'https://foreign.de/used/audi-a6-radio','title':'Audi A6 radio 1 EUR','body':''},
             {'href':'https://shop.com/used/audi-a6-radio','title':'Audi A6 radio $85 USD','body':''},
             {'href':'https://shop.co.uk/used/audi-a6-radio','title':'Audi A6 radio £70 GBP','body':''},
+            {'href':'https://other.lt/used/audi-a6-radio','title':'Audi A6 radio £70 GBP','body':''},
             {'href':'https://shop.com/used/bmw-a6-radio','title':'BMW A6 radio 40 EUR','body':'Audi A6'},
             {'href':'https://127.0.0.1/audi-a6-radio','title':'Audi A6 radio 1 EUR','body':''},
         ]
@@ -417,13 +419,14 @@ class BodyOnlyPriceTests(unittest.TestCase):
         self.assertEqual(status,200)
         self.assertEqual([(x['price'],x['currency']) for x in result['prices']],[(75,'EUR')])
         self.assertEqual({x['url'] for x in result['candidates']},
-                         {'https://shop.com/used/audi-a6-radio','https://shop.co.uk/used/audi-a6-radio'})
+                         {'https://other.lt/used/audi-a6-radio'})
         self.assertTrue(all(x['price'] is None for x in result['candidates']))
         self.assertTrue(all(x['verified'] is False for x in result['prices']+result['candidates']))
-        self.assertEqual(sum(call.kwargs['region']=='wt-wt' for call in requests),3)
+        self.assertEqual(len(requests),3)
+        self.assertTrue(all(call.kwargs['region']=='lt-lt' and 'site:.lt' in call.args[0] for call in requests))
         self.assertTrue(any('audi a6 radio' in call.args[0] for call in requests))
 
-    def test_worldwide_locale_duplicate_is_one_unverified_offer(self):
+    def test_foreign_locale_duplicates_are_excluded_from_local_search(self):
         from unittest.mock import patch
         from auto_parts_server import price_results
         with patch('auto_parts_server.DDGS') as client:
@@ -434,9 +437,7 @@ class BodyOnlyPriceTests(unittest.TestCase):
             ]
             status,result=price_results('Sepura SCC3 valdymo pultas')
         self.assertEqual(status,200)
-        self.assertEqual(len(result['prices']),1)
-        self.assertEqual(result['prices'][0]['price'],110)
-        self.assertFalse(result['prices'][0]['verified'])
+        self.assertEqual(result['prices'],[])
         self.assertEqual(result['candidates'],[])
 
     def test_related_body_price_is_never_prefilled(self):

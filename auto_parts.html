@@ -562,7 +562,7 @@ function showComparableEvidence(name,initial,current,note='',restoreConfirmed=fa
     sharedQuote=calculateQuote(name,[...selected.values()]);
     if(sharedQuote){el('sharedMarket').value=String(sharedQuote.market);el('sharedQuick').value=String(sharedQuote.quick);proposalDirty=true;quickAuto=false;}
     updateApprovalState();
-    summary.textContent=sharedQuote?'Orientacinė rinkos kaina: '+euro(sharedQuote.market)+' · Greito pardavimo: '+euro(sharedQuote.quick)+' (80 % rinkos kainos; pagal patikrintus pasiūlymus).':(note?note+' ':'')+'Atverkite ir patvirtinkite bent du skirtingus aktyvius skelbimus, atitinkančius detalę ir kainą.';
+    summary.textContent=sharedQuote?'Orientacinė rinkos kaina: '+euro(sharedQuote.market)+' · Greito pardavimo: '+euro(sharedQuote.quick)+' (80 % rinkos kainos; pagal patikrintus pasiūlymus).':(note?note+' ':'')+'Atverkite ir patvirtinkite bent du skirtingus aktyvius Lietuvos rinkos skelbimus, atitinkančius detalę ir kainą.';
   };
   const appendSource=(x,confirmed=false)=>{
     const key=comparableKey(x.url);
@@ -609,7 +609,7 @@ function showComparableEvidence(name,initial,current,note='',restoreConfirmed=fa
       const amount=priceInput(price.value),link=url.value.trim();
       comparableKey(link);
       if(!Number.isFinite(amount))throw Error('Įveskite tinkamą skelbimo kainą eurais.');
-      if(!confirm('Ar atvėrėte originalų skelbimą, patikrinote detalės atitikimą, aktyvumą ir nurodytą kainą?'))return;
+      if(!confirm('Ar atvėrėte originalų Lietuvos rinkos skelbimą, patikrinote detalės atitikimą, aktyvumą ir nurodytą kainą eurais?'))return;
       appendSource({url:link,price:amount,title:'Administratoriaus patikrintas skelbimas',source:'admin_manual'},true);
       url.value='';price.value='';error.textContent='';
     }catch(e){error.textContent=e.message}

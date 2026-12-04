@@ -36,6 +36,15 @@ def result(**changes):
 
 
 class RecognitionRules(unittest.TestCase):
+    def test_reserve_valuation_does_not_mix_foreign_market_prices(self):
+        local = {"url":"https://example.lt/offer/1","price":80,"verified_by":"chatgpt_original_listing"}
+        second = {"url":"https://example.lt/offer/2","price":120,"verified_by":"chatgpt_original_listing"}
+        data = {"name":"Test","description":"Test","sources":[local,second]}
+        self.assertEqual(queue.valuation(data)["market"],100)
+        for changes in ({"url":"https://example.com/offer/2"},{"currency":"GBP"}):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                queue.valuation(dict(data,sources=[local,dict(second,**changes)]))
+
     def test_partial_identification_and_twenty_percent_default(self):
         value=queue.recognition_draft(result(quick=39))
         self.assertEqual((value["market"],value["quick"]),(40,32))

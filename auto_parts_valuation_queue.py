@@ -611,6 +611,7 @@ def reject(key, expected_revision=None):
     return True
 
 def valuation(result):
+    from auto_parts_market import lithuanian_offer_url
     name=result.get("name")
     description=result.get("description")
     sources=result.get("sources")
@@ -628,6 +629,8 @@ def valuation(result):
         url=source.get("url")
         if not isinstance(url,str) or len(url)>2048 or any(ord(c)<32 for c in url):
             raise ValueError("Invalid source URL")
+        if not lithuanian_offer_url(url) or source.get("currency","EUR")!="EUR":
+            raise ValueError("Reserve valuation requires Lithuanian-targeted EUR offers")
         key=comparable_listing_key(url)
         if key in keys: raise ValueError("Duplicate comparable")
         keys.add(key)

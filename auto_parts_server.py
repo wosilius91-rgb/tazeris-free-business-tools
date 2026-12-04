@@ -373,6 +373,7 @@ def price_results(q):
  try:
   if q:
    from auto_parts_domain import safe_source_url
+   from auto_parts_market import lithuanian_offer_url
    global_query=global_search_query(q)
    results=[]; failures=[]
    def lookup(request):
@@ -381,13 +382,15 @@ def price_results(q):
     except Exception as e:
      failures.append(type(e).__name__);return []
    with ThreadPoolExecutor(max_workers=4) as pool:
-    requests=[(q+' kaina naudotas','lt-lt'),(q+' used price','wt-wt'),
-              (global_query+' used for sale','wt-wt'),(global_query+' site:ebay.com','wt-wt')]
+    requests=[(q+' kaina naudotas site:.lt','lt-lt'),
+              (global_query+' used price site:.lt','lt-lt'),
+              (q+' parduodama site:.lt','lt-lt')]
     for batch in pool.map(lookup,requests):results.extend(batch)
    for x in results:
     url=x.get('href','');title=x.get('title','');body=x.get('body','')
     try:url=safe_source_url(url)
     except (ValueError,TypeError):continue
+    if not lithuanian_offer_url(url):continue
     key=listing_key(url)
     if key is None:continue
     # Conflicting titles for a canonical listing may represent stale results.
@@ -405,7 +408,7 @@ def price_results(q):
    # recording the owner's query, returned page content or network URLs.
    logging.warning('AUTOVALTA price search unavailable: %s',','.join(sorted(set(failures))))
    return 503,{'error':'Paieškos šaltiniai laikinai nepasiekiami','prices':[],'candidates':[]}
-  return 200,{'prices':out,'candidates':candidates,'verification':'unverified_search_snippets','notice':'Pasiūlymai rasti pasaulio svetainių paieškos ištraukose; originalūs skelbimai nepatikrinti. Rodomos tik ištraukose aiškiai EUR nurodytos sumos, kitų valiutų kainos neperskaičiuojamos. Tai nėra patvirtintos rinkos kainos.'}
+  return 200,{'prices':out,'candidates':candidates,'verification':'unverified_search_snippets','notice':'Pasiūlymai rasti Lietuvos rinkai skirtų .lt svetainių paieškos ištraukose; originalūs skelbimai ir pardavėjo vieta nepatikrinti. Rodomos tik ištraukose aiškiai EUR nurodytos sumos, kitų valiutų kainos neperskaičiuojamos. Tai nėra patvirtintos rinkos kainos.'}
  except Exception as exc:
   logging.warning('AUTOVALTA price search processing failed: %s',type(exc).__name__)
   return 503,{'error':'Paieška laikinai nepasiekiama','prices':[],'candidates':[]}
