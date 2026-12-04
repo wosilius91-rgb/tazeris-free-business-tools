@@ -475,6 +475,41 @@ class EndToEnd(unittest.TestCase):
                 entry=next(j for j in get("/api/valuation-requests",200,True)["requests"] if j["id"]==async_key)
                 self.assertEqual(entry["search"]["state"],"needs_review")
                 self.assertEqual(entry["search"]["search_id"],accepted["search_id"])
+                # A temporary upstream outage must not require another tap.
+                # Preserve the search ID, wait between attempts, and stop after
+                # three failures. A retry never changes inventory or visibility.
+                retry=post(async_path,request,202)[0]
+                unavailable=lambda name:(503,{"error":"Laikinai nepasiekiama","prices":[],"candidates":[]})
+                for attempt in (1,2,3):
+                    self.assertTrue(queue.process_async_search(unavailable))
+                    current=next(j for j in get("/api/valuation-requests",200,True)["requests"] if j["id"]==async_key)
+                    self.assertEqual(current["search"]["search_id"],retry["search_id"])
+                    self.assertNotIn("token",current["search"])
+                    self.assertFalse(any(i["id"]==async_key for i in get("/api/preview/items",200,True)["items"]))
+                    self.assertEqual(call(other)[0],404)
+                    if attempt<3:
+                        self.assertEqual(current["search"]["state"],"queued")
+                        self.assertEqual(current["search"]["attempts"],attempt)
+                        self.assertEqual(post(async_path,request,202)[0]["search_id"],retry["search_id"])
+                        self.assertIsNone(queue.claim_async_search())
+                        with store.connection() as conn:
+                            conn.execute("""UPDATE auto_parts_valuation_queue SET
+                                search_payload=jsonb_set(search_payload,'{retry_after}','0'::jsonb)
+                                WHERE id=%s""",(async_key,))
+                    else:
+                        self.assertEqual(current["search"]["state"],"failed")
+                        self.assertIsNone(queue.claim_async_search())
+                # A later manual retry may succeed; the search is still private.
+                retry=post(async_path,request,202)[0]
+                self.assertTrue(queue.process_async_search(unavailable))
+                with store.connection() as conn:
+                    conn.execute("""UPDATE auto_parts_valuation_queue SET
+                        search_payload=jsonb_set(search_payload,'{retry_after}','0'::jsonb)
+                        WHERE id=%s""",(async_key,))
+                self.assertTrue(queue.process_async_search(lambda name:(200,fixture)))
+                current=next(j for j in get("/api/valuation-requests",200,True)["requests"] if j["id"]==async_key)
+                self.assertEqual(current["search"]["state"],"needs_review")
+                self.assertEqual(current["search"]["search_id"],retry["search_id"])
                 post(async_path,request,202)
                 post("/api/valuation-requests/"+async_key+"/identity",dict(identity,name="Naujas OEM"),200)
                 self.assertIsNone(queue.claim_async_search())

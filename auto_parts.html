@@ -147,7 +147,7 @@ function openDraft(job, hint=''){
     showComparableEvidence(d.name,[...(d.prices||[]),...(d.candidates||[])],current,d.error||'Išsaugoti nepatvirtinti paieškos rezultatai. Atverkite originalius skelbimus.',false,d.search_id||null);
   }else if(job.search?.search_id&&job.search.name===el('sharedName').value.trim()&&['queued','evaluating'].includes(job.search.state)){
     activeSearch={id:job.id,searchId:job.search.search_id,name:job.search.name,g:searchGeneration,session:sessionGeneration};
-    el('sharedEvidence').textContent='Ieškoma kainų… Užklausa išsaugota; galima grįžti vėliau.';
+    el('sharedEvidence').textContent=job.search.retry_after?'Šaltiniai laikinai nepasiekiami. Paieška bus automatiškai kartojama.':'Ieškoma kainų… Užklausa išsaugota; galima grįžti vėliau.';
   }else if(job.status==='ready'&&job.draft&&job.draft.name===el('sharedName').value.trim()){
     const d=job.draft,g=searchGeneration,session=sessionGeneration;
     const current=()=>admin&&g===searchGeneration&&session===sessionGeneration&&submissionId===job.id&&el('sharedName').value.trim()===d.name;
@@ -184,7 +184,7 @@ async function refreshRequests(){
         const sources=[...(d.prices||[]),...(d.candidates||[])];
         showComparableEvidence(a.name,sources,current,d.error||(sources.length<2?'Nerasta pakankamai pasiūlymų.':'Atverkite originalius skelbimus ir patvirtinkite kainas.'),false,d.search_id);
       }else if(d?.search_id===a.searchId){
-        el('sharedEvidence').textContent=d.state==='queued'?'Paieška eilėje… Užklausa išsaugota.':'Ieškoma kainų… Užklausa išsaugota.';
+        el('sharedEvidence').textContent=d.state==='queued'?(d.retry_after?'Šaltiniai laikinai nepasiekiami. Paieška bus automatiškai kartojama.':'Paieška eilėje… Užklausa išsaugota.'):'Ieškoma kainų… Užklausa išsaugota.';
       }else if(job){
         clearQuote();
         el('sharedEvidence').textContent='Vertinimas pakeistas. Atverkite naujausią juodraštį iš sąrašo.';
@@ -195,7 +195,7 @@ async function refreshRequests(){
       const row=document.createElement('article');
       const im=document.createElement('img');im.src=job.photo;im.loading='lazy';im.alt='Vertinama detalė';im.style.maxWidth='100px';row.append(im);
       const note=document.createElement('p');
-      note.textContent=({pending:'Privatus juodraštis – galite iškart ieškoti pagal modelį / OEM; automatinis nuotraukos vertinimas dar laukia',ready:'Privatus vertinimas parengtas – peržiūrėkite ir patvirtinkite',completed:'Įrašyta į bendrą sandėlį',needs_review:'Reikia patikslinimo',rejected:'Atmestas privatus juodraštis'}[job.status]||'Nežinoma būsena')+(job.note?' · '+job.note:'')+(job.search?.state==='queued'?' · Paieška eilėje':job.search?.state==='evaluating'?' · Ieškoma kainų…':job.search?.state==='failed'?' · Paieška nepavyko, galima kartoti':'');row.append(note);
+      note.textContent=({pending:'Privatus juodraštis – galite iškart ieškoti pagal modelį / OEM; automatinis nuotraukos vertinimas dar laukia',ready:'Privatus vertinimas parengtas – peržiūrėkite ir patvirtinkite',completed:'Įrašyta į bendrą sandėlį',needs_review:'Reikia patikslinimo',rejected:'Atmestas privatus juodraštis'}[job.status]||'Nežinoma būsena')+(job.note?' · '+job.note:'')+(job.search?.state==='queued'?(job.search.retry_after?' · Paieška automatiškai kartojama':' · Paieška eilėje'):job.search?.state==='evaluating'?' · Ieškoma kainų…':job.search?.state==='failed'?' · Paieška nepavyko, galima kartoti':'');row.append(note);
       if(job.status==='needs_review'||job.status==='pending'||job.status==='ready'){
         const button=document.createElement('button');button.textContent=job.status==='ready'?'Peržiūrėti juodraštį':'Įvertinti rankiniu būdu';
         button.onclick=()=>{

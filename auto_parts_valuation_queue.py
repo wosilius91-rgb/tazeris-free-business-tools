@@ -277,16 +277,19 @@ def claim_async_search():
         row=conn.execute("""SELECT id,search_payload FROM auto_parts_valuation_queue
             WHERE status='needs_review' AND rejected_at IS NULL
               AND search_payload ? 'search_id'
-              AND (search_payload->>'state'='queued' OR
+              AND ((search_payload->>'state'='queued' AND
+                    COALESCE((search_payload->>'retry_after')::double precision,0) <= %s) OR
                 (search_payload->>'state'='evaluating' AND
                  (search_payload->>'started_at')::double precision <= %s))
               AND NOT EXISTS (SELECT 1 FROM auto_parts_inventory i WHERE i.id=auto_parts_valuation_queue.id)
             ORDER BY (search_payload->>'queued_at')::double precision ASC,id
-            LIMIT 1 FOR UPDATE SKIP LOCKED""",(now-180,)).fetchone()
+            LIMIT 1 FOR UPDATE SKIP LOCKED""",(now,now-180)).fetchone()
         if not row: return None
         key,payload=row
         token=str(uuid.uuid4())
-        payload.update(state="evaluating",token=token,started_at=now)
+        payload.pop("retry_after",None)
+        payload.update(state="evaluating",token=token,started_at=now,
+                       attempts=payload.get("attempts",0)+1)
         conn.execute("""UPDATE auto_parts_valuation_queue SET search_payload=%s::jsonb,
             updated_at=now() WHERE id=%s""",(json.dumps(payload,ensure_ascii=False),key))
         return str(key),payload["name"],token
@@ -300,10 +303,10 @@ def process_async_search(lookup):
         if not isinstance(result,dict): raise ValueError("Invalid search result")
     except Exception:
         status,result=503,{"error":"Paieška laikinai nepasiekiama","prices":[],"candidates":[]}
-    finish_search(key,token,status,result)
+    finish_search(key,token,status,result,retry_transient=True)
     return True
 
-def finish_search(key, token, status, result):
+def finish_search(key, token, status, result, retry_transient=False):
     from datetime import datetime, timezone
     key=request_id(key)
     with store.connection() as conn:
@@ -313,6 +316,18 @@ def finish_search(key, token, status, result):
             return False
         previous=row[2] or {}
         if previous.get("token")!=token: return False
+        # Retry only temporary upstream failures of durable background jobs.
+        # Preserve the private search ID; remove the lease before rescheduling.
+        # The worker may restart, so both attempt count and deadline are durable.
+        attempts=previous.get("attempts",1)
+        if retry_transient and status==503 and attempts<3 and previous.get("search_id"):
+            now=datetime.now(timezone.utc).timestamp()
+            saved=dict(state="queued",name=previous["name"],search_id=previous["search_id"],
+                       queued_at=previous.get("queued_at",now),attempts=attempts,
+                       retry_after=now+30*attempts)
+            conn.execute("""UPDATE auto_parts_valuation_queue SET search_payload=%s::jsonb,
+                updated_at=now() WHERE id=%s""",(json.dumps(saved,ensure_ascii=False),key))
+            return True
         saved=dict(state="needs_review" if status==200 else "failed",
             name=previous["name"],finished_at=datetime.now(timezone.utc).timestamp(),
             prices=result.get("prices",[])[:60],candidates=result.get("candidates",[])[:40],
