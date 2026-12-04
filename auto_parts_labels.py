@@ -70,3 +70,16 @@ def merge_candidates(results):
                 if len(codes)>=12:
                     return {"state":"found","codes":codes}
     return {"state":"found" if codes else "failed" if failed else "not_found","codes":codes}
+
+
+def photo_label_candidates(encoded, data):
+    """Combine the preview and bounded original scans, never infer an OEM.
+
+    Skip the second scan once the candidate limit is reached. For a small
+    original the preview retains spatial resolution, but the original can
+    still recover a barcode damaged by preview JPEG compression.
+    """
+    first = label_candidates([encoded])
+    if len(first["codes"]) >= 12:
+        return first
+    return merge_candidates([first, original_label_candidates(data)])

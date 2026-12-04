@@ -92,16 +92,11 @@ def enqueue_details(key, photos, hint=""):
         if photo is None: raise ValueError("Missing photo")
         encoded=preview(photo[1])
         previews.append(encoded)
-        # Keep the original in durable storage. A small-label second pass
-        # only runs when the compressed preview did not decode any code.
+        # Keep the original in durable storage. A bounded second pass may
+        # recover a different label missed by the compressed preview.
         if not identity:
-            from auto_parts_labels import label_candidates, original_label_candidates
-            result=label_candidates([encoded])
-            if not result["codes"]:
-                second=original_label_candidates(photo[1])
-                if second["state"]!="failed": result=second
-                elif result["state"]!="found": result=second
-            label_results.append(result)
+            from auto_parts_labels import photo_label_candidates
+            label_results.append(photo_label_candidates(encoded, photo[1]))
     # A decoded serial number is not an OEM; administrator selection is required.
     labels=None
     if not identity:
