@@ -95,12 +95,19 @@ def insert_item(payload, request_id=None):
             from auto_parts_valuation_queue import initialize as initialize_queue
             initialize_queue(conn)
             queued = conn.execute(
-                "SELECT photos,rejected_at FROM auto_parts_valuation_queue WHERE id=%s FOR UPDATE",
+                "SELECT photos,rejected_at,status,search_payload FROM auto_parts_valuation_queue WHERE id=%s FOR UPDATE",
                 (key,)).fetchone()
             if queued is not None and queued[1] is not None:
                 raise InventoryConflict("Rejected valuation request")
             if queued is not None and queued[0] != payload.get("photos"):
                 raise InventoryConflict("Different photos for same valuation request")
+            # A different phone or tab may still show the previous quote.
+            # Do not approve it while a new private search is outstanding.
+            # Saving an explicitly reviewed draft cancels that search. An
+            # already completed approval remains idempotent on network retry.
+            if (queued is not None and queued[2] != "completed"
+                    and (queued[3] or {}).get("state") in ("queued", "evaluating")):
+                raise InventoryConflict("Vyksta naujas vertinimas. Palaukite rezultatų arba išsaugokite patikrintą juodraštį.")
         inserted = conn.execute(
             "INSERT INTO auto_parts_inventory (id,payload) VALUES (%s,%s::jsonb) ON CONFLICT (id) DO NOTHING RETURNING id",
             (key,json.dumps(payload,ensure_ascii=False))
