@@ -1,0 +1,446 @@
+"""Private provider boundary and real PostgreSQL integration; no real API keys.
+
+Only external model/search/page requests are replaced with synthetic fixtures.
+Authentication, encryption, quotas, queue transitions and the HTTP handler run
+against disposable local storage.
+"""
+import base64
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+import http.client
+import http.server
+from io import BytesIO
+import json
+import os
+import threading
+import time
+import unittest
+from unittest.mock import patch
+import urllib.error
+import urllib.request
+from urllib.parse import urlparse
+import uuid
+
+from PIL import Image
+
+import auto_parts_recognition as recognition
+import auto_parts_storage as store
+import auto_parts_valuation_queue as queue
+
+ACCOUNT = "0123456789abcdef0123456789abcdef"
+TOKEN = "synthetic_test_token_not_a_real_credential_123"
+CONFIG = {"account_id": ACCOUNT, "token": TOKEN}
+CONNECT = {"account_id": ACCOUNT, "api_token": TOKEN, "free_plan_confirmed": True}
+ORIGIN = "https://tazeris-auto-parts.onrender.com"
+IDENTITY = {
+    "name": "CB radijo stotelė President Teddy II",
+    "description": "Testinė naudota radijo ryšio stotelė. Veikimas nepatikrintas.",
+    "search_query": "President Teddy II CB radijo stotelė",
+    "visible_codes": [], "confidence": "high", "condition": "used_unknown",
+    "kind": "part", "uncertainties": ["Veikimas nepatikrintas."],
+}
+
+
+class Reply(BytesIO):
+    def __init__(self, value, url):
+        super().__init__(value if isinstance(value, bytes) else json.dumps(value).encode())
+        self.url = url
+
+    def geturl(self):
+        return self.url
+
+
+@contextmanager
+def provider(value=None, *, error=None, raw=None):
+    """Replace only urllib's outgoing HTTP operation, keeping real request setup."""
+    calls = []
+
+    def open_request(opener, request, timeout):
+        calls.append((opener, request, timeout))
+        if error is not None:
+            raise error
+        payload = raw if raw is not None else {"success": True, "result": {"response": json.dumps(value)}}
+        return Reply(payload, request.full_url)
+
+    with patch.object(urllib.request.OpenerDirector, "open", new=open_request):
+        yield calls
+
+
+class ProviderBoundaryTests(unittest.TestCase):
+    def test_supported_response_envelopes_and_fixed_request(self):
+        outputs = [
+            {"success": True, "result": {"response": {"ok": True}}},
+            {"success": True, "result": {"response": '```json\n{"ok":true}\n```'}},
+            {"result": {"choices": [{"finish_reason": "stop", "message": {"content": '{"ok":true}'}}]}},
+            {"choices": [{"message": {"parsed": {"ok": True}}}]},
+        ]
+        for output in outputs:
+            with self.subTest(output=output), provider(raw=output) as calls:
+                self.assertEqual(recognition._request_model(CONFIG, [{"role": "user", "content": "fixture"}]), {"ok": True})
+                opener, request, timeout = calls[0]
+                self.assertEqual(request.full_url, recognition.API_ROOT + ACCOUNT + "/ai/run/" + recognition.MODEL)
+                self.assertEqual(request.get_header("Authorization"), "Bearer " + TOKEN)
+                self.assertEqual(timeout, recognition.REQUEST_TIMEOUT)
+                self.assertTrue(any(isinstance(handler, recognition._NoRedirect) for handler in opener.handlers))
+                data = json.loads(request.data)
+                self.assertFalse(data["stream"])
+                self.assertFalse(data["chat_template_kwargs"]["enable_thinking"])
+                self.assertEqual(data["response_format"], {"type": "json_object"})
+
+    def test_malformed_provider_data_is_safe_and_not_retried_forever(self):
+        values = [None, [], "secret " + TOKEN, {"result": None}, {"result": []},
+                  {"result": {"choices": None}}, {"result": {"choices": [None]}},
+                  {"result": {"choices": [{"message": None}]}},
+                  {"result": {"choices": [{"finish_reason": "length", "message": {"content": '{"ok":true}'}}]}},
+                  {"result": {"response": []}}, {"result": {"response": "[1,2]"}},
+                  {"result": {"response": "not JSON " + TOKEN}},
+                  {"success": False, "errors": [{"message": TOKEN}]},
+                  b"x" * (recognition.MAX_REPLY + 1), b"[" * 2000]
+        for value in values:
+            raw = json.dumps(value).encode() if not isinstance(value, bytes) else value
+            with self.subTest(kind=type(value).__name__), provider(raw=raw):
+                with self.assertRaises(recognition.RecognitionUnavailable) as caught:
+                    recognition._request_model(CONFIG, [])
+                self.assertFalse(caught.exception.retryable)
+                self.assertNotIn(TOKEN, caught.exception.user_message + str(caught.exception))
+
+    def test_transport_quota_auth_and_timeout_errors_are_redacted(self):
+        for code, retryable in ((301, False), (307, False), (400, False), (401, False), (403, False),
+                                (402, False), (429, False), (500, True), (503, True)):
+            error = urllib.error.HTTPError("https://example.invalid/" + TOKEN, code, TOKEN, {}, None)
+            with self.subTest(code=code), provider(error=error):
+                with self.assertRaises(recognition.RecognitionUnavailable) as caught:
+                    recognition._request_model(CONFIG, [])
+                self.assertEqual(caught.exception.retryable, retryable)
+                self.assertNotIn(TOKEN, caught.exception.user_message + str(caught.exception))
+        for error in (TimeoutError(TOKEN), urllib.error.URLError(TOKEN), OSError(TOKEN)):
+            with self.subTest(kind=type(error).__name__), provider(error=error):
+                with self.assertRaises(recognition.RecognitionUnavailable) as caught:
+                    recognition._request_model(CONFIG, [])
+                self.assertTrue(caught.exception.retryable)
+                self.assertNotIn(TOKEN, caught.exception.user_message + str(caught.exception))
+
+    def test_redirect_handler_never_follows_location(self):
+        paths = []
+
+        class Redirect(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                paths.append(self.path)
+                self.send_response(302 if self.path == "/start" else 200)
+                self.send_header("Location", "/target")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            def log_message(self, *_):
+                pass
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Redirect)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            opener = urllib.request.build_opener(recognition._NoRedirect())
+            request = urllib.request.Request(f"http://127.0.0.1:{server.server_port}/start",
+                                             headers={"Authorization": "Bearer " + TOKEN})
+            with self.assertRaises(urllib.error.HTTPError) as caught:
+                opener.open(request, timeout=2)
+            caught.exception.close()
+            self.assertEqual(paths, ["/start"])
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(2)
+
+    def test_identity_normalization_preserves_lithuanian_without_invented_prices(self):
+        value = {**IDENTITY, "name": "  CB\t radijo stotele\u0307  ", "visible_codes": [" TX-1234 ", "TX-1234"],
+                 "market": 9999, "quick": 8000, "sources": [{"url": "https://fake.invalid"}]}
+        result = recognition.normalize_identity(value)
+        self.assertEqual(result["name"], "CB radijo stotelė")
+        self.assertEqual(result["visible_codes"], ["TX-1234"])
+        self.assertFalse({"market", "quick", "sources"} & result.keys())
+        self.assertEqual(recognition.normalize_identity({**IDENTITY, "confidence": {"high": True}})["confidence"], "low")
+        invalid = [None, {}, {**IDENTITY, "name": []}, {**IDENTITY, "description": ""},
+                   {**IDENTITY, "search_query": "x"}, {**IDENTITY, "name": "x" * 201},
+                   {**IDENTITY, "description": "aprašymas\x00"}, {**IDENTITY, "name": "Racija\u202e"},
+                   {**IDENTITY, "visible_codes": [None]}, {**IDENTITY, "visible_codes": ["OEM\x7f"]},
+                   {**IDENTITY, "uncertainties": ["x"] * 7}]
+        for value in invalid:
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                recognition.normalize_identity(value)
+
+
+@unittest.skipUnless(os.environ.get("AUTO_PARTS_TEST_DATABASE_URL"), "isolated test database not configured")
+class ProviderPostgresTests(unittest.TestCase):
+    def setUp(self):
+        from psycopg import sql
+        self.url = os.environ["AUTO_PARTS_TEST_DATABASE_URL"]
+        parsed = urlparse(self.url)
+        if parsed.hostname not in ("127.0.0.1", "localhost") or parsed.path != "/auto_parts_test":
+            raise RuntimeError("Refusing non-local test database")
+        self.base = patch.dict(os.environ, {"AUTO_PARTS_DATABASE_URL": self.url,
+            "AUTO_PARTS_SESSION_SECRET": "synthetic-recognition-secret-" * 3,
+            "AUTO_PARTS_PUBLIC_ORIGIN": ORIGIN, "AUTO_PARTS_WEBSITE_PUBLIC": "0",
+            "CLOUDFLARE_ACCOUNT_ID": "", "CLOUDFLARE_AUTH_TOKEN": ""})
+        self.base.start()
+        self.schema = "provider_fixture_" + uuid.uuid4().hex
+        with store.connection() as conn:
+            conn.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(self.schema)))
+        separator = "&" if "?" in self.url else "?"
+        self.scope = patch.dict(os.environ, {"AUTO_PARTS_DATABASE_URL": self.url + separator + "options=-csearch_path%3D" + self.schema})
+        self.scope.start()
+        store.initialize()
+        raw = BytesIO()
+        Image.new("RGB", (20, 20), "blue").save(raw, "PNG")
+        self.photo = "/api/image/" + store.put_image(raw.getvalue(), "image/png")
+
+    def tearDown(self):
+        from psycopg import sql
+        self.scope.stop()
+        try:
+            with store.connection() as conn:
+                conn.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(self.schema)))
+        finally:
+            self.base.stop()
+
+    def connect(self):
+        with provider({"ok": True}):
+            return recognition.save_configuration(CONNECT)
+
+    def upload(self, hint=""):
+        key = str(uuid.uuid4())
+        queue.enqueue_details(key, [self.photo], hint)
+        return key
+
+    def job(self, key):
+        return next(x for x in queue.list_requests(key) if x["id"] == key)
+
+    @contextmanager
+    def http(self):
+        import auto_parts_api as api
+        import auto_parts_auth as auth
+        from auto_parts_server import Handler
+        token = auth.issue_session()
+        api.register_session(token)
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+
+        def call(data=None, *, authorized=True, origin=ORIGIN, raw=None):
+            headers = {"Cookie": "auto_parts_session=" + token} if authorized else {}
+            method = "GET" if data is None and raw is None else "POST"
+            body = json.dumps(data) if raw is None else raw
+            if method == "POST":
+                headers.update({"Content-Type": "application/json", "Origin": origin})
+            client = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=5)
+            try:
+                client.request(method, "/api/recognition/config", body if method == "POST" else None, headers)
+                response = client.getresponse()
+                return response.status, json.loads(response.read())
+            finally:
+                client.close()
+
+        try:
+            yield call
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(2)
+
+    def test_real_private_config_http_encrypts_and_never_returns_credentials(self):
+        with self.http() as call, provider({"ok": True}) as calls:
+            self.assertEqual(call(authorized=False)[0], 401)
+            self.assertEqual(call(CONNECT, authorized=False)[0], 401)
+            self.assertEqual(call(CONNECT, origin="https://foreign.invalid")[0], 403)
+            self.assertEqual(call(CONNECT, origin="")[0], 403)
+            self.assertEqual(calls, [])
+            self.assertFalse(call()[1]["configured"])
+            status, configured = call(CONNECT)
+            self.assertEqual(status, 200)
+            self.assertTrue(configured["configured"])
+            self.assertEqual(configured["attempts_today"], 1)
+            self.assertEqual(configured["account_hint"], "…cdef")
+            self.assertNotIn(TOKEN, json.dumps(configured))
+            self.assertNotIn(ACCOUNT, json.dumps(configured))
+            with store.connection() as conn:
+                encrypted, hint = conn.execute("SELECT encrypted_credentials,account_hint FROM auto_parts_recognition_config").fetchone()
+            self.assertNotIn(TOKEN.encode(), bytes(encrypted))
+            self.assertNotIn(ACCOUNT.encode(), bytes(encrypted))
+            self.assertEqual(hint, "…cdef")
+            self.assertEqual(recognition.credentials(), CONFIG)
+            for field in ("account_id", "api_token"):
+                for bad in (None, 42, False, [], {}):
+                    with self.subTest(field=field, bad=bad):
+                        self.assertEqual(call({**CONNECT, field: bad})[0], 400)
+            for data in ({**CONNECT, "free_plan_confirmed": "true"}, {**CONNECT, "extra": TOKEN}, [], {}):
+                self.assertEqual(call(data)[0], 400)
+            self.assertEqual(call(raw="{" + TOKEN)[0], 400)
+            self.assertEqual(call(raw="[" * 2000)[0], 400)
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(call({"action": "disconnect"})[0], 200)
+            self.assertFalse(call()[1]["configured"])
+            with self.assertRaises(recognition.RecognitionUnavailable):
+                recognition.credentials()
+
+    def test_failed_probe_preserves_key_and_cipher_tampering_fails_closed(self):
+        self.connect()
+        with provider(error=urllib.error.HTTPError("https://example.invalid", 401, TOKEN, {}, None)):
+            with self.http() as call:
+                status, result = call({**CONNECT, "api_token": "replacement_fixture_token_987654321"})
+                self.assertEqual(status, 422)
+                self.assertNotIn(TOKEN, json.dumps(result))
+        self.assertEqual(recognition.credentials(), CONFIG)
+        self.assertEqual(recognition.configuration()["attempts_today"], 2)
+        with patch.dict(os.environ, {"AUTO_PARTS_SESSION_SECRET": "rotated-synthetic-key-" * 3}):
+            self.assertFalse(recognition.configuration()["configured"])
+            with self.assertRaises(recognition.RecognitionUnavailable):
+                recognition.credentials()
+        with store.connection() as conn:
+            row = conn.execute("SELECT encrypted_credentials FROM auto_parts_recognition_config").fetchone()
+            sealed = bytearray(row[0])
+            sealed[-1] ^= 1
+            conn.execute("UPDATE auto_parts_recognition_config SET encrypted_credentials=%s", (bytes(sealed),))
+        self.assertFalse(recognition.configuration()["configured"])
+        self.assertTrue(recognition.configuration()["notice"])
+        with self.assertRaises(recognition.RecognitionUnavailable):
+            recognition.credentials()
+
+    def test_invalid_host_configuration_does_not_fall_back_to_saved_account(self):
+        self.connect()
+        with patch.dict(os.environ, {"CLOUDFLARE_ACCOUNT_ID": "invalid-host-id"}):
+            config = recognition.configuration()
+            self.assertTrue(config["managed_by_host"])
+            self.assertFalse(config["configured"])
+            with self.assertRaises(recognition.RecognitionUnavailable):
+                recognition.credentials()
+            with self.assertRaises(ValueError):
+                recognition.save_configuration({"action": "disconnect"})
+        with patch.dict(os.environ, {"CLOUDFLARE_ACCOUNT_ID": "a" * 32, "CLOUDFLARE_AUTH_TOKEN": TOKEN}):
+            self.assertEqual(recognition.credentials()["account_id"], "a" * 32)
+            self.assertTrue(recognition.configuration()["managed_by_host"])
+            with self.assertRaises(ValueError):
+                recognition.save_configuration(CONNECT)
+        self.assertEqual(recognition.credentials(), CONFIG)
+
+    def test_atomic_daily_limit_includes_connection_probes(self):
+        def attempt(_):
+            try:
+                recognition._reserve_attempt()
+                return True
+            except recognition.RecognitionUnavailable:
+                return False
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            self.assertEqual(sum(pool.map(attempt, range(8))), 8)
+        with store.connection() as conn:
+            conn.execute("UPDATE auto_parts_recognition_usage SET attempts=58")
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            self.assertEqual(sum(pool.map(attempt, range(8))), 2)
+        self.assertEqual(recognition.configuration()["attempts_today"], recognition.DAILY_ATTEMPTS)
+        with provider({"ok": True}) as calls, self.assertRaises(recognition.RecognitionUnavailable):
+            recognition.save_configuration(CONNECT)
+        self.assertEqual(calls, [])
+        # A partial additive migration is repaired, rather than silently failing.
+        with store.connection() as conn:
+            conn.execute("DROP TABLE auto_parts_recognition_usage")
+        self.assertEqual(recognition.configuration()["attempts_today"], 0)
+
+    def test_real_recognition_keeps_identity_when_low_confidence_or_no_prices(self):
+        self.connect()
+        for confidence in ("low", "high"):
+            key = self.upload()
+            output = {**IDENTITY, "confidence": confidence, "market": 99999, "quick": 80000}
+            with provider(output), patch("ddgs.DDGS.text", return_value=[]) as search:
+                self.assertTrue(queue.process_recognition(recognition.recognise))
+                if confidence == "low":
+                    search.assert_not_called()
+            job = self.job(key)
+            self.assertEqual(job["recognition"]["state"], "ready")
+            self.assertEqual(job["draft"]["name"], IDENTITY["name"])
+            self.assertEqual(job["draft"]["description"], IDENTITY["description"])
+            self.assertIsNone(job["draft"]["market"])
+            self.assertIsNone(job["draft"]["quick"])
+            self.assertEqual(job["draft"]["pricing_state"], "needs_price")
+            self.assertIsInstance(job["draft"]["confidence"], float)
+            self.assertEqual(store.list_items(), [])
+
+    def test_real_identity_and_original_pages_produce_editable_twenty_percent_suggestion(self):
+        self.connect()
+        key = self.upload("Savininko testinė pastaba")
+        urls = ["https://www.skelbiu.lt/skelbimai/president-teddy-ii-12345678.html",
+                "https://www.varle.lt/radijo-rysio-iranga/president-teddy-ii--87654321.html"]
+
+        def fetch(url, deadline):
+            offer = {"@type": "Product", "name": IDENTITY["name"], "offers": {
+                "@type": "Offer", "price": 130 if url == urls[0] else 150,
+                "priceCurrency": "EUR", "availability": "https://schema.org/InStock",
+                "itemCondition": "https://schema.org/UsedCondition"}}
+            return url, "<h1>" + IDENTITY["name"] + '</h1><script type="application/ld+json">' + json.dumps(offer) + "</script>"
+
+        with provider({**IDENTITY, "market": 99999}) as calls, \
+             patch("ddgs.DDGS.text", return_value=[{"href": url} for url in urls]), \
+             patch("auto_parts_market._fetch_page", side_effect=fetch):
+            self.assertTrue(queue.process_recognition(recognition.recognise))
+        draft = self.job(key)["draft"]
+        self.assertEqual((draft["market"], draft["quick"]), (140, 112))
+        self.assertEqual(draft["pricing_state"], "priced")
+        self.assertEqual(len(draft["sources"]), 2)
+        self.assertEqual(store.list_items(), [])
+        payload = json.loads(calls[0][1].data)
+        self.assertEqual(len(payload["messages"]), 2)
+        images = [part for part in payload["messages"][1]["content"] if part["type"] == "image_url"]
+        self.assertEqual(len(images), 1)
+        self.assertTrue(images[0]["image_url"]["url"].startswith("data:image/jpeg;base64,"))
+        self.assertNotIn("/api/image/", json.dumps(payload))
+        self.assertNotIn(key, json.dumps(payload))
+
+    def test_invalid_preview_and_model_schema_fail_without_exposing_raw_response(self):
+        self.connect()
+        for previews in ([], [None], ["not-base64"], [base64.b64encode(b"\xff\xd8" + TOKEN.encode()).decode()]):
+            with self.subTest(previews=previews), provider(IDENTITY) as calls:
+                with self.assertRaises(recognition.RecognitionUnavailable):
+                    recognition.recognise({"previews": previews})
+                self.assertEqual(calls, [])
+        key = self.upload()
+        with provider({"name": TOKEN, "description": None}):
+            self.assertTrue(queue.process_recognition(recognition.recognise))
+        job = self.job(key)
+        self.assertEqual(job["recognition"]["state"], "error")
+        self.assertNotIn(TOKEN, json.dumps(job))
+        self.assertEqual(store.list_items(), [])
+
+    def test_worker_services_both_queues_and_unconfigured_jobs_finish_with_clear_error(self):
+        from auto_parts_server import run_private_search_worker, _search_wake
+        keys = [self.upload() for _ in range(3)]
+        manual = self.upload()
+        queue.enqueue_search(manual, "Testinė savininko pasirinkta detalė", "", expected_revision=0)
+        remaining_at_search = []
+
+        def search(*args, **kwargs):
+            remaining_at_search.append(sum(self.job(key)["recognition"]["state"] == "pending" for key in keys))
+            return []
+
+        stop = threading.Event()
+        thread = threading.Thread(target=run_private_search_worker, args=(stop,), daemon=True)
+        with provider(IDENTITY) as calls, patch("ddgs.DDGS.text", side_effect=search):
+            thread.start()
+            try:
+                deadline = time.monotonic() + 6
+                while time.monotonic() < deadline:
+                    if all(self.job(key)["recognition"]["state"] == "error" for key in keys) and self.job(manual).get("search", {}).get("state") == "needs_review":
+                        break
+                    stop.wait(.03)
+                else:
+                    self.fail("Worker did not finish both durable queues")
+            finally:
+                stop.set()
+                _search_wake.set()
+                thread.join(6)
+            self.assertFalse(thread.is_alive())
+            self.assertEqual(calls, [])
+        self.assertTrue(remaining_at_search)
+        self.assertGreater(min(remaining_at_search), 0)
+        for key in keys:
+            self.assertIn("neprijungtas", self.job(key)["recognition"]["error"])
+        self.assertEqual(store.list_items(), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

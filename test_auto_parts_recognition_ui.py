@@ -199,6 +199,21 @@ frame.addEventListener('load',async()=>{
   const savedIndex=w.__jobs.findIndex(job=>job.id===partialId);$('sharedRequests').querySelectorAll('article')[savedIndex].querySelector('button').click();
   check($('sharedName').value==='Mano vietinis patikslinimas'&&$('sharedKind').value==='car'&&Number($('sharedPurchaseCost').value)===12.34&&$('sharedPurchasedOn').value==='2026-12-03','Reopening a saved draft restores its own category, cost and date');
   check(w.__approveWrites.length===1&&w.__items.length===1,'Saving and reopening acquisition details never approves stock');
+  choosePhoto();$('sharedUpload').click();
+  await until(()=>w.__queueWrites.length===3&&!$('sharedUpload').disabled,'third pending photo draft');
+  const conflictId=w.__queueWrites[2].request_id;
+  check($('sharedKind').value==='part'&&$('sharedPurchaseCost').value==='','New photo draft starts without stale acquisition fields');
+  field('sharedName','Savininko pataisymai atpažinimo metu');field('sharedDescription','Testinis savininko tekstas prieš serverio rezultatą.');field('sharedMarket','70');field('sharedQuick','52,25');
+  w.__setReady(conflictId);await refreshRequests();
+  check($('sharedName').value==='Savininko pataisymai atpažinimo metu'&&$('sharedMarket').value==='70'&&$('sharedQuick').value==='52,25','Recognition completion cannot replace unsaved local edits');
+  $('sharedDraftSave').click();await until(()=>w.__draftWrites.length===4&&$('sharedKeepEdits')&&!$('sharedDraftSave').disabled,'revision conflict recovery action');
+  check(w.__draftWrites[3].edit_revision===0&&$('sharedCommit').disabled,'Stale draft revision is rejected and cannot be approved');
+  check($('sharedDescription').value==='Testinis savininko tekstas prieš serverio rezultatą.'&&$('sharedQuick').value==='52,25','Conflict preserves the owner text and prices');
+  $('sharedKeepEdits').click();await until(()=>w.__draftWrites.length===5&&!$('sharedDraftSave').disabled&&$('sharedConflict').hidden,'saving local edits against latest revision');
+  const recovered=w.__draftWrites[4],recoveredJob=w.__jobs.find(job=>job.id===conflictId);
+  check(recovered.id===conflictId&&recovered.edit_revision===1&&recovered.market===70&&recovered.quick===52.25,'Keep-my-edits action uses the latest server revision and exact owner prices');
+  check(recoveredJob.draft.name==='Savininko pataisymai atpažinimo metu'&&recoveredJob.draft.quick===52.25&&!$('sharedCommit').disabled,'Recovered draft is saved and available for explicit approval');
+  check(w.__approveWrites.length===1&&w.__items.length===1,'Resolving a draft conflict never automatically approves stock');
   check(w.__unexpected.length===0,'Only supported same-origin APIs: '+w.__unexpected.join(';'));
   check(w.__errors.length===0,'No recognition JavaScript errors: '+w.__errors.join(';'));
   frame.src='/valdymas?fixture=unconfigured';await new Promise(resolve=>frame.addEventListener('load',resolve,{once:true}));
@@ -293,7 +308,7 @@ class RecognitionUITests(unittest.TestCase):
             run = subprocess.run([
                 CHROME, "--headless=new", "--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu",
                 "--no-first-run", "--disable-background-networking", f"--user-data-dir={profile}",
-                "--hide-scrollbars", "--window-size=390,1400", "--virtual-time-budget=4000",
+                "--hide-scrollbars", "--window-size=390,2800", "--virtual-time-budget=4000",
                 "--screenshot=" + str(output), base + "/valdymas?fixture=ready",
             ], capture_output=True, text=True, timeout=30)
             self.assertEqual(run.returncode, 0, run.stderr[-2000:])

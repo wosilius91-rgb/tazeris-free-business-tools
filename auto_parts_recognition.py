@@ -41,12 +41,12 @@ def initialize(conn):
     conn.execute("SELECT pg_advisory_xact_lock(754320109203)")
     config, usage = tables()
     if not config:
-        conn.execute("""CREATE TABLE auto_parts_recognition_config (
+        conn.execute("""CREATE TABLE IF NOT EXISTS auto_parts_recognition_config (
             singleton boolean PRIMARY KEY DEFAULT true CHECK(singleton),
             encrypted_credentials bytea NOT NULL, account_hint text NOT NULL,
             verified_at timestamptz NOT NULL DEFAULT now())""")
     if not usage:
-        conn.execute("""CREATE TABLE auto_parts_recognition_usage (
+        conn.execute("""CREATE TABLE IF NOT EXISTS auto_parts_recognition_usage (
             day date PRIMARY KEY, attempts integer NOT NULL CHECK(attempts>=0))""")
 
 
@@ -345,7 +345,7 @@ def recognise(claim):
             with store._IMAGE_DECODER, Image.open(BytesIO(raw)) as photo:
                 if photo.format != "JPEG" or not 0 < photo.width <= 768 or not 0 < photo.height <= 768:
                     raise ValueError("Not a bounded preview")
-                photo.verify()
+                photo.load()
         except (ValueError, OSError, Image.DecompressionBombError):
             raise RecognitionUnavailable("Atpažinimo nuotrauka netinkama.") from None
         content.append({"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + preview, "detail": "high"}})

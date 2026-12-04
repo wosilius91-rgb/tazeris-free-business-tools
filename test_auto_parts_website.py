@@ -61,7 +61,7 @@ const frame=document.getElementById('site'),result=document.getElementById('resu
 let checks=0,started=false;
 function check(ok,label){if(!ok)throw Error(label);checks++}
 function wait(ms){return new Promise(r=>setTimeout(r,ms))}
-async function until(fn){for(let i=0;i<100;i++){if(fn())return;await wait(30)}throw Error('Timed out waiting for fixture')}
+async function until(fn,label='fixture'){for(let i=0;i<100;i++){if(fn())return;await wait(30)}const w=frame.contentWindow,d=w.document;throw Error('Timed out waiting for '+label+'; photo status='+d.getElementById('photoStatus')?.textContent+'; previews='+d.getElementById('inquiryPhotoList')?.children.length+'; submit disabled='+d.getElementById('submitInquiry')?.matches(':disabled')+'; JS errors='+w.__errors?.join(';'))}
 async function run(){
  if(started)return;started=true;
  try{
@@ -70,7 +70,7 @@ async function run(){
   const shown=name=>!d.querySelector('[data-page="'+name+'"]').hidden;
   const input=(id,value)=>{$(id).value=value;$(id).dispatchEvent(new w.Event('input',{bubbles:true}))};
   const pickPhotos=files=>{const transfer=new w.DataTransfer();for(const file of files)transfer.items.add(file);$('inquiryPhotos').files=transfer.files;$('inquiryPhotos').dispatchEvent(new w.Event('change',{bubbles:true}))};
-  async function photoFile(width,height,color){const canvas=d.createElement('canvas');canvas.width=width;canvas.height=height;const ctx=canvas.getContext('2d');ctx.fillStyle=color;ctx.fillRect(0,0,width,height);const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));return new w.File([blob],'synthetic-fixture.png',{type:'image/png'})}
+  async function photoFile(width,height,color){const canvas=d.createElement('canvas');canvas.width=width;canvas.height=height;const ctx=canvas.getContext('2d');ctx.fillStyle=color;ctx.fillRect(0,0,width,height);const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));return new w.File([blob],'synthetic-'+width+'x'+height+'-'+color.slice(1)+'.png',{type:'image/png'})}
   await until(()=>$('cards')&&$('cards').querySelector('[data-item-id="11111111-1111-4111-8111-111111111111"]')&&!$('submitInquiry').matches(':disabled'));
   check(d.title.includes('AUTOVALTA'),'Brand title');
   check(shown('home'),'Home shown');
@@ -142,7 +142,7 @@ async function run(){
   $('consent').checked=true;$('consent').dispatchEvent(new w.Event('change',{bubbles:true}));
   check($('inquiry').checkValidity(),'Completed contact form valid');
   check(!$('photoAttachments').hidden,'Attachment picker appears when supported by server');
-  const largePhoto=await photoFile(2000,1000,'#1d6e9a'),smallPhoto=await photoFile(64,48,'#981d45');
+  const largePhoto=await photoFile(2000,1000,'#1d6e9a'),smallPhoto=await photoFile(64,48,'#981d45'),otherPhoto=await photoFile(60,40,'#597b23');
   pickPhotos([largePhoto]);
   check($('submitInquiry').matches(':disabled'),'Submit waits for photo processing');
   await until(()=>$('inquiryPhotoList').children.length===1&&!$('submitInquiry').matches(':disabled'));
@@ -151,10 +151,10 @@ async function run(){
   pickPhotos([new w.File(['not an image'],'damaged.jpg',{type:'image/jpeg'})]);
   await until(()=>$('photoStatus').classList.contains('error')&&!$('submitInquiry').matches(':disabled'));
   check($('inquiryPhotoList').children.length===1,'Invalid photo leaves already selected photo intact');
-  pickPhotos([smallPhoto,smallPhoto,smallPhoto]);
+  pickPhotos([smallPhoto,otherPhoto,largePhoto]);
   check($('photoStatus').classList.contains('error')&&$('inquiryPhotoList').children.length===1,'Too many photos rejected without losing selected photo');
-  pickPhotos([smallPhoto,smallPhoto]);
-  await until(()=>$('inquiryPhotoList').children.length===3&&!$('submitInquiry').matches(':disabled'));
+  pickPhotos([smallPhoto,otherPhoto]);
+  await until(()=>$('inquiryPhotoList').children.length===3&&!$('submitInquiry').matches(':disabled'),'two more distinct photo preparations');
   check($('addInquiryPhotos').disabled,'Three-photo limit enforced');
   $('inquiryPhotoList').lastElementChild.querySelector('button').click();
   check($('inquiryPhotoList').children.length===2&&!$('addInquiryPhotos').disabled,'An attachment can be removed before sending');
