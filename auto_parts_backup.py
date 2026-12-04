@@ -8,7 +8,7 @@ from zipfile import ZipFile, ZIP_DEFLATED, ZIP_STORED
 import auto_parts_storage as store
 
 _BACKUP_SLOT = BoundedSemaphore(1)
-_TABLES = ("auto_parts_inventory", "auto_parts_external_listings", "auto_parts_listing_jobs", "auto_parts_valuation_queue", "auto_parts_cashbook", "auto_parts_cashbook_audit", "auto_parts_cost_audit")
+_TABLES = ("auto_parts_inventory", "auto_parts_external_listings", "auto_parts_listing_jobs", "auto_parts_valuation_queue", "auto_parts_cashbook", "auto_parts_cashbook_audit", "auto_parts_cost_audit", "auto_parts_business_settings", "auto_parts_inquiries")
 _MIME_EXT = {"image/jpeg":"jpg", "image/png":"png", "image/webp":"webp"}
 
 def write_archive(conn, target):
@@ -68,7 +68,7 @@ def send_backup(h, reply):
             target.seek(0)
             h.send_response(200)
             h.send_header("Content-Type","application/zip")
-            h.send_header("Content-Disposition",'attachment; filename="tazeris-auto-parts-backup.zip"')
+            h.send_header("Content-Disposition",'attachment; filename="autovalta-backup.zip"')
             h.send_header("Cache-Control","no-store, private")
             h.send_header("X-Content-Type-Options","nosniff")
             h.send_header("Content-Length",str(size))

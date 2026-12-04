@@ -7,9 +7,10 @@ import time
 from base64 import urlsafe_b64encode, urlsafe_b64decode
 import auto_parts_auth as auth
 import auto_parts_storage as store
+from auto_parts_origin import public_origin, rp_id
 
-RP_ID = "tazeris-auto-parts.onrender.com"
-ORIGIN = "https://" + RP_ID
+RP_ID = rp_id()
+ORIGIN = public_origin()
 USER_ID = b"tazeris-auto-parts-admin"
 CHALLENGE_TTL = 300
 
@@ -75,8 +76,8 @@ def registration_options(binding):
         rows = conn.execute("SELECT credential_id FROM auto_parts_passkeys").fetchall()
     challenge, token = challenge_token("register", binding)
     options = generate_registration_options(
-        rp_id=RP_ID, rp_name="TAZERIS Auto Parts", user_id=USER_ID,
-        user_name="administrator", user_display_name="TAZERIS administratorius",
+        rp_id=RP_ID, rp_name="AUTOVALTA", user_id=USER_ID,
+        user_name="administrator", user_display_name="AUTOVALTA administratorius",
         challenge=challenge, timeout=60000,
         exclude_credentials=[PublicKeyCredentialDescriptor(id=bytes(row[0])) for row in rows],
         authenticator_selection=AuthenticatorSelectionCriteria(

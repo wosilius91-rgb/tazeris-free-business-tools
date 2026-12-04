@@ -1,0 +1,7 @@
+**
+!Dockerfile.autovalta
+!Dockerfile.autovalta.dockerignore
+!auto_parts_requirements.txt
+!auto_parts*.py
+!auto_parts*.html
+!autovalta-logo.png

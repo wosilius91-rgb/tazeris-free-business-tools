@@ -1,0 +1,222 @@
+"""Customer website API with a private default and explicit future public mode."""
+from datetime import datetime, timezone
+import os
+import re
+from urllib.parse import parse_qs, urlparse
+
+import auto_parts_inquiries as inquiries
+import auto_parts_settings as settings
+import auto_parts_storage as store
+
+
+def _contacts(raw):
+    try:
+        phone = inquiries.phone_number(raw.get("phone", ""))
+    except inquiries.InquiryError:
+        phone = ""
+    try:
+        email = inquiries.email_address(raw.get("email", ""))
+    except inquiries.InquiryError:
+        email = ""
+    if phone in ("+37060000000", "+37000000000"):
+        phone = ""
+    if email and (email.rsplit("@", 1)[1] in ("example.com", "example.org", "example.net")
+                  or email.rsplit("@", 1)[1].endswith((".example", ".invalid", ".test"))):
+        email = ""
+    return phone, email
+
+
+def _configured_for_public(raw):
+    return all(check["ready"] for check in _configuration_checks(raw))
+
+
+def _configuration_checks(raw):
+    phone, email = _contacts(raw)
+    operator = raw.get("operator_name", "")
+    services = raw.get("services", {})
+    services = services if isinstance(services, dict) else {}
+    transport = raw.get("transport_details", "")
+    return [
+        {"key": "contact", "label": "Kontaktinis telefonas arba el. paštas", "ready": bool(phone or email)},
+        {"key": "operator", "label": "Veiklos vykdytojo duomenys", "ready": isinstance(operator, str) and bool(operator.strip())},
+        {"key": "services", "label": "Aktyvios paslaugos", "ready": any(services.get(key) is True for key in inquiries.SERVICES)},
+        {"key": "transport", "label": "Transporto duomenys, kai paslauga aktyvi",
+         "ready": services.get("transport") is not True or isinstance(transport, str) and bool(transport.strip())},
+        {"key": "origin", "label": "Viešas HTTPS svetainės adresas", "ready": _public_origin_ready()},
+        {"key": "security", "label": "Prieigos ir užklausų apsauga", "ready": _security_ready()},
+    ]
+
+
+def _public_origin_ready():
+    from auto_parts_origin import public_origin
+    import ipaddress
+    try:
+        parsed = urlparse(public_origin())
+        hostname = (parsed.hostname or "").rstrip(".")
+        if parsed.scheme != "https" or not hostname or hostname == "localhost" or hostname.endswith((".localhost", ".local")):
+            return False
+        try:
+            return ipaddress.ip_address(hostname).is_global
+        except ValueError:
+            return True
+    except Exception:
+        return False
+
+
+def _security_ready():
+    from auto_parts_auth import _secret
+    try:
+        _secret()
+        return True
+    except RuntimeError:
+        return False
+
+
+def _database_ready():
+    with store.connection() as conn:
+        inquiries.initialize(conn)
+        conn.execute("SELECT 1 FROM auto_parts_inquiries LIMIT 1").fetchone()
+
+
+def public_enabled(config=None):
+    """Never publish solely because a phone was saved in private settings."""
+    if os.environ.get("AUTO_PARTS_WEBSITE_PUBLIC") != "1":
+        return False
+    try:
+        raw = settings.read() if config is None else config
+        if not _configured_for_public(raw):
+            return False
+        _database_ready()
+        return True
+    except Exception:
+        return False
+
+
+def readiness():
+    raw = {}
+    try:
+        raw = settings.read()
+        _database_ready()
+        database = True
+    except Exception:
+        database = False
+    checks = _configuration_checks(raw)
+    checks.append({"key": "database", "label": "Užklausų saugojimas", "ready": database})
+    ready = all(check["ready"] for check in checks)
+    return {"ready": ready, "public_enabled": ready and os.environ.get("AUTO_PARTS_WEBSITE_PUBLIC") == "1", "checks": checks}
+
+
+def config():
+    raw = settings.read()
+    _database_ready()
+    phone, email = _contacts(raw)
+    mode = "public" if (os.environ.get("AUTO_PARTS_WEBSITE_PUBLIC") == "1"
+                        and _configured_for_public(raw)) else "private"
+    operator = raw.get("operator_name", "").strip()
+    contact = email or phone
+    privacy_contact = " · ".join(value for value in (operator, contact) if value)
+    return {
+        "name": raw.get("name", "AUTOVALTA"), "phone": phone, "email": email,
+        "territory": raw.get("territory", ""), "transport_details": raw.get("transport_details", ""),
+        "services": {key: raw.get("services", {}).get(key) is True for key in sorted(inquiries.SERVICES)},
+        "mode": mode, "accepting_inquiries": True,
+        "privacy_contact": privacy_contact,
+    }
+
+
+def _visible(item, now):
+    from auto_parts_domain import public_visible
+    if item.get("website_visible") is False:
+        return False
+    try:
+        return public_visible(item, now)
+    except (ValueError, TypeError, AttributeError):
+        return False
+
+
+def catalog():
+    from auto_parts_api import public_item
+    store.initialize()
+    now = datetime.now(timezone.utc)
+    return {"items": [public_item(item) for item in store.list_items() if _visible(item, now)]}
+
+
+def public_image_allowed(path):
+    if not isinstance(path, str) or not re.fullmatch(r"/api/image/[0-9a-f]{64}", path):
+        return False
+    if os.environ.get("AUTO_PARTS_WEBSITE_PUBLIC") != "1":
+        return False
+    from auto_parts_api import image_references, has_photo
+    now = datetime.now(timezone.utc)
+    try:
+        current = config()
+        if current["mode"] != "public" or not current["services"]["parts"]:
+            return False
+        return any(_visible(item, now) and has_photo(item, path) for item in image_references(path))
+    except Exception:
+        return False
+
+
+def handle(h):
+    path = urlparse(h.path).path
+    update = re.fullmatch(r"/api/inquiries/([0-9a-fA-F-]{36})", path)
+    website_paths = {"/api/website/config", "/api/website/items", "/api/website/inquiries"}
+    if path not in website_paths and path not in ("/api/inquiries", "/api/website/readiness") and update is None:
+        return False
+    from auto_parts_api import admin, body, reply
+    try:
+        is_admin = admin(h)
+        if h.command not in ("GET", "POST"):
+            reply(h, 405, {"error": "Šis veiksmas neleidžiamas."})
+            return True
+        if h.command == "POST":
+            from auto_parts_origin import valid_origin
+            if not valid_origin(h.headers.get("Origin", "")):
+                reply(h, 403, {"error": "Užklausą pateikite šios svetainės formoje."})
+                return True
+        if path in ("/api/inquiries", "/api/website/readiness") or update is not None:
+            if not is_admin:
+                reply(h, 401, {"error": "Prisijunkite prie valdymo sistemos."})
+                return True
+            if path == "/api/website/readiness" and h.command == "GET":
+                reply(h, 200, readiness())
+            elif path == "/api/inquiries" and h.command == "GET":
+                query = parse_qs(urlparse(h.path).query, keep_blank_values=True)
+                if set(query) - {"status", "mode", "service", "q", "limit", "offset"} or any(len(value) != 1 for value in query.values()):
+                    raise inquiries.InquiryError("Netinkamas užklausų filtras.")
+                reply(h, 200, inquiries.list_requests(
+                    status=query.get("status", [None])[0], mode=query.get("mode", [None])[0],
+                    service=query.get("service", [None])[0], q=query.get("q", [""])[0],
+                    limit=int(query.get("limit", ["100"])[0]), offset=int(query.get("offset", ["0"])[0])))
+            elif update is not None and h.command == "POST":
+                reply(h, 200, inquiries.update_status(update.group(1), body(h, 2048)))
+            else:
+                reply(h, 405, {"error": "Šis veiksmas neleidžiamas."})
+            return True
+        if not is_admin and os.environ.get("AUTO_PARTS_WEBSITE_PUBLIC") != "1":
+            reply(h, 401, {"error": "Šiuo metu svetainė prieinama tik savininkui."})
+            return True
+        current = config()
+        if not is_admin and current["mode"] != "public":
+            reply(h, 401, {"error": "Šiuo metu svetainė prieinama tik savininkui."})
+            return True
+        if h.command == "GET" and path == "/api/website/config":
+            reply(h, 200, current)
+        elif h.command == "GET" and path == "/api/website/items":
+            reply(h, 200, catalog() if current["mode"] == "private" or current["services"]["parts"] else {"items": []})
+        elif h.command == "POST" and path == "/api/website/inquiries":
+            # An administrator using a public site creates a real customer
+            # inquiry; private preparation stays distinctly marked internal.
+            result = inquiries.create(body(h, 16384), mode=current["mode"],
+                                      client_address=h.client_address[0], config=current)
+            reply(h, 200 if result["duplicate"] else 201, result)
+        else:
+            reply(h, 405, {"error": "Šis veiksmas neleidžiamas."})
+    except inquiries.InquiryError as exc:
+        reply(h, exc.status, {"error": str(exc)})
+    except (ValueError, TypeError, KeyError):
+        reply(h, 400, {"error": "Patikrinkite pateiktus duomenis."})
+    except Exception:
+        # Do not log names, contacts, message bodies, identifiers, or DB errors.
+        reply(h, 503, {"error": "Užklausų sistema laikinai nepasiekiama. Pabandykite dar kartą."})
+    return True

@@ -108,6 +108,8 @@ def handle(h):
     path=urlparse(h.path).path
     if not path.startswith("/api/"): return False
     try:
+        import auto_parts_website as website
+        if website.handle(h): return True
         if h.command=="GET":
             if path=="/api/session": reply(h,200,{"admin":admin(h)})
             elif path=="/api/preview/config":
@@ -141,8 +143,8 @@ def handle(h):
                     reply(h,200,{"items":store.list_items()})
             elif re.fullmatch(r"/api/image/[0-9a-f]{64}",path):
                 image_path=path
-                if not admin(h):
-                    # Images cannot become public via their content hash before launch.
+                if not admin(h) and not website.public_image_allowed(image_path):
+                    # Only approved, currently visible stock may expose its photos after launch.
                     reply(h,404,{"error":"Not found"});return True
                 item=store.get_image(path.rsplit("/",1)[1])
                 if not item: reply(h,404,{"error":"Not found"})
@@ -193,7 +195,8 @@ def handle(h):
             else: reply(h,404,{"error":"Not found"})
         elif h.command=="POST":
             origin=h.headers.get("Origin","")
-            if origin!="https://tazeris-auto-parts.onrender.com":
+            from auto_parts_origin import valid_origin
+            if not valid_origin(origin):
                 reply(h,403,{"error":"Invalid origin"});return True
             if path=="/api/login":
                 credentials=body(h)

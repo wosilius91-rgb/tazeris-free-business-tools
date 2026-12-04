@@ -160,9 +160,9 @@ class EndToEnd(unittest.TestCase):
                 get("/api/settings",401)
                 preview_status,preview_body,_=call("/perziura",authenticated=True)
                 self.assertEqual(preview_status,200)
-                self.assertIn(b"+370 600 00000",preview_body)
+                self.assertNotIn(b"+370 600 00000",preview_body)
                 self.assertIn(b"/autovalta-logo.png",preview_body)
-                self.assertIn(b"/api/preview/items",preview_body)
+                self.assertIn(b"/api/website/items",preview_body)
                 self.assertNotIn(b"auto-parts-workshop.webp",preview_body)
                 for route in ("/svetaine","/svetaine/supirkimas","/svetaine/transportavimas","/svetaine/dalys","/svetaine/kontaktai"):
                     status, page, _ = call(route,authenticated=True)

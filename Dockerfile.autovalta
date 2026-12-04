@@ -1,0 +1,21 @@
+FROM python:3.12-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PORT=10000 \
+    AUTO_PARTS_WEBSITE_PUBLIC=0
+
+WORKDIR /app
+COPY auto_parts_requirements.txt ./
+RUN python -m pip install --no-cache-dir -r auto_parts_requirements.txt \
+    && groupadd --system autovalta \
+    && useradd --system --gid autovalta --home-dir /app autovalta
+
+COPY auto_parts*.py auto_parts*.html autovalta-logo.png ./
+USER autovalta
+EXPOSE 10000
+
+HEALTHCHECK --interval=30s --timeout=6s --start-period=30s --retries=3 \
+    CMD python -c "import os, urllib.request; urllib.request.urlopen('http://127.0.0.1:'+os.getenv('PORT','10000')+'/health',timeout=5).read()" || exit 1
+
+CMD ["python", "auto_parts_server.py"]

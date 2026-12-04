@@ -398,19 +398,26 @@ def run_private_search_worker():
   _search_wake.clear()
 
 class Handler(BaseHTTPRequestHandler):
+ def log_message(self,format,*args):
+  # The standard request line includes customer search terms and contact data.
+  # Application errors and deployment checks already have redacted log messages.
+  return
+ def log_request(self,code='-',size='-'):
+  import logging
+  logging.info('AUTOVALTA HTTP method=%s status=%s',self.command,code)
  def wake_search_worker(self):_search_wake.set()
  def price_results(self,q):return price_results(q)
  def send(self,status,data,kind):
   self.send_response(status);self.send_header('Content-Type',kind);self.send_header('Cache-Control','no-store');self.send_header('X-Content-Type-Options','nosniff');self.send_header('Content-Length',str(len(data)));self.end_headers();self.wfile.write(data)
- def send_private_preview(self,status,data):
+ def send_private_preview(self,status,data,public=False):
   self.send_response(status)
   self.send_header('Content-Type','text/html; charset=utf-8')
-  self.send_header('Cache-Control','private, no-store')
-  self.send_header('X-Robots-Tag','noindex, nofollow, noarchive')
+  self.send_header('Cache-Control','no-store' if public else 'private, no-store')
+  self.send_header('X-Robots-Tag','index, follow' if public else 'noindex, nofollow, noarchive')
   self.send_header('X-Content-Type-Options','nosniff')
   self.send_header('X-Frame-Options','DENY')
   self.send_header('Referrer-Policy','no-referrer')
-  self.send_header('Content-Security-Policy',"default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self'; connect-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'")
+  self.send_header('Content-Security-Policy',"default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'")
   self.send_header('Content-Length',str(len(data)))
   self.end_headers();self.wfile.write(data)
  def do_POST(self):
@@ -418,17 +425,43 @@ class Handler(BaseHTTPRequestHandler):
  def do_GET(self):
   if auto_parts_api.handle(self):return
   p=urlparse(self.path)
-  if p.path=='/':
-   with open('auto_parts.html','rb') as f:self.send(200,f.read(),'text/html; charset=utf-8')
-  elif p.path in ('/perziura','/svetaine','/svetaine/','/svetaine/supirkimas','/svetaine/transportavimas','/svetaine/dalys','/svetaine/kontaktai'):
-   is_admin=auto_parts_api.admin(self)
-   template='auto_parts_preview.html' if is_admin else 'auto_parts_preview_login.html'
-   with open(os.path.join(os.path.dirname(__file__),template),'rb') as f:self.send_private_preview(200 if is_admin else 401,f.read())
+  import auto_parts_website as website
+  if p.path=='/health':
+   try:
+    with auto_parts_api.store.connection() as conn:conn.execute('SELECT 1').fetchone()
+    self.send(200,b'{"status":"ok"}','application/json')
+   except Exception:self.send(503,b'{"status":"unavailable"}','application/json')
+  elif p.path in ('/valdymas','/valdymas/') or (p.path=='/' and not website.public_enabled()):
+   with open(os.path.join(os.path.dirname(__file__),'auto_parts.html'),'rb') as f:self.send_private_preview(200,f.read())
+  elif p.path in ('/','/perziura','/svetaine','/svetaine/','/svetaine/supirkimas','/svetaine/transportavimas','/svetaine/dalys','/svetaine/kontaktai','/svetaine/privatumas'):
+   is_public=website.public_enabled()
+   permitted=is_public or auto_parts_api.admin(self)
+   template='auto_parts_preview.html' if permitted else 'auto_parts_preview_login.html'
+   with open(os.path.join(os.path.dirname(__file__),template),'rb') as f:data=f.read()
+   if is_public:
+    import html
+    from auto_parts_origin import public_origin
+    canonical=public_origin()+('/' if p.path in ('/','/svetaine','/svetaine/','/perziura') else p.path)
+    data=data.replace(b'noindex,nofollow,noarchive',b'index,follow')
+    titles={'/':'Automobilių supirkimas','/svetaine':'Automobilių supirkimas','/svetaine/':'Automobilių supirkimas','/svetaine/supirkimas':'Automobilių supirkimas','/svetaine/transportavimas':'Automobilių transportavimas','/svetaine/dalys':'Autodalys','/svetaine/kontaktai':'Kontaktai','/svetaine/privatumas':'Privatumo informacija'}
+    title='AUTOVALTA | '+titles.get(p.path,'Automobilių supirkimas')
+    data=re.sub(br'<title>.*?</title>',('<title>'+html.escape(title)+'</title>').encode(),data,count=1)
+    head='<link rel="canonical" href="'+html.escape(canonical,quote=True)+'"><meta property="og:url" content="'+html.escape(canonical,quote=True)+'">'
+    data=data.replace(b'<head>',b'<head>'+head.encode(),1)
+   self.send_private_preview(200 if permitted else 401,data,public=is_public)
+  elif p.path=='/robots.txt':
+   from auto_parts_origin import public_origin
+   text=('User-agent: *\nDisallow: /valdymas\nDisallow: /api/\nDisallow: /prices\nSitemap: '+public_origin()+'/sitemap.xml\n') if website.public_enabled() else 'User-agent: *\nDisallow: /\n'
+   self.send(200,text.encode(),'text/plain; charset=utf-8')
+  elif p.path=='/sitemap.xml':
+   if not website.public_enabled():self.send(404,b'Not found','text/plain');return
+   import html
+   from auto_parts_origin import public_origin
+   paths=('/','/svetaine/supirkimas','/svetaine/transportavimas','/svetaine/dalys','/svetaine/kontaktai','/svetaine/privatumas')
+   data='<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'+''.join('<url><loc>'+html.escape(public_origin()+path)+'</loc></url>' for path in paths)+'</urlset>'
+   self.send(200,data.encode(),'application/xml; charset=utf-8')
   elif p.path=='/autovalta-logo.png':
    with open(os.path.join(os.path.dirname(__file__),'autovalta-logo.png'),'rb') as f:self.send(200,f.read(),'image/png')
-  elif p.path=='/auto-parts-workshop.webp':
-   with open(os.path.join(os.path.dirname(__file__),'auto-parts-workshop.webp'),'rb') as f:
-    self.send(200,f.read(),'image/webp')
   elif p.path=='/prices':
    # Price research is an administrator operation; do not expose costly searches publicly.
    if not auto_parts_api.admin(self):
@@ -445,14 +478,18 @@ def deployment_smoke_check(port):
  import logging
  from urllib.request import Request, urlopen
  from urllib.error import HTTPError
- origin='https://tazeris-auto-parts.onrender.com'
+ from auto_parts_origin import public_origin, rp_id
+ import auto_parts_website as website
+ origin=public_origin()
+ public=website.public_enabled()
  def request(path, method='GET', request_origin=origin):
   headers={'Origin':request_origin,'Content-Type':'application/json'}
   req=Request(f'http://127.0.0.1:{port}'+path,headers=headers,
               data=b'{}' if method=='POST' else None,method=method)
   try:
    with urlopen(req,timeout=10) as response:
-    return response.status,json.loads(response.read())
+    raw=response.read()
+    return response.status,json.loads(raw) if response.headers.get('Content-Type','').startswith('application/json') else raw
   except HTTPError as exc:
    return exc.code,None
  checks=(
@@ -460,7 +497,7 @@ def deployment_smoke_check(port):
    lambda v:isinstance(v,dict) and isinstance(v.get('token'),str)
        and isinstance(v.get('options'),dict)
        and isinstance(v['options'].get('challenge'),str)
-       and v['options'].get('rpId')=='tazeris-auto-parts.onrender.com'
+       and v['options'].get('rpId')==rp_id()
        and v['options'].get('userVerification')=='required'),
   ('anonymous_session','/api/session','GET',origin,200,lambda v:v=={'admin':False}),
   ('anonymous_enrollment','/api/passkey/register/options','POST',origin,401,lambda v:True),
@@ -470,9 +507,9 @@ def deployment_smoke_check(port):
   ('anonymous_finance_write','/api/finance','POST',origin,401,lambda v:True),
   ('anonymous_backup','/api/backup','GET',origin,401,lambda v:True),
   ('anonymous_drafts','/api/valuation-requests','GET',origin,401,lambda v:True),
-  ('anonymous_preview','/perziura','GET',origin,401,lambda v:True),
-  ('anonymous_website','/svetaine','GET',origin,401,lambda v:True),
-  ('anonymous_website_catalogue','/svetaine/dalys','GET',origin,401,lambda v:True),
+  ('anonymous_preview','/perziura','GET',origin,200 if public else 401,lambda v:True),
+  ('anonymous_website','/svetaine','GET',origin,200 if public else 401,lambda v:True),
+  ('anonymous_website_catalogue','/svetaine/dalys','GET',origin,200 if public else 401,lambda v:True),
   ('anonymous_preview_catalogue','/api/preview/items','GET',origin,401,lambda v:True),
   ('anonymous_preview_config','/api/preview/config','GET',origin,401,lambda v:True),
   ('anonymous_draft_edit','/api/valuation-requests/00000000-0000-4000-8000-000000000000/identity','POST',origin,401,lambda v:True),
@@ -483,6 +520,11 @@ def deployment_smoke_check(port):
   ('anonymous_settings','/api/settings','GET',origin,401,lambda v:True),
   ('anonymous_settings_write','/api/settings','POST',origin,401,lambda v:True),
   ('anonymous_image','/api/image/'+'0'*64,'GET',origin,404,lambda v:True),
+  ('website_config','/api/website/config','GET',origin,200 if public else 401,lambda v:True),
+  ('website_items','/api/website/items','GET',origin,200 if public else 401,lambda v:True),
+  ('private_inquiries','/api/inquiries','GET',origin,401,lambda v:True),
+  ('private_inquiry_write','/api/website/inquiries','POST','https://invalid.example',403,lambda v:True),
+  ('database_health','/health','GET',origin,200,lambda v:v=={'status':'ok'}),
  )
  passed=0
  for name,path,method,request_origin,expected,validate in checks:
@@ -528,6 +570,8 @@ def deployment_smoke_check(port):
 if __name__=='__main__':
  from auto_parts_valuation_queue import apply_worker_results
  from threading import Thread
+ # Prepare durable core tables without deleting or replacing existing records.
+ auto_parts_api.store.initialize()
  apply_worker_results()
  server=ThreadingHTTPServer(('0.0.0.0',int(os.getenv('PORT','10000'))),Handler)
  Thread(target=run_private_search_worker,daemon=True).start()

@@ -5,7 +5,7 @@ import auto_parts_storage as store
 import json
 import re
 
-DEFAULTS={"name":"AUTOVALTA","phone":"","territory":"","purchase_budget_cents":100000,"transport_details":"",
+DEFAULTS={"name":"AUTOVALTA","phone":"","email":"","operator_name":"","territory":"","purchase_budget_cents":100000,"transport_details":"",
           "services":{"buy":True,"transport":False,"parts":True}}
 SERVICES=frozenset(DEFAULTS["services"])
 
@@ -16,13 +16,12 @@ def clean_text(value,limit):
 
 def validate(data):
     required={"name","phone","territory","purchase_budget","services","revision"}
-    if not isinstance(data,dict) or not required.issubset(data) or set(data)-required-{"transport_details"}:
+    if not isinstance(data,dict) or not required.issubset(data) or set(data)-required-{"transport_details","email","operator_name"}:
         raise ValueError("Invalid configuration fields")
     name=clean_text(data["name"],80)
     if not name: raise ValueError("Name required")
-    phone=clean_text(data["phone"],32)
-    if phone and not re.fullmatch(r"\+[1-9][0-9]{6,14}",phone):
-        raise ValueError("Use international phone format")
+    from auto_parts_inquiries import phone_number, email_address
+    phone=phone_number(clean_text(data["phone"],32))
     services=data["services"]
     if not isinstance(services,dict) or set(services)!=SERVICES or any(type(v) is not bool for v in services.values()):
         raise ValueError("Invalid services")
@@ -33,6 +32,11 @@ def validate(data):
             "purchase_budget_cents":budget,"services":dict(services)}
     if "transport_details" in data:
         result["transport_details"]=clean_text(data["transport_details"],500)
+    if "email" in data:
+        email=email_address(clean_text(data["email"],254))
+        result["email"]=email
+    if "operator_name" in data:
+        result["operator_name"]=clean_text(data["operator_name"],160)
     return result
 
 def initialize(conn):

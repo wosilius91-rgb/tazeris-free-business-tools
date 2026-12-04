@@ -1,0 +1,374 @@
+"""Website launch gates and inquiries; DB tests use only isolated local fixtures."""
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
+import http.client
+import http.server
+from io import BytesIO
+import json
+import os
+import threading
+import unittest
+from unittest.mock import patch
+from urllib.parse import urlparse
+import uuid
+
+import auto_parts_inquiries as inquiries
+import auto_parts_website as website
+import auto_parts_storage as store
+
+
+def fixture(**updates):
+    result = {"request_id": str(uuid.uuid4()), "service": "buy", "name": "Testinis klientas",
+              "phone": "+37061234567", "email": "", "vehicle": "TESTINIS automobilis",
+              "place": "Izoliuotas testas", "notes": "Sintetinė užklausa, ne kliento duomenys.", "consent": True}
+    result.update(updates)
+    return result
+
+
+def configuration(**updates):
+    result = {"name": "AUTOVALTA", "phone": "+37061234567", "email": "",
+              "operator_name": "Testinis veiklos vykdytojas", "territory": "Testinė teritorija",
+              "transport_details": "", "services": {"buy": True, "transport": False, "parts": True}}
+    result.update(updates)
+    return result
+
+
+class InquiryValidation(unittest.TestCase):
+    def test_customer_contact_and_bounded_fields(self):
+        key, value = inquiries.validate(fixture(phone="0 (612) 34-567", notes="Pirma eilutė\nAntra eilutė"))
+        self.assertEqual(value["phone"], "+37061234567")
+        self.assertEqual(len(key), 36)
+        self.assertEqual(inquiries.phone_number("8 612 34567"), "+37061234567")
+        self.assertEqual(inquiries.phone_number("37061234567"), "+37061234567")
+        _, value = inquiries.validate(fixture(phone="", email="test@EXAMPLE.LT"))
+        self.assertEqual(value["email"], "test@example.lt")
+        for update in ({"phone": "", "email": ""}, {"consent": False}, {"consent": 1},
+                       {"name": "A"}, {"name": "A\nB"}, {"notes": "x" * 1001},
+                       {"email": "bad@@example.lt"}, {"email": "x@-host.lt"},
+                       {"phone": "+37061234567<script>"}, {"vehicle": ""},
+                       {"place": " "}, {"service": "unknown"}, {"website": "bot.test"},
+                       {"mode": "public"}, {"request_id": "0" * 36}):
+            with self.subTest(update=update), self.assertRaises(inquiries.InquiryError):
+                inquiries.validate(fixture(**update))
+
+    def test_item_reference_cannot_be_forged_into_other_service(self):
+        key = str(uuid.uuid4())
+        _, value = inquiries.validate(fixture(service="parts", item_id=key))
+        self.assertEqual(value["item_id"], key)
+        with self.assertRaises(inquiries.InquiryError):
+            inquiries.validate(fixture(service="transport", item_id=key))
+
+
+class WebsiteLaunchGates(unittest.TestCase):
+    def setUp(self):
+        self.env = patch.dict(os.environ, {"AUTO_PARTS_WEBSITE_PUBLIC": "0",
+                                          "AUTO_PARTS_SESSION_SECRET": "i" * 48,
+                                          "AUTO_PARTS_PUBLIC_ORIGIN": "https://tazeris-auto-parts.onrender.com"})
+        self.env.start()
+        self.addCleanup(self.env.stop)
+
+    def test_default_private_does_not_touch_database_for_public_gate(self):
+        with patch.object(website.settings, "read", side_effect=AssertionError("must not read")):
+            self.assertFalse(website.public_enabled())
+
+    def test_config_excludes_finances_and_private_mode_is_functional(self):
+        raw = configuration(phone="+37060000000", purchase_budget_cents=100000, secret="never return")
+        with patch.object(website.settings, "read", return_value=raw), patch.object(website, "_database_ready"):
+            value = website.config()
+        self.assertEqual(value["mode"], "private")
+        self.assertTrue(value["accepting_inquiries"])
+        self.assertEqual(value["phone"], "")
+        self.assertNotIn("purchase_budget_cents", value)
+        self.assertNotIn("secret", value)
+
+    def test_launch_requires_every_condition_and_https(self):
+        with patch.dict(os.environ, {"AUTO_PARTS_WEBSITE_PUBLIC": "1"}), patch.object(website, "_database_ready"):
+            self.assertTrue(website.public_enabled(configuration()))
+            for change in ({"phone": "+37060000000"}, {"phone": "", "email": "info@example.com"},
+                           {"operator_name": ""}, {"services": {"buy": False, "parts": False, "transport": False}},
+                           {"services": {"buy": True, "parts": True, "transport": True}}):
+                with self.subTest(change=change):
+                    self.assertFalse(website.public_enabled(configuration(**change)))
+            self.assertTrue(website.public_enabled(configuration(
+                services={"buy": True, "parts": True, "transport": True}, transport_details="Testinis tralas")))
+            for origin in ("http://localhost:8000", "https://localhost", "https://127.0.0.1", "https://192.168.1.2"):
+                with self.subTest(origin=origin), patch.dict(os.environ, {"AUTO_PARTS_PUBLIC_ORIGIN": origin}):
+                    self.assertFalse(website.public_enabled(configuration()))
+            with patch.dict(os.environ, {"AUTO_PARTS_SESSION_SECRET": ""}):
+                self.assertFalse(website.public_enabled(configuration()))
+        with patch.dict(os.environ, {"AUTO_PARTS_WEBSITE_PUBLIC": "1"}), \
+             patch.object(website.settings, "read", return_value=configuration()), \
+             patch.object(website, "_database_ready", side_effect=RuntimeError("fixture unavailable")):
+            self.assertFalse(website.public_enabled())
+            ready = website.readiness()
+            self.assertFalse(ready["ready"])
+            self.assertFalse(next(x for x in ready["checks"] if x["key"] == "database")["ready"])
+
+    def test_readiness_keeps_private_mode_separate(self):
+        with patch.object(website.settings, "read", return_value=configuration()), patch.object(website, "_database_ready"):
+            result = website.readiness()
+        self.assertTrue(result["ready"])
+        self.assertFalse(result["public_enabled"])
+        self.assertTrue(all(x["ready"] for x in result["checks"]))
+
+    def test_catalogue_and_public_images_exclude_drafts_and_hidden_or_old_stock(self):
+        photo = "/api/image/" + "a" * 64
+        valid = {"id": str(uuid.uuid4()), "name": "TESTINĖ detalė", "quick": 10,
+                 "market": 15, "purchase_cost_cents": 300, "status": "available", "photo": photo, "photos": [photo]}
+        fixtures = [valid, dict(valid, id=str(uuid.uuid4()), website_visible=False),
+                    dict(valid, status="draft"), dict(valid, status="sold", sold_at="bad date"),
+                    dict(valid, status="sold", sold_at=(datetime.now(timezone.utc) - timedelta(days=80)).isoformat())]
+        with patch.object(store, "initialize") as initialize, patch.object(store, "list_items", return_value=fixtures):
+            result = website.catalog()
+        initialize.assert_called_once_with()
+        self.assertEqual(len(result["items"]), 1)
+        self.assertNotIn("market", result["items"][0])
+        self.assertNotIn("purchase_cost_cents", result["items"][0])
+        with patch.dict(os.environ, {"AUTO_PARTS_WEBSITE_PUBLIC": "1"}), \
+             patch.object(website, "config", return_value={"mode": "public", "services": {"parts": True}}), \
+             patch("auto_parts_api.image_references", return_value=fixtures[1:]):
+            self.assertFalse(website.public_image_allowed(photo))
+        with patch.dict(os.environ, {"AUTO_PARTS_WEBSITE_PUBLIC": "1"}), \
+             patch.object(website, "config", return_value={"mode": "public", "services": {"parts": True}}), \
+             patch("auto_parts_api.image_references", return_value=[valid]):
+            self.assertTrue(website.public_image_allowed(photo))
+        with patch.dict(os.environ, {"AUTO_PARTS_WEBSITE_PUBLIC": "1"}), \
+             patch.object(website, "config", return_value={"mode": "public", "services": {"parts": False}}):
+            self.assertFalse(website.public_image_allowed(photo))
+
+
+class MemoryHandler:
+    def __init__(self, path, *, method="GET", data=None, headers=None):
+        self.path, self.command = path, method
+        raw = json.dumps(data).encode() if data is not None else b""
+        self.headers = {"Content-Type": "application/json", "Content-Length": str(len(raw)), **(headers or {})}
+        self.rfile, self.wfile = BytesIO(raw), BytesIO()
+        self.client_address = ("fixture-local", 0)
+        self.status = None
+
+    def send_response(self, status):
+        self.status = status
+
+    def send_header(self, *args):
+        pass
+
+    def end_headers(self):
+        pass
+
+
+class WebsiteHttpAuthorization(unittest.TestCase):
+    def test_private_gate_and_admin_registry_cannot_be_bypassed(self):
+        with patch.dict(os.environ, {"AUTO_PARTS_WEBSITE_PUBLIC": "0"}), patch("auto_parts_api.admin", return_value=False):
+            for path in ("/api/website/config", "/api/website/items", "/api/inquiries", "/api/website/readiness"):
+                with self.subTest(path=path):
+                    h = MemoryHandler(path)
+                    self.assertTrue(website.handle(h))
+                    self.assertEqual(h.status, 401)
+        with patch.dict(os.environ, {"AUTO_PARTS_WEBSITE_PUBLIC": "1"}), patch("auto_parts_api.admin", return_value=False):
+            h = MemoryHandler("/api/inquiries")
+            website.handle(h)
+            self.assertEqual(h.status, 401)
+            h = MemoryHandler("/api/website/config")
+            with patch.object(website, "config", return_value={"mode": "private"}):
+                website.handle(h)
+            self.assertEqual(h.status, 401)
+
+    def test_mutations_require_same_origin_even_for_admin(self):
+        with patch("auto_parts_api.admin", return_value=True), patch("auto_parts_origin.valid_origin", return_value=False):
+            for path in ("/api/website/inquiries", "/api/inquiries/" + str(uuid.uuid4())):
+                h = MemoryHandler(path, method="POST", data=fixture())
+                website.handle(h)
+                self.assertEqual(h.status, 403)
+
+
+@unittest.skipUnless(os.environ.get("AUTO_PARTS_TEST_DATABASE_URL"), "isolated test database not configured")
+class InquiryPostgres(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        url = os.environ["AUTO_PARTS_TEST_DATABASE_URL"]
+        parsed = urlparse(url)
+        if parsed.hostname not in ("127.0.0.1", "localhost") or parsed.path != "/auto_parts_test":
+            raise RuntimeError("Refusing non-local or non-test database")
+        cls.env = patch.dict(os.environ, {"AUTO_PARTS_DATABASE_URL": url, "AUTO_PARTS_SESSION_SECRET": "i" * 48,
+                                         "AUTO_PARTS_WEBSITE_PUBLIC": "0",
+                                         "AUTO_PARTS_PUBLIC_ORIGIN": "https://tazeris-auto-parts.onrender.com"})
+        cls.env.start()
+        cls.addClassCleanup(cls.env.stop)
+        store.initialize()
+        with store.connection() as conn:
+            inquiries.initialize(conn)
+
+    def setUp(self):
+        self.keys, self.item_keys = [], []
+        self.peer = "isolated-fixture-" + uuid.uuid4().hex
+
+    def tearDown(self):
+        with store.connection() as conn:
+            if self.keys:
+                conn.execute("DELETE FROM auto_parts_inquiries WHERE id=ANY(%s::uuid[])", (self.keys,))
+            if self.item_keys:
+                conn.execute("DELETE FROM auto_parts_inventory WHERE id=ANY(%s::uuid[])", (self.item_keys,))
+
+    def data(self, **updates):
+        result = fixture(**updates)
+        self.keys.append(result["request_id"])
+        return result
+
+    def test_durable_idempotency_concurrent_retry_and_revision_control(self):
+        data = self.data()
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(lambda _: inquiries.create(data), range(2)))
+        self.assertEqual(sum(r["duplicate"] for r in results), 1)
+        self.assertEqual(results[0]["id"], results[1]["id"])
+        self.assertEqual(results[0]["reference"], results[1]["reference"])
+        with self.assertRaises(inquiries.InquiryConflict):
+            inquiries.create(dict(data, notes="Different payload"))
+        with self.assertRaises(inquiries.InquiryConflict):
+            inquiries.create(data, mode="public", client_address=self.peer, config=configuration())
+        row = next(x for x in inquiries.list_requests()["inquiries"] if x["id"] == data["request_id"])
+        self.assertEqual((row["mode"], row["source"], row["status"], row["revision"]), ("private", "private_internal", "new", 1))
+        updated = inquiries.update_status(row["id"], {"status": "contacted", "revision": 1})["inquiry"]
+        self.assertEqual((updated["status"], updated["revision"]), ("contacted", 2))
+        with self.assertRaises(inquiries.InquiryConflict):
+            inquiries.update_status(row["id"], {"status": "done", "revision": 1})
+        self.assertEqual(inquiries.create(data)["reference"], row["reference"])
+
+    def test_simultaneous_first_schema_creation_and_retry(self):
+        # A separate, disposable schema exercises true first-run DDL without
+        # dropping another test's tables or fixtures in the shared test DB.
+        from psycopg import sql
+        schema = "inquiry_fixture_" + uuid.uuid4().hex
+        url = os.environ["AUTO_PARTS_DATABASE_URL"]
+        with store.connection() as conn:
+            conn.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema)))
+        try:
+            separator = "&" if "?" in url else "?"
+            scoped = url + separator + "options=-csearch_path%3D" + schema
+            data = fixture()
+            with patch.dict(os.environ, {"AUTO_PARTS_DATABASE_URL": scoped}):
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    results = list(pool.map(lambda _: inquiries.create(data), range(2)))
+                self.assertEqual(sum(r["duplicate"] for r in results), 1)
+                self.assertEqual(len(inquiries.list_requests()["inquiries"]), 1)
+        finally:
+            with store.connection() as conn:
+                conn.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(schema)))
+
+    def test_item_availability_and_retry_after_sale(self):
+        key = str(uuid.uuid4())
+        self.item_keys.append(key)
+        data = self.data(service="parts", item_id=key)
+        with self.assertRaises(inquiries.InquiryNotFound):
+            inquiries.create(data)
+        with store.connection() as conn:
+            conn.execute("INSERT INTO auto_parts_inventory (id,payload) VALUES (%s,%s::jsonb)",
+                         (key, json.dumps({"status": "available", "name": "TESTINĖ detalė", "quick": 12})))
+        receipt = inquiries.create(data)
+        with store.connection() as conn:
+            conn.execute("UPDATE auto_parts_inventory SET payload=payload || '{\"status\":\"sold\"}'::jsonb WHERE id=%s", (key,))
+        self.assertTrue(inquiries.create(data)["duplicate"])
+        self.assertEqual(inquiries.create(data)["reference"], receipt["reference"])
+        with self.assertRaises(inquiries.InquiryConflict):
+            inquiries.create(self.data(service="parts", item_id=key))
+        with store.connection() as conn:
+            conn.execute("UPDATE auto_parts_inventory SET payload=payload || '{\"status\":\"available\",\"website_visible\":false}'::jsonb WHERE id=%s", (key,))
+        with self.assertRaises(inquiries.InquiryConflict):
+            inquiries.create(self.data(service="parts", item_id=key))
+
+    def test_public_service_gate_contact_limit_and_exact_retry(self):
+        # An email-only synthetic contact isolates the throttle from other tests.
+        email = uuid.uuid4().hex + "@example.lt"
+        values = [self.data(phone="", email=email) for _ in range(6)]
+        for data in values[:5]:
+            result = inquiries.create(data, mode="public", client_address=self.peer, config=configuration())
+            self.assertEqual(result["mode"], "public")
+        with self.assertRaises(inquiries.RateLimited):
+            inquiries.create(values[5], mode="public", client_address=self.peer, config=configuration())
+        self.assertTrue(inquiries.create(values[0], mode="public", client_address=self.peer, config=configuration())["duplicate"])
+        with self.assertRaises(inquiries.InquiryConflict):
+            inquiries.create(self.data(service="transport"), mode="public", client_address=self.peer, config=configuration())
+        self.assertEqual(inquiries.create(self.data(service="transport"))["mode"], "private")
+
+    def test_shared_proxy_ceiling_does_not_use_single_customer_limit(self):
+        fingerprint = inquiries._fingerprint("peer:" + self.peer)
+        with store.connection() as conn:
+            conn.execute("""INSERT INTO auto_parts_inquiry_throttle (bucket,fingerprint,attempts)
+                VALUES (floor(extract(epoch from now()) / 900)::bigint,%s,119)""", (fingerprint,))
+        first = self.data(phone="", email=uuid.uuid4().hex + "@example.lt")
+        self.assertTrue(inquiries.create(first, mode="public", client_address=self.peer, config=configuration())["ok"])
+        next_request = self.data(phone="", email=uuid.uuid4().hex + "@example.lt")
+        with self.assertRaises(inquiries.RateLimited):
+            inquiries.create(next_request, mode="public", client_address=self.peer, config=configuration())
+        self.assertTrue(inquiries.create(first, mode="public", client_address=self.peer, config=configuration())["duplicate"])
+
+    def test_filters_pagination_and_literal_search(self):
+        marker = "TEST" + uuid.uuid4().hex
+        for service in ("buy", "parts", "parts"):
+            inquiries.create(self.data(service=service, name=marker, vehicle="Modelis %_ specialus"))
+        result = inquiries.list_requests(service="parts", q=marker, limit=1)
+        self.assertEqual(len(result["inquiries"]), 1)
+        self.assertTrue(result["has_more"])
+        self.assertEqual(result["next_offset"], 1)
+        following = inquiries.list_requests(service="parts", q=marker, limit=1, offset=1)
+        self.assertNotEqual(result["inquiries"][0]["id"], following["inquiries"][0]["id"])
+        self.assertFalse(following["has_more"])
+        self.assertEqual(len(inquiries.list_requests(q="%_ specialus")["inquiries"]), 3)
+        self.assertEqual(inquiries.list_requests(q="' OR 1=1 --")["inquiries"], [])
+        self.assertEqual(inquiries.list_requests(mode="public", q=marker)["inquiries"], [])
+
+    def test_real_http_receipt_and_private_admin_readback(self):
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                website.handle(self)
+
+            def do_POST(self):
+                website.handle(self)
+
+            def log_message(self, *args):
+                pass
+
+        with patch("auto_parts_api.admin", side_effect=lambda h: h.headers.get("X-Fixture-Admin") == "yes"), \
+             patch.object(website.settings, "read", return_value=configuration()):
+            server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                def call(path, data=None, admin=False):
+                    headers = {"Origin": "https://tazeris-auto-parts.onrender.com", "Content-Type": "application/json"}
+                    if admin:
+                        headers["X-Fixture-Admin"] = "yes"
+                    client = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=10)
+                    try:
+                        client.request("POST" if data is not None else "GET", path,
+                                       body=json.dumps(data) if data is not None else None, headers=headers)
+                        response = client.getresponse()
+                        return response.status, json.loads(response.read())
+                    finally:
+                        client.close()
+                self.assertEqual(call("/api/website/config")[0], 401)
+                self.assertEqual(call("/api/website/readiness")[0], 401)
+                self.assertEqual(call("/api/website/config", admin=True)[1]["mode"], "private")
+                data = self.data()
+                status, result = call("/api/website/inquiries", data, True)
+                self.assertEqual(status, 201)
+                self.assertTrue(result["ok"])
+                self.assertEqual(call("/api/website/inquiries", data, True)[0], 200)
+                self.assertEqual(call("/api/inquiries")[0], 401)
+                row = next(x for x in call("/api/inquiries", admin=True)[1]["inquiries"] if x["id"] == result["id"])
+                self.assertEqual(row["name"], data["name"])
+                self.assertEqual(row["source"], "private_internal")
+                with patch.dict(os.environ, {"AUTO_PARTS_WEBSITE_PUBLIC": "1"}):
+                    self.assertEqual(call("/api/website/config")[1]["mode"], "public")
+                    data = self.data(phone="", email=uuid.uuid4().hex + "@example.lt")
+                    status, result = call("/api/website/inquiries", data)
+                    self.assertEqual(status, 201)
+                    self.assertEqual(result["mode"], "public")
+                    self.assertEqual(call("/api/inquiries")[0], 401)
+            finally:
+                server.shutdown()
+                server.server_close()
+                thread.join(timeout=3)
+
+
+if __name__ == "__main__":
+    unittest.main()
