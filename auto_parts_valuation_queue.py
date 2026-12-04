@@ -217,11 +217,12 @@ def begin_search(key, name, description):
             raise store.InventoryConflict("Search already running")
         claim=dict(state="evaluating",name=identity["name"],token=token,started_at=now,
                    search_id=str(uuid.uuid4()),queued_at=now)
+        # A new search invalidates the previous quote even for the same name.
         # A manually identified draft must not be overwritten by a stale reserve worker.
         conn.execute("""UPDATE auto_parts_valuation_queue SET status='needs_review',note=NULL,
-            draft_payload=CASE WHEN draft_payload->>'name'=%s THEN draft_payload ELSE NULL END,
+            draft_payload=NULL,
             identity_payload=%s::jsonb, search_payload=%s::jsonb,updated_at=now()
-            WHERE id=%s""",(identity["name"],json.dumps(identity,ensure_ascii=False),json.dumps(claim),key))
+            WHERE id=%s""",(json.dumps(identity,ensure_ascii=False),json.dumps(claim),key))
     return token
 
 def enqueue_search(key, name, description):
@@ -253,9 +254,9 @@ def enqueue_search(key, name, description):
         search_id=str(uuid.uuid4())
         payload=dict(state="queued",name=identity["name"],search_id=search_id,queued_at=now)
         conn.execute("""UPDATE auto_parts_valuation_queue SET status='needs_review',note=NULL,
-            draft_payload=CASE WHEN draft_payload->>'name'=%s THEN draft_payload ELSE NULL END,
+            draft_payload=NULL,
             identity_payload=%s::jsonb,search_payload=%s::jsonb,updated_at=now() WHERE id=%s""",
-            (identity["name"],json.dumps(identity,ensure_ascii=False),json.dumps(payload,ensure_ascii=False),key))
+            (json.dumps(identity,ensure_ascii=False),json.dumps(payload,ensure_ascii=False),key))
     return search_id
 
 def claim_async_search():
