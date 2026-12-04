@@ -334,6 +334,14 @@ def finish_search(key, token, status, result, retry_transient=False):
             return False
         if conn.execute("SELECT 1 FROM auto_parts_inventory WHERE id=%s",(key,)).fetchone():
             return False
+        # Treat malformed responses as transient upstream failures, not evidence.
+        # A non-success response must never leave price candidates in a draft.
+        if (type(status) is not int or not isinstance(result,dict) or
+            (status==200 and (any(not isinstance(result.get(field,[]),list)
+                or any(not isinstance(item,dict) for item in result.get(field,[]))
+                for field in ("prices","candidates")) or
+                any(not isinstance(result.get(field,""),str) for field in ("notice","error"))))):
+            status,result=503,{"error":"Paieškos atsakymas netinkamas; kainos nepatvirtintos."}
         # Retry only temporary upstream failures of durable background jobs.
         # Preserve the private search ID; remove the lease before rescheduling.
         # The worker may restart, so both attempt count and deadline are durable.
@@ -348,8 +356,12 @@ def finish_search(key, token, status, result, retry_transient=False):
             return True
         saved=dict(state="needs_review" if status==200 else "failed",
             name=previous["name"],finished_at=datetime.now(timezone.utc).timestamp(),
-            prices=result.get("prices",[])[:60],candidates=result.get("candidates",[])[:40],
-            notice=result.get("notice",""),error=result.get("error",""))
+            attempts=attempts,
+            prices=result.get("prices",[])[:60] if status==200 else [],
+            candidates=result.get("candidates",[])[:40] if status==200 else [],
+            notice=result.get("notice","") if status==200 else "",
+            error=(result.get("error","") if isinstance(result.get("error",""),str) else "")
+                  or ("Paieška nepavyko. Bandykite dar kartą." if status!=200 else ""))
         if previous.get("search_id"):
             saved["search_id"]=previous["search_id"]
         conn.execute("""UPDATE auto_parts_valuation_queue SET search_payload=%s::jsonb,

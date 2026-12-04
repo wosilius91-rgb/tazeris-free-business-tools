@@ -503,6 +503,38 @@ class EndToEnd(unittest.TestCase):
                     else:
                         self.assertEqual(current["search"]["state"],"failed")
                         self.assertIsNone(queue.claim_async_search())
+                # Failed responses cannot supply evidence, even when the upstream
+                # accidentally attaches a previously cached successful payload.
+                failed=post(async_path,request,202)[0]
+                self.assertTrue(queue.process_async_search(lambda name:(400,fixture)))
+                current=next(j for j in get("/api/valuation-requests",200,True)["requests"] if j["id"]==async_key)
+                self.assertEqual(current["search"]["search_id"],failed["search_id"])
+                self.assertEqual(current["search"]["state"],"failed")
+                self.assertEqual(current["search"]["prices"],[])
+                self.assertEqual(current["search"]["candidates"],[])
+                self.assertEqual(current["search"]["attempts"],1)
+                # Malformed successful responses consume bounded retries, rather
+                # than crashing completion or leaving an unusable draft payload.
+                malformed=post(async_path,request,202)[0]
+                invalid=lambda name:(200,{"prices":None,"candidates":[]})
+                for attempt in (1,2,3):
+                    self.assertTrue(queue.process_async_search(invalid))
+                    current=next(j for j in get("/api/valuation-requests",200,True)["requests"] if j["id"]==async_key)
+                    self.assertEqual(current["search"]["search_id"],malformed["search_id"])
+                    self.assertEqual(current["search"]["attempts"],attempt)
+                    self.assertNotIn("token",current["search"])
+                    if attempt<3:
+                        self.assertEqual(current["search"]["state"],"queued")
+                        with store.connection() as conn:
+                            conn.execute("""UPDATE auto_parts_valuation_queue SET
+                                search_payload=jsonb_set(search_payload,'{retry_after}','0'::jsonb)
+                                WHERE id=%s""",(async_key,))
+                    else:
+                        self.assertEqual(current["search"]["state"],"failed")
+                        self.assertEqual(current["search"]["prices"],[])
+                        self.assertEqual(current["search"]["candidates"],[])
+                self.assertFalse(any(i["id"]==async_key for i in get("/api/preview/items",200,True)["items"]))
+                self.assertEqual(call(other)[0],404)
                 # Three interrupted leases must also exhaust the retry budget.
                 interrupted=post(async_path,request,202)[0]
                 expired_tokens=[]
