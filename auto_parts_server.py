@@ -277,7 +277,7 @@ def matching_equipment(query,title):
 # Do not infer condition from related search snippets or URL slugs.
 _UNSUITABLE_CONDITION=re.compile(
  r'\b(?:parduota|parduotas|parduoti\s+negalima|isparduota|is?parduotas|'
- r'nebera\s+sandelyje|sold\s+out|out\s+of\s+stock|'
+ r'nebera\s+sandelyje|nebeturim\w*|neparduodam\w*|sold(?:\s+out)?|out\s+of\s+stock|not\s+available|'
  r'su\s+defekt\w*|defektuot\w*|suged\w*|suluz\w*|'
  r'itruk\w*|neveik\w*|remontuotina\w*|'
  r'not\s+working|for\s+spares|spares\s+or\s+repair|'
@@ -346,7 +346,7 @@ def summarize_listings(groups):
  return prices,candidates
 
 def price_results(q):
- out=[];candidates=[];groups={}
+ out=[];candidates=[];groups={};unsuitable_keys=set()
  # Reject obviously unrelated search hits; snippets remain unverified evidence.
  try:
   if q:
@@ -362,8 +362,16 @@ def price_results(q):
     url=x.get('href','');title=x.get('title','');body=x.get('body','')
     if not lithuanian_listing_url(url):continue
     key=listing_key(url)
-    if key is None or not matching_listing(q,title,body,url):continue
+    if key is None:continue
+    # Conflicting titles for a canonical listing may represent stale results.
+    # A sold/damaged title must veto an older apparently available price,
+    # regardless of which search response arrived first. Never infer that
+    # condition from unrelated recommendations in the snippet body.
+    if unsuitable_comparison(title):
+     unsuitable_keys.add(key);continue
+    if not matching_listing(q,title,body,url):continue
     accumulate_listing(groups,key,url,title,body)
+  for key in unsuitable_keys:groups.pop(key,None)
   out,candidates=summarize_listings(groups)
   if q and not results and failures:
    return 503,{'error':'Paieškos šaltiniai laikinai nepasiekiami','prices':[],'candidates':[]}

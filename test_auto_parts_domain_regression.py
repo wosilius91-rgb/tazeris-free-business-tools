@@ -362,5 +362,41 @@ class DuplicateSearchSnippetTests(unittest.TestCase):
                     self.assertFalse(prices[0]["verified"])
 
 
+class ContradictoryListingStatusTests(unittest.TestCase):
+    def test_sold_or_damaged_duplicate_vetoes_stale_price(self):
+        from unittest.mock import patch
+        from auto_parts_server import price_results
+        good = {"href": "https://rrr.lt/autodalis/abc123-radio",
+                "title": "Audi A6 radijas 40 €",
+                "body": "Susijusi prekė parduota"}
+        other = {"href": "https://rrr.lt/autodalis/def456-radio",
+                 "title": "Audi A6 radijas 50 €", "body": ""}
+        for condition in ("parduota", "su defektu", "sold", "not available", "nebeturime"):
+            bad = {"href": "https://rrr.lt/en/used-part/ABC123-radio-cd",
+                   "title": "Audi A6 radijas " + condition, "body": ""}
+            for hits in ([good,bad,other], [bad,good,other]):
+                with self.subTest(condition=condition, hits=hits):
+                    with patch("auto_parts_server.DDGS") as client:
+                        client.return_value.text.return_value = hits
+                        status, result = price_results("Audi A6 radijas")
+                    self.assertEqual(status, 200)
+                    self.assertEqual([x["price"] for x in result["prices"]], [50])
+                    self.assertEqual(result["candidates"], [])
+                    self.assertFalse(result["prices"][0]["verified"])
+
+    def test_related_sold_text_does_not_veto_listing(self):
+        from unittest.mock import patch
+        from auto_parts_server import price_results
+        with patch("auto_parts_server.DDGS") as client:
+            client.return_value.text.return_value = [{
+                "href": "https://rrr.lt/autodalis/abc123-radio",
+                "title": "Audi A6 radijas 40 €",
+                "body": "Susijusi prekė parduota"}]
+            status, result = price_results("Audi A6 radijas")
+        self.assertEqual(status, 200)
+        self.assertEqual([x["price"] for x in result["prices"]], [40])
+        self.assertFalse(result["prices"][0]["verified"])
+
+
 if __name__ == "__main__":
     unittest.main()
