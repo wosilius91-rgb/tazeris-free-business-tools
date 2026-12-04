@@ -84,7 +84,7 @@ class InventoryConflict(ValueError):
     """The same submission identifier cannot create a different item."""
 
 
-def insert_item(payload, request_id=None):
+def insert_item(payload, request_id=None, search_id=None):
     key = str(uuid.UUID(request_id)) if request_id is not None else str(uuid.uuid4())
     with connection() as conn:
         # Manual fallback and the automated worker share the same request ID.
@@ -108,6 +108,15 @@ def insert_item(payload, request_id=None):
             if (queued is not None and queued[2] != "completed"
                     and (queued[3] or {}).get("state") in ("queued", "evaluating")):
                 raise InventoryConflict("Vyksta naujas vertinimas. Palaukite rezultatų arba išsaugokite patikrintą juodraštį.")
+            # The search ID is a revision fence, not a price source. A quote
+            # from an older tab must not become stock after a newer search
+            # finishes (or after a reviewed draft cancels that search).
+            if queued is not None and queued[2] != "completed":
+                current_search = (queued[3] or {}).get("search_id")
+                if current_search != search_id:
+                    raise InventoryConflict("Vertinimas pasikeitė. Atverkite naujausią juodraštį ir patikrinkite kainas.")
+            if queued is None and search_id is not None:
+                raise InventoryConflict("Nerastas vertinimo juodraštis")
         inserted = conn.execute(
             "INSERT INTO auto_parts_inventory (id,payload) VALUES (%s,%s::jsonb) ON CONFLICT (id) DO NOTHING RETURNING id",
             (key,json.dumps(payload,ensure_ascii=False))

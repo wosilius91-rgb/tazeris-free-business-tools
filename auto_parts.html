@@ -99,7 +99,7 @@ el('sharedPasskeyRegister').onclick=()=>void usePasskey(true);
 function clearAdminView(invalidateCatalog=true){admin=false;sessionGeneration++;if(invalidateCatalog)catalogGeneration++;clearPrivateRequests();resetUpload();el('sharedPhoto').value='';el('sharedUploadStatus').textContent='';el('sharedReport').textContent='';clearFinance();clearSettings();el('sharedList').replaceChildren();el('sharedAdmin').hidden=true;el('localArchive').hidden=true;el('localArchive').open=false;el('loginPanel').hidden=false;}
 el('sharedLogout').onclick=async()=>{try{await api('logout',{});clearAdminView();await refresh()}catch(e){msg(e.message)}};
 
-let sharedPhotos=[], sharedQuote=null, autoDescription='', uploadGeneration=0, searchGeneration=0, commitBusy=false, submissionId=null, uploadAttemptId=null;
+let sharedPhotos=[], sharedQuote=null, evidenceSearchId=null, autoDescription='', uploadGeneration=0, searchGeneration=0, commitBusy=false, submissionId=null, uploadAttemptId=null;
 let requestGeneration=0,requestPollTimer=null,pendingRequestIds=new Set(),knownRequestStates=null,activeSearch=null,waitingPhotoDraft=null;
 function catalogChanged(previous, requests) {
   if(previous===null)return false;
@@ -144,7 +144,7 @@ function openDraft(job, hint=''){
   }else if(job.search&&job.search.name===el('sharedName').value.trim()&&['needs_review','failed'].includes(job.search.state)){
     const d=job.search,g=searchGeneration,session=sessionGeneration;
     const current=()=>admin&&g===searchGeneration&&session===sessionGeneration&&submissionId===job.id&&el('sharedName').value.trim()===d.name;
-    showComparableEvidence(d.name,[...(d.prices||[]),...(d.candidates||[])],current,d.error||'Išsaugoti nepatvirtinti paieškos rezultatai. Atverkite originalius skelbimus.');
+    showComparableEvidence(d.name,[...(d.prices||[]),...(d.candidates||[])],current,d.error||'Išsaugoti nepatvirtinti paieškos rezultatai. Atverkite originalius skelbimus.',false,d.search_id||null);
   }else if(job.search?.search_id&&job.search.name===el('sharedName').value.trim()&&['queued','evaluating'].includes(job.search.state)){
     activeSearch={id:job.id,searchId:job.search.search_id,name:job.search.name,g:searchGeneration,session:sessionGeneration};
     el('sharedEvidence').textContent='Ieškoma kainų… Užklausa išsaugota; galima grįžti vėliau.';
@@ -182,9 +182,12 @@ async function refreshRequests(){
         activeSearch=null;
         const current=()=>admin&&a.session===sessionGeneration&&a.g===searchGeneration&&a.id===submissionId&&a.name===el('sharedName').value.trim();
         const sources=[...(d.prices||[]),...(d.candidates||[])];
-        showComparableEvidence(a.name,sources,current,d.error||(sources.length<2?'Nerasta pakankamai pasiūlymų.':'Atverkite originalius skelbimus ir patvirtinkite kainas.'));
+        showComparableEvidence(a.name,sources,current,d.error||(sources.length<2?'Nerasta pakankamai pasiūlymų.':'Atverkite originalius skelbimus ir patvirtinkite kainas.'),false,d.search_id);
       }else if(d?.search_id===a.searchId){
         el('sharedEvidence').textContent=d.state==='queued'?'Paieška eilėje… Užklausa išsaugota.':'Ieškoma kainų… Užklausa išsaugota.';
+      }else if(job){
+        clearQuote();
+        el('sharedEvidence').textContent='Vertinimas pakeistas. Atverkite naujausią juodraštį iš sąrašo.';
       }
     }
     target.replaceChildren();
@@ -226,6 +229,7 @@ function clearQuote(){
   activeSearch=null;
   waitingPhotoDraft=null;
   sharedQuote=null;
+  evidenceSearchId=null;
   el('sharedCommit').disabled=true;
   el('sharedApprovalFields').hidden=true;
   el('sharedEvidence').replaceChildren();
@@ -447,7 +451,8 @@ function priceInput(value){
   const cents=Number(whole)*100+Number(fraction.padEnd(2,'0'));
   return Number.isSafeInteger(cents)&&cents>0&&cents<=100000000?cents/100:NaN;
 }
-function showComparableEvidence(name,initial,current,note='',restoreConfirmed=false){
+function showComparableEvidence(name,initial,current,note='',restoreConfirmed=false,searchId=null){
+  evidenceSearchId=searchId;
   if(!current())return;
   const evidence=el('sharedEvidence'),summary=document.createElement('p'),rows=document.createElement('div'),selected=new Map(),known=new Set();
   evidence.replaceChildren(summary,rows);
@@ -513,15 +518,15 @@ function showComparableEvidence(name,initial,current,note='',restoreConfirmed=fa
 }
 el('sharedDraftSave').onclick=async()=>{
   if(!admin||!submissionId||commitBusy)return;
-  const name=el('sharedName').value.trim(),description=el('sharedDescription').value.trim(),id=submissionId;
+  const name=el('sharedName').value.trim(),description=el('sharedDescription').value.trim(),id=submissionId,g=searchGeneration;
   if(!name){el('sharedUploadStatus').textContent='Įveskite detalės pavadinimą arba OEM.';return;}
   const b=el('sharedDraftSave');b.disabled=true;
   try{
     const quote=sharedQuote&&sharedQuote.name===name?sharedQuote:null;
     const review=quote?{market:quote.market,quick:quote.quick,sources:quote.sources}:null;
     await api('valuation-requests/'+id+'/identity',{name,description,review});
-    if(submissionId===id){
-      if(review)activeSearch=null;
+    if(submissionId===id&&g===searchGeneration){
+      if(review){activeSearch=null;evidenceSearchId=null;}
       el('sharedUploadStatus').textContent=review?'Privatus juodraštis su patikrintomis kainomis išsaugotas. Į sandėlį neįrašytas.':'Privatus juodraštis išsaugotas.';
     }
     await refreshRequests();
@@ -567,7 +572,7 @@ el('sharedCommit').onclick=async()=>{
   for(const id of ['sharedPhoto','sharedName','sharedDescription','sharedKind','sharedPurchaseCost','sharedPurchasedOn','sharedUpload','sharedFind','sharedDraftSave','sharedLogout'])el(id).disabled=true;
   try{
     submissionId??=crypto.randomUUID();
-    await api('items',{...q,...cost,description,photo,photos:[...sharedPhotos],request_id:submissionId});
+    await api('items',{...q,...cost,description,photo,photos:[...sharedPhotos],request_id:submissionId,search_id:evidenceSearchId});
     resetUpload();
     el('sharedPhoto').value='';
     el('sharedUploadStatus').textContent='Prekė įrašyta į bendrą sandėlį.';

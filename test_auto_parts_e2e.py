@@ -472,6 +472,17 @@ class EndToEnd(unittest.TestCase):
                 self.assertEqual(finished["search"]["search_id"],initial["search"]["search_id"])
                 self.assertEqual(call(other)[0],404)
                 self.assertFalse(queue.apply_one(dict(result,id=hinted_key)))
+                # Even a finished search must reject a stale quote from another tab.
+                old_quote=dict(stale_approval,request_id=hinted_key)
+                post("/api/items",old_quote,409)
+                post("/api/items",dict(old_quote,search_id=same_search),409)
+                post("/api/items",dict(old_quote,search_id="invalid"),400)
+                self.assertFalse(any(i["id"]==hinted_key for i in get("/api/items",200,True)["items"]))
+                get("/api/items/"+hinted_key+"/publications",404,True)
+                current_quote=dict(old_quote,search_id=finished["search"]["search_id"])
+                post("/api/items",current_quote,201)
+                post("/api/items",current_quote,201)
+                self.assertEqual(sum(i["id"]==hinted_key for i in get("/api/items",200,True)["items"]),1)
                 # A synchronous search interrupted before completion is also recoverable.
                 sync_key=str(uuid.uuid4())
                 post("/api/valuation-requests",dict(red_job,request_id=sync_key),202)

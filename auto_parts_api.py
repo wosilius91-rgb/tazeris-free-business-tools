@@ -327,7 +327,10 @@ def handle(h):
                 request_id=data.get("request_id")
                 if request_id is not None and (not isinstance(request_id,str) or not re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",request_id)):
                     raise ValueError("Invalid submission identifier")
-                reply(h,201,{"id":store.insert_item(payload,request_id)})
+                search_id=data.get("search_id")
+                if search_id is not None and (request_id is None or not isinstance(search_id,str) or not re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",search_id)):
+                    raise ValueError("Invalid search identifier")
+                reply(h,201,{"id":store.insert_item(payload,request_id,search_id)})
             elif re.fullmatch(r"/api/items/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/price",path):
                 from auto_parts_domain import money
                 data=body(h)
