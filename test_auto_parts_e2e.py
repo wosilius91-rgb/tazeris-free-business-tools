@@ -215,6 +215,11 @@ class EndToEnd(unittest.TestCase):
                 approval=dict(draft["draft"],request_id=key,photo=photo,photos=[photo])
                 approval["sources"]=[dict(x,admin_confirmed=True) for x in approval["sources"]]
                 post("/api/items",approval,401,False)
+                # A reserve result is a new revision, even for an older browser.
+                post("/api/items",approval,409)
+                approval["search_id"]=draft["draft"]["review_id"]
+                approval["edit_revision"]=draft["edit_revision"]
+                post("/api/items",dict(approval,edit_revision=draft["edit_revision"]-1),409)
                 post("/api/items",approval,201)
                 post("/api/items",approval,201)
                 item=next(i for i in get("/api/items",200,True)["items"] if i["id"]==key)

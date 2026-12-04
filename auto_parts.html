@@ -151,7 +151,7 @@ function openDraft(job, hint=''){
   }else if(job.status==='ready'&&job.draft&&job.draft.name===el('sharedName').value.trim()){
     const d=job.draft,g=searchGeneration,session=sessionGeneration;
     const current=()=>admin&&g===searchGeneration&&session===sessionGeneration&&submissionId===job.id&&el('sharedName').value.trim()===d.name;
-    showComparableEvidence(d.name,d.sources||[],current,'Privatus vertinimas: rinkos '+euro(d.market)+' · greito pardavimo '+euro(d.quick)+'. Patvirtinkite šaltinius prieš įrašydami.');
+    showComparableEvidence(d.name,d.sources||[],current,'Privatus vertinimas: rinkos '+euro(d.market)+' · greito pardavimo '+euro(d.quick)+'. Patvirtinkite šaltinius prieš įrašydami.',false,d.review_id||null);
   }
 }
 async function refreshRequests(){

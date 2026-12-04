@@ -395,13 +395,15 @@ def apply_one(result):
         if result.get("status")=="needs_review":
             note=result.get("note")
             if not isinstance(note,str) or not note.strip() or len(note)>500: raise ValueError("Invalid review note")
-            conn.execute("UPDATE auto_parts_valuation_queue SET status='needs_review',note=%s,updated_at=now() WHERE id=%s",(note,key))
+            conn.execute("UPDATE auto_parts_valuation_queue SET status='needs_review',note=%s,edit_revision=edit_revision+1,updated_at=now() WHERE id=%s",(note,key))
             return True
         if result.get("status")!="completed": raise ValueError("Invalid result status")
         payload=valuation(result)
         # A worker may NEVER approve an item, expose its photos or create
         # publication jobs. Only the authenticated explicit inventory POST can.
         payload.pop("status",None)
+        # Fence reserve results just like a fresh search or manually reviewed quote.
+        payload["review_id"]=str(uuid.uuid4())
         conn.execute("""UPDATE auto_parts_valuation_queue
             SET status='needs_review',draft_payload=%s::jsonb,note=NULL,edit_revision=edit_revision+1,updated_at=now()
             WHERE id=%s""",(json.dumps(payload,ensure_ascii=False),key))
