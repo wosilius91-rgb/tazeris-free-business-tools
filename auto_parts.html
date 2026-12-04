@@ -310,7 +310,8 @@ async function collectLabelCodes(files,detector,current,decode=globalThis.create
       for(const [x,y] of [[0,0],[bitmap.width-w,0],[0,bitmap.height-h],[bitmap.width-w,bitmap.height-h]]){
         if(!current()||codes.size>=12)break;
         ctx.drawImage(bitmap,x,y,w,h,0,0,canvas.width,canvas.height);
-        if(await scan(canvas))break;
+        // Different corners can carry different OEM/serial labels.
+        await scan(canvas);
       }
     }catch(e){failed=true;}
     finally{if(bitmap)bitmap.close();if(canvas){canvas.width=0;canvas.height=0;}}
