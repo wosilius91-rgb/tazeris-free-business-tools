@@ -401,9 +401,14 @@ def price_results(q):
   for key in unsuitable_keys:groups.pop(key,None)
   out,candidates=summarize_listings(groups)
   if q and not results and failures:
+   # Class names are sufficient to diagnose provider compatibility without
+   # recording the owner's query, returned page content or network URLs.
+   logging.warning('AUTOVALTA price search unavailable: %s',','.join(sorted(set(failures))))
    return 503,{'error':'Paieškos šaltiniai laikinai nepasiekiami','prices':[],'candidates':[]}
   return 200,{'prices':out,'candidates':candidates,'verification':'unverified_search_snippets','notice':'Pasiūlymai rasti pasaulio svetainių paieškos ištraukose; originalūs skelbimai nepatikrinti. Rodomos tik ištraukose aiškiai EUR nurodytos sumos, kitų valiutų kainos neperskaičiuojamos. Tai nėra patvirtintos rinkos kainos.'}
- except Exception:return 503,{'error':'Paieška laikinai nepasiekiama','prices':[],'candidates':[]}
+ except Exception as exc:
+  logging.warning('AUTOVALTA price search processing failed: %s',type(exc).__name__)
+  return 503,{'error':'Paieška laikinai nepasiekiama','prices':[],'candidates':[]}
 
 # Wake immediately on a submitted request; recover expired claims after restart.
 from threading import Event

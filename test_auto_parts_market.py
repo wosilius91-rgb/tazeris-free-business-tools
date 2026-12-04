@@ -248,6 +248,27 @@ class EstimateTests(unittest.TestCase):
         self.assertTrue(all(source["verified"] for source in result["sources"]))
         self.assertFalse(any("admin_confirmed" in source for source in result["sources"]))
 
+    def test_slow_search_still_leaves_time_to_verify_original_offers(self):
+        clock = [100.0]
+        budgets = []
+
+        def execute(tasks, deadline):
+            budgets.append(deadline)
+            if len(budgets) == 1:
+                # The search engines consume their entire allowed stage.
+                clock[0] = deadline
+                return [[{"href": URL1}, {"href": URL2}]]
+            self.assertGreaterEqual(deadline - clock[0], 15)
+            self.assertTrue(all(args[1] > clock[0] for _, args in tasks))
+            return [(URL1, page(product("80"))), (URL2, page(product("100")))]
+
+        with patch.object(market.time, "monotonic", side_effect=lambda: clock[0]), \
+             patch.object(market, "_run", side_effect=execute):
+            result = market.estimate(IDENTITY)
+        self.assertEqual((result["market"], result["quick"]), (90, 72))
+        self.assertEqual(len(budgets), 2)
+        self.assertLessEqual(budgets[1] - 100, 40)
+
     def test_even_median_rounding_is_in_cents(self):
         result = self.estimate_pages({URL1: page(product("21.51")), URL2: page(product("25.50"))})
         self.assertEqual((result["market"], result["quick"]), (23.51, 18.81))

@@ -12,6 +12,7 @@ from html.parser import HTMLParser
 import http.client
 import ipaddress
 import json
+import logging
 import re
 import socket
 import ssl
@@ -22,7 +23,8 @@ from urllib.parse import urljoin, urlsplit, urlunsplit
 from xml.etree import ElementTree
 
 
-MAX_SECONDS = 20
+MAX_SECONDS = 40
+SEARCH_SECONDS = 25
 MAX_PAGE_BYTES = 2 * 1024 * 1024
 MAX_PAGES = 8
 _POOL = ThreadPoolExecutor(max_workers=4, thread_name_prefix="autovalta-market")
@@ -701,7 +703,8 @@ def _lookup(query, deadline):
     from ddgs import DDGS
     try:
         return list(DDGS(timeout=min(6, max(1, deadline - time.monotonic()))).text(query, region="wt-wt", max_results=12))
-    except Exception:
+    except Exception as exc:
+        logging.warning("AUTOVALTA automatic price lookup unavailable: %s", type(exc).__name__)
         return []
 
 
@@ -747,7 +750,9 @@ def estimate(identity):
     model_terms = " ".join(dict.fromkeys(_specific_words(query) + generations + _codes(identity)))
     condition_term = "new" if condition == "new" else "used"
     queries = [query + " price " + condition_term, model_terms + " " + condition_term + " for sale"]
-    batches = _run([(_lookup, (q, deadline)) for q in queries], deadline)
+    # Keep time for original pages and a dated ECB rate after slower engines.
+    search_deadline = min(deadline - 15, time.monotonic() + SEARCH_SECONDS)
+    batches = _run([(_lookup, (q, search_deadline)) for q in queries], search_deadline)
     urls, seen = [], set()
     for batch in batches:
         if not isinstance(batch, list):
