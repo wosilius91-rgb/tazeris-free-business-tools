@@ -84,7 +84,7 @@ class InventoryConflict(ValueError):
     """The same submission identifier cannot create a different item."""
 
 
-def insert_item(payload, request_id=None, search_id=None):
+def insert_item(payload, request_id=None, search_id=None, edit_revision=None):
     key = str(uuid.UUID(request_id)) if request_id is not None else str(uuid.uuid4())
     with connection() as conn:
         # Manual fallback and the automated worker share the same request ID.
@@ -92,10 +92,10 @@ def insert_item(payload, request_id=None, search_id=None):
         # a request with a different set of photos.
         queued = None
         if request_id is not None:
-            from auto_parts_valuation_queue import initialize as initialize_queue
+            from auto_parts_valuation_queue import initialize as initialize_queue, check_edit_revision
             initialize_queue(conn)
             queued = conn.execute(
-                "SELECT photos,rejected_at,status,search_payload,draft_payload FROM auto_parts_valuation_queue WHERE id=%s FOR UPDATE",
+                "SELECT photos,rejected_at,status,search_payload,draft_payload,edit_revision FROM auto_parts_valuation_queue WHERE id=%s FOR UPDATE",
                 (key,)).fetchone()
             if queued is not None and queued[1] is not None:
                 raise InventoryConflict("Rejected valuation request")
@@ -112,10 +112,11 @@ def insert_item(payload, request_id=None, search_id=None):
             # from an older tab must not become stock after a newer search
             # finishes (or after a reviewed draft cancels that search).
             if queued is not None and queued[2] != "completed":
+                check_edit_revision(edit_revision,queued[5])
                 current_search = (queued[3] or {}).get("search_id") or (queued[4] or {}).get("review_id")
                 if current_search != search_id:
                     raise InventoryConflict("Vertinimas pasikeitė. Atverkite naujausią juodraštį ir patikrinkite kainas.")
-            if queued is None and search_id is not None:
+            if queued is None and (search_id is not None or edit_revision is not None):
                 raise InventoryConflict("Nerastas vertinimo juodraštis")
         inserted = conn.execute(
             "INSERT INTO auto_parts_inventory (id,payload) VALUES (%s,%s::jsonb) ON CONFLICT (id) DO NOTHING RETURNING id",

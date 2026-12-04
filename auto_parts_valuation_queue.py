@@ -23,7 +23,7 @@ def initialize(conn):
         conn.execute("ALTER TABLE auto_parts_valuation_queue ADD COLUMN IF NOT EXISTS draft_payload jsonb")
 
     # Rejection and manual identification are private, additive fields.
-    for column, kind in (("rejected_at", "timestamptz"), ("identity_payload", "jsonb"), ("search_payload", "jsonb"), ("label_payload", "jsonb")):
+    for column, kind in (("rejected_at", "timestamptz"), ("identity_payload", "jsonb"), ("search_payload", "jsonb"), ("label_payload", "jsonb"), ("edit_revision", "bigint NOT NULL DEFAULT 0")):
         if not conn.execute("""SELECT 1 FROM information_schema.columns
             WHERE table_schema=current_schema() AND table_name='auto_parts_valuation_queue'
             AND column_name=%s""", (column,)).fetchone():
@@ -70,11 +70,11 @@ def enqueue_details(key, photos, hint=""):
                     queued_at=datetime.now(timezone.utc).timestamp())
     query="""SELECT photos,CASE WHEN rejected_at IS NOT NULL THEN 'rejected'
         WHEN status='needs_review' AND draft_payload IS NOT NULL THEN 'ready'
-        ELSE status END,identity_payload,search_payload - 'token',label_payload,draft_payload
+        ELSE status END,identity_payload,search_payload - 'token',label_payload,draft_payload,edit_revision
         FROM auto_parts_valuation_queue WHERE id=%s"""
     def response(row):
         if row[0]!=photos: raise store.InventoryConflict("Different photos for same request")
-        result=dict(status=row[1])
+        result=dict(status=row[1],edit_revision=row[6])
         if row[1] not in ("completed","rejected"):
             if row[2] is not None: result["identity"]=row[2]
             if row[3] is not None: result["search"]=row[3]
@@ -133,7 +133,7 @@ def list_requests(focus=None):
                 WHEN q.rejected_at IS NOT NULL THEN 'rejected'
                 WHEN q.status='needs_review' AND q.draft_payload IS NOT NULL THEN 'ready'
                 ELSE q.status END AS status,
-                q.note,q.photos,q.created_at,q.updated_at,
+                q.note,q.photos,q.created_at,q.updated_at,q.edit_revision,
                 CASE WHEN i.id IS NULL AND q.rejected_at IS NULL THEN q.search_payload - 'token' ELSE NULL END AS search,
                 CASE WHEN i.id IS NULL AND q.rejected_at IS NULL THEN q.draft_payload ELSE NULL END AS draft,
                 CASE WHEN i.id IS NULL AND q.rejected_at IS NULL THEN q.identity_payload ELSE NULL END AS identity,
@@ -145,13 +145,21 @@ def list_requests(focus=None):
                 updated_at DESC,id ASC) AS position
             FROM jobs
         )
-        SELECT id,status,note,photos,created_at,draft,identity,search,labels FROM ranked
+        SELECT id,status,note,photos,created_at,draft,identity,search,labels,edit_revision FROM ranked
         WHERE position<=50 OR id=%s::uuid
         ORDER BY CASE status WHEN 'ready' THEN 0 WHEN 'needs_review' THEN 1 WHEN 'pending' THEN 2 ELSE 3 END,position""",(focus,)).fetchall()
-        return [dict(id=str(k),status=s,note=n,photo=p[0],photos=p,created_at=t.isoformat(),draft=d,identity=identity,search=search,labels=labels)
-                for k,s,n,p,t,d,identity,search,labels in rows]
+        return [dict(id=str(k),status=s,note=n,photo=p[0],photos=p,created_at=t.isoformat(),draft=d,identity=identity,search=search,labels=labels,edit_revision=revision)
+                for k,s,n,p,t,d,identity,search,labels,revision in rows]
 
-def edit_identity(key, name, description, review=_UNCHANGED):
+def check_edit_revision(expected, actual):
+    # Older clients omit the optional fence; current browser always sends it.
+    if expected is not None:
+        if type(expected) is not int or expected < 0:
+            raise ValueError("Invalid draft revision")
+        if expected != actual:
+            raise store.InventoryConflict("Juodraštis pakeistas kitame lange. Atverkite naujausią juodraštį iš sąrašo.")
+
+def edit_identity(key, name, description, review=_UNCHANGED, expected_revision=None):
     key=request_id(key)
     if not isinstance(name,str) or not 1<=len(name.strip())<=200:
         raise ValueError("Invalid name")
@@ -170,9 +178,10 @@ def edit_identity(key, name, description, review=_UNCHANGED):
                       review_id=str(uuid.uuid4()))
     with store.connection() as conn:
         initialize(conn)
-        row=conn.execute("""SELECT status,rejected_at FROM auto_parts_valuation_queue
+        row=conn.execute("""SELECT status,rejected_at,edit_revision FROM auto_parts_valuation_queue
             WHERE id=%s FOR UPDATE""",(key,)).fetchone()
         if not row: return False
+        check_edit_revision(expected_revision,row[2])
         if row[0]=="completed" or row[1] is not None or conn.execute(
             "SELECT 1 FROM auto_parts_inventory WHERE id=%s",(key,)).fetchone():
             raise store.InventoryConflict("Draft is no longer editable")
@@ -181,7 +190,7 @@ def edit_identity(key, name, description, review=_UNCHANGED):
             # search lease so its eventual result cannot replace this saved review.
             conn.execute("""UPDATE auto_parts_valuation_queue SET status='needs_review',
                 note=NULL,search_payload=NULL,draft_payload=%s::jsonb,
-                identity_payload=%s::jsonb,updated_at=now() WHERE id=%s""",
+                identity_payload=%s::jsonb,edit_revision=edit_revision+1,updated_at=now() WHERE id=%s""",
                 (json.dumps(reviewed,ensure_ascii=False),json.dumps(identity,ensure_ascii=False),key))
         else:
             conn.execute("""UPDATE auto_parts_valuation_queue SET
@@ -190,11 +199,11 @@ def edit_identity(key, name, description, review=_UNCHANGED):
                     AND NOT (%s AND COALESCE(draft_payload->>'reviewed_by_admin'='true',false))
                     THEN draft_payload ELSE NULL END,
                 status='needs_review',note=NULL,
-                identity_payload=%s::jsonb, updated_at=now() WHERE id=%s""",
+                identity_payload=%s::jsonb, edit_revision=edit_revision+1, updated_at=now() WHERE id=%s""",
                 (identity["name"],identity["name"],review is None,json.dumps(identity,ensure_ascii=False),key))
-    return {"review_id": reviewed["review_id"]} if reviewed is not None else True
+    return dict(edit_revision=row[2]+1, **({"review_id":reviewed["review_id"]} if reviewed is not None else {}))
 
-def begin_search(key, name, description):
+def begin_search(key, name, description, expected_revision=None):
     """Claim an immediate, private search. The claim expires after 120 seconds."""
     key=request_id(key)
     if not isinstance(name,str) or not 3<=len(name.strip())<=200:
@@ -207,9 +216,10 @@ def begin_search(key, name, description):
     token=str(uuid.uuid4())
     with store.connection() as conn:
         initialize(conn)
-        row=conn.execute("""SELECT status,rejected_at,search_payload FROM auto_parts_valuation_queue
+        row=conn.execute("""SELECT status,rejected_at,search_payload,edit_revision FROM auto_parts_valuation_queue
             WHERE id=%s FOR UPDATE""",(key,)).fetchone()
         if not row: return None
+        check_edit_revision(expected_revision,row[3])
         if row[0]=="completed" or row[1] is not None or conn.execute(
             "SELECT 1 FROM auto_parts_inventory WHERE id=%s",(key,)).fetchone():
             raise store.InventoryConflict("Draft is no longer editable")
@@ -222,11 +232,11 @@ def begin_search(key, name, description):
         # A manually identified draft must not be overwritten by a stale reserve worker.
         conn.execute("""UPDATE auto_parts_valuation_queue SET status='needs_review',note=NULL,
             draft_payload=NULL,
-            identity_payload=%s::jsonb, search_payload=%s::jsonb,updated_at=now()
+            identity_payload=%s::jsonb, search_payload=%s::jsonb,edit_revision=edit_revision+1,updated_at=now()
             WHERE id=%s""",(json.dumps(identity,ensure_ascii=False),json.dumps(claim),key))
     return token
 
-def enqueue_search(key, name, description):
+def enqueue_search(key, name, description, expected_revision=None, with_revision=False):
     """Persist a private price job before acknowledging an HTTP request."""
     key=request_id(key)
     if not isinstance(name,str) or not 3<=len(name.strip())<=200:
@@ -238,27 +248,30 @@ def enqueue_search(key, name, description):
     now=datetime.now(timezone.utc).timestamp()
     with store.connection() as conn:
         initialize(conn)
-        row=conn.execute("""SELECT status,rejected_at,search_payload FROM auto_parts_valuation_queue
+        row=conn.execute("""SELECT status,rejected_at,search_payload,edit_revision FROM auto_parts_valuation_queue
             WHERE id=%s FOR UPDATE""",(key,)).fetchone()
         if not row: return None
+        check_edit_revision(expected_revision,row[3])
         if row[0]=="completed" or row[1] is not None or conn.execute(
             "SELECT 1 FROM auto_parts_inventory WHERE id=%s",(key,)).fetchone():
             raise store.InventoryConflict("Draft is no longer editable")
         prior=row[2] or {}
         if prior.get("name")==identity["name"]:
             if prior.get("search_id") and prior.get("state") in ("queued","evaluating"):
-                conn.execute("UPDATE auto_parts_valuation_queue SET identity_payload=%s::jsonb WHERE id=%s",
-                    (json.dumps(identity,ensure_ascii=False),key))
-                return prior["search_id"]
+                revision=conn.execute("""UPDATE auto_parts_valuation_queue SET
+                    edit_revision=edit_revision+CASE WHEN identity_payload IS DISTINCT FROM %s::jsonb THEN 1 ELSE 0 END,
+                    identity_payload=%s::jsonb WHERE id=%s RETURNING edit_revision""",
+                    (json.dumps(identity,ensure_ascii=False),json.dumps(identity,ensure_ascii=False),key)).fetchone()[0]
+                return (prior["search_id"],revision) if with_revision else prior["search_id"]
             if prior.get("state")=="evaluating" and now-prior.get("started_at",0)<120:
                 raise store.InventoryConflict("Search already running")
         search_id=str(uuid.uuid4())
         payload=dict(state="queued",name=identity["name"],search_id=search_id,queued_at=now)
         conn.execute("""UPDATE auto_parts_valuation_queue SET status='needs_review',note=NULL,
             draft_payload=NULL,
-            identity_payload=%s::jsonb,search_payload=%s::jsonb,updated_at=now() WHERE id=%s""",
+            identity_payload=%s::jsonb,search_payload=%s::jsonb,edit_revision=edit_revision+1,updated_at=now() WHERE id=%s""",
             (json.dumps(identity,ensure_ascii=False),json.dumps(payload,ensure_ascii=False),key))
-    return search_id
+    return (search_id,row[3]+1) if with_revision else search_id
 
 def claim_async_search():
     """Lease one queued or interrupted search, fenced against stale writes."""
@@ -389,7 +402,7 @@ def apply_one(result):
         # publication jobs. Only the authenticated explicit inventory POST can.
         payload.pop("status",None)
         conn.execute("""UPDATE auto_parts_valuation_queue
-            SET status='needs_review',draft_payload=%s::jsonb,note=NULL,updated_at=now()
+            SET status='needs_review',draft_payload=%s::jsonb,note=NULL,edit_revision=edit_revision+1,updated_at=now()
             WHERE id=%s""",(json.dumps(payload,ensure_ascii=False),key))
         return True
 

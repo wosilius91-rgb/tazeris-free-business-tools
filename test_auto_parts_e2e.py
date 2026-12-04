@@ -410,13 +410,20 @@ class EndToEnd(unittest.TestCase):
                 reviewed=next(j for j in get("/api/valuation-requests",200,True)["requests"] if j["id"]==review_key)
                 reviewed_approval=dict(reviewed["draft"],request_id=review_key,photo=other,photos=[other])
                 first_revision=reviewed["draft"]["review_id"]
-                second_revision=post(review_path,review_data,200)[0]["review_id"]
+                first_edit_revision=reviewed["edit_revision"]
+                saved=post(review_path,dict(review_data,edit_revision=first_edit_revision),200)[0]
+                second_revision=saved["review_id"]
+                self.assertEqual(saved["edit_revision"],first_edit_revision+1)
+                post(review_path,dict(review_data,edit_revision=first_edit_revision),409)
+                post("/api/valuation-requests/"+review_key+"/search",dict(identity,edit_revision=first_edit_revision,**{"async":True}),409)
+                post("/api/items",dict(reviewed_approval,search_id=second_revision,edit_revision=first_edit_revision),409)
                 self.assertNotEqual(first_revision,second_revision)
                 post("/api/items",reviewed_approval,409)
                 post("/api/items",dict(reviewed_approval,search_id=first_revision),409)
                 self.assertFalse(any(i["id"]==review_key for i in get("/api/items",200,True)["items"]))
                 get("/api/items/"+review_key+"/publications",404,True)
                 reviewed_approval["search_id"]=second_revision
+                reviewed_approval["edit_revision"]=saved["edit_revision"]
                 post("/api/items",reviewed_approval,201)
                 post("/api/items",reviewed_approval,201)
                 # Event-driven search is durable and never approves a draft.

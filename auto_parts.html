@@ -99,7 +99,7 @@ el('sharedPasskeyRegister').onclick=()=>void usePasskey(true);
 function clearAdminView(invalidateCatalog=true){admin=false;sessionGeneration++;if(invalidateCatalog)catalogGeneration++;clearPrivateRequests();resetUpload();el('sharedPhoto').value='';el('sharedUploadStatus').textContent='';el('sharedReport').textContent='';clearFinance();clearSettings();el('sharedList').replaceChildren();el('sharedAdmin').hidden=true;el('localArchive').hidden=true;el('localArchive').open=false;el('loginPanel').hidden=false;}
 el('sharedLogout').onclick=async()=>{try{await api('logout',{});clearAdminView();await refresh()}catch(e){msg(e.message)}};
 
-let sharedPhotos=[], sharedQuote=null, evidenceSearchId=null, autoDescription='', uploadGeneration=0, searchGeneration=0, commitBusy=false, submissionId=null, uploadAttemptId=null;
+let sharedPhotos=[], sharedQuote=null, evidenceSearchId=null, draftRevision=null, autoDescription='', uploadGeneration=0, searchGeneration=0, commitBusy=false, submissionId=null, uploadAttemptId=null;
 let requestGeneration=0,requestPollTimer=null,pendingRequestIds=new Set(),knownRequestStates=null,activeSearch=null,waitingPhotoDraft=null;
 function catalogChanged(previous, requests) {
   if(previous===null)return false;
@@ -122,7 +122,7 @@ function canApplyPhotoResult(waiting,job,current){
 }
 function openDraft(job, hint=''){
   resetUpload();el('sharedPhoto').value='';
-  submissionId=job.id;sharedPhotos=job.photos;el('sharedUploadStatus').dataset.photo=job.photo;
+  submissionId=job.id;draftRevision=job.edit_revision??null;sharedPhotos=job.photos;el('sharedUploadStatus').dataset.photo=job.photo;
   el('sharedPreview').src=job.photo;el('sharedPreview').hidden=false;
   for(const path of job.photos.slice(1)){const im=document.createElement('img');im.src=path;im.alt='Papildoma nuotrauka';im.style.maxWidth='100px';el('sharedExtraPreview').append(im)}
   el('sharedValuation').hidden=false;
@@ -245,6 +245,7 @@ function resetUpload(){
   el('sharedPurchasedOn').value=financeToday();
   sharedPhotos=[];
   submissionId=null;
+  draftRevision=null;
   uploadAttemptId=null;
   el('sharedExtraPreview').replaceChildren();
   el('sharedLabelCodes').replaceChildren();
@@ -524,8 +525,9 @@ el('sharedDraftSave').onclick=async()=>{
   try{
     const quote=sharedQuote&&sharedQuote.name===name?sharedQuote:null;
     const review=quote?{market:quote.market,quick:quote.quick,sources:quote.sources}:null;
-    const saved=await api('valuation-requests/'+id+'/identity',{name,description,review});
+    const saved=await api('valuation-requests/'+id+'/identity',{name,description,review,edit_revision:draftRevision});
     if(submissionId===id&&g===searchGeneration){
+      draftRevision=saved.edit_revision??draftRevision;
       if(review){activeSearch=null;evidenceSearchId=saved.review_id||null;}
       el('sharedUploadStatus').textContent=review?'Privatus juodraštis su patikrintomis kainomis išsaugotas. Į sandėlį neįrašytas.':'Privatus juodraštis išsaugotas.';
     }
@@ -544,8 +546,9 @@ el('sharedFind').onclick=async()=>{
   try{
     if(!submissionId)throw Error('Nėra privataus juodraščio');
     const id=submissionId;
-    const d=await api('valuation-requests/'+id+'/search',{name,description:el('sharedDescription').value.trim(),async:true});
+    const d=await api('valuation-requests/'+id+'/search',{name,description:el('sharedDescription').value.trim(),async:true,edit_revision:draftRevision});
     if(!current()||submissionId!==id)return;
+    draftRevision=d.edit_revision??draftRevision;
     activeSearch={id,searchId:d.search_id,name,g,session:generation};
     el('sharedEvidence').textContent='Paieška užregistruota. Rezultatai automatiškai pasirodys čia.';
   }catch(e){if(current())showComparableEvidence(name,[],current,'Automatinė paieška nepavyko. Galite pridėti originalius skelbimus.')}
@@ -572,7 +575,7 @@ el('sharedCommit').onclick=async()=>{
   for(const id of ['sharedPhoto','sharedName','sharedDescription','sharedKind','sharedPurchaseCost','sharedPurchasedOn','sharedUpload','sharedFind','sharedDraftSave','sharedLogout'])el(id).disabled=true;
   try{
     submissionId??=crypto.randomUUID();
-    await api('items',{...q,...cost,description,photo,photos:[...sharedPhotos],request_id:submissionId,search_id:evidenceSearchId});
+    await api('items',{...q,...cost,description,photo,photos:[...sharedPhotos],request_id:submissionId,search_id:evidenceSearchId,edit_revision:draftRevision});
     resetUpload();
     el('sharedPhoto').value='';
     el('sharedUploadStatus').textContent='Prekė įrašyta į bendrą sandėlį.';

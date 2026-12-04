@@ -282,14 +282,14 @@ def handle(h):
                 key=path.split("/")[3]
                 name=data["name"]
                 if data.get("async") is True:
-                    search_id=queue.enqueue_search(key,name,data.get("description",""))
-                    if search_id is None:
+                    claimed=queue.enqueue_search(key,name,data.get("description",""),data.get("edit_revision"),with_revision=True)
+                    if claimed is None:
                         reply(h,404,{"error":"Not found"})
                     else:
                         h.wake_search_worker()
-                        reply(h,202,{"search_id":search_id,"state":"queued"})
+                        reply(h,202,{"search_id":claimed[0],"edit_revision":claimed[1],"state":"queued"})
                     return True
-                token=queue.begin_search(key,name,data.get("description",""))
+                token=queue.begin_search(key,name,data.get("description",""),data.get("edit_revision"))
                 if token is None:
                     reply(h,404,{"error":"Not found"})
                 else:
@@ -304,7 +304,7 @@ def handle(h):
                 if path.endswith("/identity"):
                     data=body(h)
                     review={"review":data["review"]} if "review" in data else {}
-                    found=queue.edit_identity(key,data["name"],data.get("description",""),**review)
+                    found=queue.edit_identity(key,data["name"],data.get("description",""),expected_revision=data.get("edit_revision"),**review)
                 else:
                     body(h)
                     found=queue.reject(key)
@@ -330,7 +330,7 @@ def handle(h):
                 search_id=data.get("search_id")
                 if search_id is not None and (request_id is None or not isinstance(search_id,str) or not re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",search_id)):
                     raise ValueError("Invalid search identifier")
-                reply(h,201,{"id":store.insert_item(payload,request_id,search_id)})
+                reply(h,201,{"id":store.insert_item(payload,request_id,search_id,data.get("edit_revision"))})
             elif re.fullmatch(r"/api/items/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/price",path):
                 from auto_parts_domain import money
                 data=body(h)
