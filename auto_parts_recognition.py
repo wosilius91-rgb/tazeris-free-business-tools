@@ -9,6 +9,7 @@ from io import BytesIO
 import json
 import os
 import re
+import secrets
 import time
 import unicodedata
 import urllib.error
@@ -137,6 +138,28 @@ def _reserve_attempt():
             raise RecognitionUnavailable("Šiandienos programos atpažinimo bandymų riba pasiekta. Nuotraukos išsaugotos; galėsite kartoti rytoj arba įvesti duomenis patys.")
 
 
+def _provider_error_codes(data):
+    errors = data.get("errors", []) if isinstance(data, dict) else []
+    if not isinstance(errors, list):
+        return set()
+    return {entry["code"] for entry in errors[:20] if isinstance(entry, dict)
+            and type(entry.get("code")) is int}
+
+
+def _provider_failure(status, codes):
+    # Workers AI distinguishes daily allocation (3036) from temporary capacity
+    # (3040). Never return a raw provider message or request body to the client.
+    if status in (401, 403):
+        return RecognitionUnavailable("Atpažinimo prisijungimas atmestas. Patikrinkite paskyros ID ir Workers AI rakto teises Nustatymuose.")
+    if status == 402 or 3036 in codes:
+        return RecognitionUnavailable("Nemokama atpažinimo kvota pasiekta. Mokamas planas neįjungiamas. Nuotraukos išsaugotos.")
+    if status == 408 or 3007 in codes or 3040 in codes or status >= 500:
+        return RecognitionUnavailable("Atpažinimo paslauga laikinai nepasiekiama. Užklausa bus pakartota.", True)
+    if status == 429:
+        return RecognitionUnavailable("Atpažinimo kvota arba užklausų dažnio riba pasiekta. Nuotraukos išsaugotos.")
+    return RecognitionUnavailable("Atpažinimo paslauga nepriėmė užklausos. Patikrinkite prijungimą; nuotraukos išsaugotos.")
+
+
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
@@ -145,7 +168,7 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 def _request_model(config, messages):
     payload = {"messages": messages, "response_format": {"type": "json_object"},
                "chat_template_kwargs": {"enable_thinking": False},
-               "max_completion_tokens": 1200, "stream": False, "temperature": 0.1}
+               "max_completion_tokens": 1200, "stream": False, "store": False, "temperature": 0.1}
     config = _validate_credentials(config.get("account_id"), config.get("token")) if isinstance(config, dict) else _validate_credentials(None, None)
     url = API_ROOT + config["account_id"] + "/ai/run/" + MODEL
     req = urllib.request.Request(url, data=json.dumps(payload, ensure_ascii=False).encode(),
@@ -177,7 +200,7 @@ def _request_model(config, messages):
         if not isinstance(data, dict):
             raise ValueError("Invalid provider envelope")
         if data.get("success") is False:
-            raise RecognitionUnavailable("Atpažinimo paslauga nepriėmė užklausos. Patikrinkite prijungimą ir nemokamą kvotą.")
+            raise _provider_failure(400, _provider_error_codes(data))
         result = data.get("result", data)
         if not isinstance(result, dict):
             raise ValueError("Invalid provider result")
@@ -206,19 +229,40 @@ def _request_model(config, messages):
             raise ValueError("Invalid model object")
         return parsed
     except urllib.error.HTTPError as error:
-        if error.code in (401, 403):
-            raise RecognitionUnavailable("Atpažinimo prisijungimas atmestas. Patikrinkite paskyros ID ir Workers AI rakto teises Nustatymuose.") from None
-        if error.code in (402, 429):
-            raise RecognitionUnavailable("Nemokama atpažinimo kvota arba užklausų dažnio riba pasiekta. Mokamas planas neįjungiamas. Nuotraukos išsaugotos.") from None
-        if error.code >= 500:
-            raise RecognitionUnavailable("Atpažinimo paslauga laikinai nepasiekiama. Užklausa bus pakartota.", True) from None
-        raise RecognitionUnavailable("Atpažinimo paslauga nepriėmė užklausos. Patikrinkite prijungimą; nuotraukos išsaugotos.") from None
+        codes = set()
+        try:
+            if error.code == 429:
+                raw_error = error.read(16_385)
+                if isinstance(raw_error, bytes) and len(raw_error) <= 16_384:
+                    codes = _provider_error_codes(json.loads(raw_error))
+        except (ValueError, TypeError, OSError, AttributeError, RecursionError):
+            pass
+        finally:
+            error.close()
+        raise _provider_failure(error.code, codes) from None
     except RecognitionUnavailable:
         raise
     except (TimeoutError, urllib.error.URLError, OSError):
         raise RecognitionUnavailable("Atpažinimo ryšys nutrūko. Užklausa bus pakartota; nuotraukos išsaugotos.", True) from None
     except (ValueError, KeyError, TypeError, IndexError, RecursionError):
         raise RecognitionUnavailable("Atpažinimo atsakymas netinkamas. Nuotraukos išsaugotos; bandykite dar kartą.") from None
+
+
+_PROBE_COLORS = ("red", "green", "blue", "yellow")
+
+
+def _vision_probe(config):
+    # A generated, non-private test image verifies the same multimodal input
+    # contract used for real photographs. A text-only success is insufficient.
+    color = secrets.choice(_PROBE_COLORS)
+    image = BytesIO()
+    Image.new("RGB", (192, 192), color).save(image, "JPEG", quality=90)
+    encoded = base64.b64encode(image.getvalue()).decode("ascii")
+    result = _request_model(config, [{"role": "user", "content": [
+        {"type": "text", "text": 'Identify the dominant color of the image. Return only JSON with key "color" and one of red, green, blue, yellow.'},
+        {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + encoded, "detail": "high"}}
+    ]}])
+    return result.get("color") == color
 
 
 def save_configuration(data):
@@ -239,9 +283,8 @@ def save_configuration(data):
     cipher = _cipher()
     # Confirm this particular model and token actually work before storing a key.
     _reserve_attempt()
-    result = _request_model(config, [{"role": "user", "content": 'Return exactly this JSON object: {"ok":true}'}])
-    if result.get("ok") is not True:
-        raise ValueError("Nepavyko patvirtinti atpažinimo ryšio. Raktas neišsaugotas.")
+    if not _vision_probe(config):
+        raise ValueError("Nepavyko patvirtinti vaizdų atpažinimo. Raktas neišsaugotas.")
     nonce = os.urandom(12)
     sealed = nonce + cipher.encrypt(nonce, json.dumps(config).encode(), b"AUTOVALTA-WORKERS-AI-v1")
     with store.connection() as conn:

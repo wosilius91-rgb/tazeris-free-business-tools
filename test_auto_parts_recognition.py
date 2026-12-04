@@ -84,6 +84,7 @@ class ProviderBoundaryTests(unittest.TestCase):
                 self.assertTrue(any(isinstance(handler, recognition._NoRedirect) for handler in opener.handlers))
                 data = json.loads(request.data)
                 self.assertFalse(data["stream"])
+                self.assertFalse(data["store"])
                 self.assertFalse(data["chat_template_kwargs"]["enable_thinking"])
                 self.assertEqual(data["response_format"], {"type": "json_object"})
 
@@ -106,7 +107,7 @@ class ProviderBoundaryTests(unittest.TestCase):
 
     def test_transport_quota_auth_and_timeout_errors_are_redacted(self):
         for code, retryable in ((301, False), (307, False), (400, False), (401, False), (403, False),
-                                (402, False), (429, False), (500, True), (503, True)):
+                                (402, False), (408, True), (429, False), (500, True), (503, True)):
             error = urllib.error.HTTPError("https://example.invalid/" + TOKEN, code, TOKEN, {}, None)
             with self.subTest(code=code), provider(error=error):
                 with self.assertRaises(recognition.RecognitionUnavailable) as caught:
@@ -119,6 +120,34 @@ class ProviderBoundaryTests(unittest.TestCase):
                     recognition._request_model(CONFIG, [])
                 self.assertTrue(caught.exception.retryable)
                 self.assertNotIn(TOKEN, caught.exception.user_message + str(caught.exception))
+
+    def test_capacity_is_retried_but_daily_quota_is_not(self):
+        for code, retryable in ((3040, True), (3036, False), (12345, False)):
+            body = {"errors": [{"code": code, "message": TOKEN}]}
+            error = urllib.error.HTTPError("https://example.invalid", 429, TOKEN, {},
+                                           BytesIO(json.dumps(body).encode()))
+            with self.subTest(code=code), provider(error=error):
+                with self.assertRaises(recognition.RecognitionUnavailable) as caught:
+                    recognition._request_model(CONFIG, [])
+                self.assertEqual(caught.exception.retryable, retryable)
+                self.assertNotIn(TOKEN, caught.exception.user_message)
+            with provider(raw={"success": False, **body}):
+                with self.assertRaises(recognition.RecognitionUnavailable) as caught:
+                    recognition._request_model(CONFIG, [])
+                self.assertEqual(caught.exception.retryable, retryable)
+
+    def test_probe_sends_only_synthetic_image_and_checks_the_observed_color(self):
+        with patch.object(recognition.secrets, "choice", return_value="blue"), provider({"color": "blue"}) as calls:
+            self.assertTrue(recognition._vision_probe(CONFIG))
+        content = json.loads(calls[0][1].data)["messages"][0]["content"]
+        self.assertEqual(len(content), 2)
+        raw = base64.b64decode(content[1]["image_url"]["url"].split(",", 1)[1])
+        with Image.open(BytesIO(raw)) as photo:
+            self.assertEqual(photo.size, (192, 192))
+            self.assertGreater(photo.getpixel((96, 96))[2], 240)
+        for response in ({"ok": True}, {"color": "red"}, {"color": None}):
+            with patch.object(recognition.secrets, "choice", return_value="blue"), provider(response):
+                self.assertFalse(recognition._vision_probe(CONFIG))
 
     def test_redirect_handler_never_follows_location(self):
         paths = []
@@ -202,7 +231,7 @@ class ProviderPostgresTests(unittest.TestCase):
             self.base.stop()
 
     def connect(self):
-        with provider({"ok": True}):
+        with patch.object(recognition.secrets, "choice", return_value="blue"), provider({"color": "blue"}):
             return recognition.save_configuration(CONNECT)
 
     def upload(self, hint=""):
@@ -246,7 +275,7 @@ class ProviderPostgresTests(unittest.TestCase):
             thread.join(2)
 
     def test_real_private_config_http_encrypts_and_never_returns_credentials(self):
-        with self.http() as call, provider({"ok": True}) as calls:
+        with self.http() as call, patch.object(recognition.secrets, "choice", return_value="blue"), provider({"color": "blue"}) as calls:
             self.assertEqual(call(authorized=False)[0], 401)
             self.assertEqual(call(CONNECT, authorized=False)[0], 401)
             self.assertEqual(call(CONNECT, origin="https://foreign.invalid")[0], 403)
@@ -289,6 +318,10 @@ class ProviderPostgresTests(unittest.TestCase):
                 self.assertNotIn(TOKEN, json.dumps(result))
         self.assertEqual(recognition.credentials(), CONFIG)
         self.assertEqual(recognition.configuration()["attempts_today"], 2)
+        with patch.object(recognition.secrets, "choice", return_value="blue"), provider({"ok": True}):
+            with self.http() as call:
+                self.assertEqual(call({**CONNECT, "api_token": "replacement_fixture_token_987654321"})[0], 400)
+        self.assertEqual(recognition.credentials(), CONFIG)
         with patch.dict(os.environ, {"AUTO_PARTS_SESSION_SECRET": "rotated-synthetic-key-" * 3}):
             self.assertFalse(recognition.configuration()["configured"])
             with self.assertRaises(recognition.RecognitionUnavailable):
@@ -334,7 +367,7 @@ class ProviderPostgresTests(unittest.TestCase):
         with ThreadPoolExecutor(max_workers=8) as pool:
             self.assertEqual(sum(pool.map(attempt, range(8))), 2)
         self.assertEqual(recognition.configuration()["attempts_today"], recognition.DAILY_ATTEMPTS)
-        with provider({"ok": True}) as calls, self.assertRaises(recognition.RecognitionUnavailable):
+        with provider({"color": "blue"}) as calls, self.assertRaises(recognition.RecognitionUnavailable):
             recognition.save_configuration(CONNECT)
         self.assertEqual(calls, [])
         # A partial additive migration is repaired, rather than silently failing.
