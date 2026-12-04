@@ -12,6 +12,21 @@ def money(value):
     except (InvalidOperation, TypeError):
         raise ValueError("Neteisinga kaina") from None
 
+def quick_sale_cents(market_cents):
+    """The owner's chosen default is 20 percent below the suggested market price."""
+    if type(market_cents) is not int or market_cents <= 0:
+        raise ValueError("Neteisinga rinkos kaina")
+    return max(1, (market_cents * 80 + 50) // 100)
+
+def owner_prices(market, quick):
+    """Explicit owner approval may correct a suggested price independently of sources."""
+    if isinstance(market, bool) or isinstance(quick, bool):
+        raise ValueError("Neteisinga kaina")
+    m, q = money(market), money(quick)
+    if not 0 < q <= m:
+        raise ValueError("Rinkos ir greito pardavimo kainos turi būti teigiamos; greito pardavimo kaina negali viršyti rinkos kainos.")
+    return m, q
+
 def month_ago(now, months):
     year, month = divmod(now.year * 12 + now.month - 1 - months, 12)
     return now.replace(year=year, month=month+1, day=min(now.day, monthrange(year, month+1)[1]))
@@ -84,7 +99,7 @@ def validate_valuation(market, quick, sources):
     prices.sort()
     n = len(prices)
     expected_market = (prices[(n-1)//2] + prices[n//2] + 1)//2
-    expected_quick = (expected_market * 85 + 50)//100
+    expected_quick = quick_sale_cents(expected_market)
     if (m, q) != (expected_market, expected_quick):
         raise ValueError("Kainos neatitinka patikrintų skelbimų skaičiavimo")
     return m, q

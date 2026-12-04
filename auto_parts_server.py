@@ -386,16 +386,23 @@ def price_results(q):
 # Wake immediately on a submitted request; recover expired claims after restart.
 from threading import Event
 _search_wake=Event()
-def run_private_search_worker():
+def run_private_search_worker(stop_event=None):
  import logging
- from auto_parts_valuation_queue import process_async_search
- while True:
-  try:
-   if process_async_search(price_results):continue
-  except Exception as exc:
-   logging.warning("AUTOVALTA private search worker: %s",type(exc).__name__)
-  _search_wake.wait(30)
+ from auto_parts_valuation_queue import process_async_search,process_recognition
+ from auto_parts_recognition import recognise
+ while stop_event is None or not stop_event.is_set():
+  # Clear before looking for work: an upload during either lookup must keep its
+  # wake-up signal. One job from each queue per pass prevents starvation.
   _search_wake.clear()
+  worked=False
+  for process,lookup in ((process_recognition,recognise),(process_async_search,price_results)):
+   try:
+    worked=process(lookup) or worked
+   except Exception as exc:
+    logging.warning("AUTOVALTA private search worker: %s",type(exc).__name__)
+  if not worked and (stop_event is None or not stop_event.is_set()):
+   # Also retry due leases without a new upload; no busy polling when idle.
+   _search_wake.wait(5)
 
 class Handler(BaseHTTPRequestHandler):
  def log_message(self,format,*args):

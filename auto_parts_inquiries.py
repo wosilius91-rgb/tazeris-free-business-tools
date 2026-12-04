@@ -3,12 +3,19 @@
 No email, SMS, marketplace, or other outbound delivery is performed here. A
 successful response means the inquiry transaction committed to PostgreSQL.
 """
+import base64
+import binascii
 import hashlib
 import hmac
 import json
 import re
 import unicodedata
 import uuid
+from io import BytesIO
+from threading import BoundedSemaphore
+import warnings
+
+from PIL import Image, ImageOps, UnidentifiedImageError
 
 import auto_parts_storage as store
 
@@ -16,6 +23,12 @@ SERVICES = frozenset(("buy", "transport", "parts"))
 STATUSES = frozenset(("new", "contacted", "done"))
 MODES = frozenset(("private", "public"))
 CONSENT_VERSION = "2026-12-04-v1"
+MAX_PHOTOS = 3
+MAX_PHOTO_BYTES = 1024 * 1024
+MAX_PHOTO_DIMENSION = 1600
+MAX_REQUEST_BYTES = 5 * 1024 * 1024
+PHOTO_FORMATS = {"image/jpeg": "JPEG", "image/png": "PNG", "image/webp": "WEBP"}
+_PHOTO_DECODER = BoundedSemaphore(1)
 
 
 class InquiryError(ValueError):
@@ -95,9 +108,89 @@ def identifier(value):
     return str(parsed)
 
 
+def photo_specs(value):
+    """Check transport bounds before decoding any customer-supplied image."""
+    if not isinstance(value, list) or len(value) > MAX_PHOTOS:
+        raise InquiryError("Pridėkite ne daugiau kaip 3 nuotraukas.")
+    max_encoded = 4 * ((MAX_PHOTO_BYTES + 2) // 3)
+    for photo in value:
+        if (not isinstance(photo, dict) or set(photo) != {"mime", "data"}
+                or not isinstance(photo["mime"], str) or photo["mime"] not in PHOTO_FORMATS
+                or not isinstance(photo["data"], str) or not 0 < len(photo["data"]) <= max_encoded):
+            raise InquiryError("Nuotraukos formatas arba dydis netinkamas. Viena nuotrauka gali būti iki 1 MB.")
+    return value
+
+
+def decode_photos(value):
+    decoded = []
+    for photo in photo_specs(value):
+        try:
+            raw = base64.b64decode(photo["data"], validate=True)
+        except (ValueError, binascii.Error):
+            raise InquiryError("Nepavyko perskaityti nuotraukos. Pasirinkite ją dar kartą.") from None
+        if not 0 < len(raw) <= MAX_PHOTO_BYTES:
+            raise InquiryError("Viena nuotrauka gali būti iki 1 MB.")
+        decoded.append({"mime": photo["mime"], "raw": raw,
+                        "source_hash": hashlib.sha256(raw).hexdigest()})
+    return decoded
+
+
+def prepare_photos(decoded):
+    """Verify, orient and strip metadata before storing bounded JPEG bytes.
+
+    The request hash binds the original transmitted bytes, not a lossy image
+    conversion. This runs only after checking idempotency and public throttles.
+    No database writes occur until all attachments have passed validation.
+    """
+    if not decoded:
+        return []
+    if not _PHOTO_DECODER.acquire(timeout=2):
+        raise RateLimited("Nuotraukų apdorojimas užimtas. Pabandykite dar kartą.")
+    try:
+        prepared = []
+        for photo in decoded:
+            try:
+                with warnings.catch_warnings():
+                    warnings.simplefilter("error", Image.DecompressionBombWarning)
+                    with Image.open(BytesIO(photo["raw"]), formats=[PHOTO_FORMATS[photo["mime"]]]) as im:
+                        if (not 0 < im.width <= MAX_PHOTO_DIMENSION
+                                or not 0 < im.height <= MAX_PHOTO_DIMENSION
+                                or getattr(im, "is_animated", False)):
+                            raise InquiryError("Nuotrauka per didelė arba animuota. Pasirinkite ją iš naujo formoje.")
+                        im.verify()
+                    with Image.open(BytesIO(photo["raw"]), formats=[PHOTO_FORMATS[photo["mime"]]]) as im:
+                        im.load()
+                        oriented = ImageOps.exif_transpose(im).convert("RGBA")
+                        white = Image.new("RGBA", oriented.size, (255, 255, 255, 255))
+                        white.alpha_composite(oriented)
+                        rgb = white.convert("RGB")
+                        # A fresh pixel-only image carries no EXIF, GPS, ICC,
+                        # comment, filename or other client image metadata.
+                        clean = Image.frombytes("RGB", rgb.size, rgb.tobytes())
+                for quality in (85, 75, 65, 55, 45, 35):
+                    output = BytesIO()
+                    clean.save(output, format="JPEG", quality=quality, optimize=True)
+                    data = output.getvalue()
+                    if len(data) <= MAX_PHOTO_BYTES:
+                        break
+                else:
+                    raise InquiryError("Nepavyko paruošti nuotraukos. Pasirinkite mažesnį failą.")
+            except InquiryError:
+                raise
+            except (OSError, ValueError, SyntaxError, UnidentifiedImageError,
+                    Image.DecompressionBombError, Image.DecompressionBombWarning):
+                raise InquiryError("Nuotrauka pažeista arba jos formatas netinkamas. Pasirinkite kitą failą.") from None
+            key = hashlib.sha256(data).hexdigest()
+            prepared.append({"id": key, "mime": "image/jpeg", "data": data,
+                             "path": "/api/image/" + key})
+        return prepared
+    finally:
+        _PHOTO_DECODER.release()
+
+
 def validate(data):
     required = {"request_id", "service", "name", "vehicle", "place", "consent"}
-    optional = {"phone", "email", "notes", "item_id", "website"}
+    optional = {"phone", "email", "notes", "item_id", "website", "photos"}
     if not isinstance(data, dict) or not required.issubset(data) or set(data) - required - optional:
         raise InquiryError("Patikrinkite užklausos laukus.")
     key = identifier(data["request_id"])
@@ -114,6 +207,7 @@ def validate(data):
         raise InquiryError("Patvirtinkite, kad susipažinote su privatumo informacija.")
     if text_field(data.get("website", ""), 200, "Papildomas laukas"):
         raise InquiryError("Užklausa nepriimta. Pabandykite dar kartą.")
+    photo_specs(data.get("photos", []))
     item_id = data.get("item_id")
     if item_id is not None:
         item_id = identifier(item_id)
@@ -219,8 +313,14 @@ def create(data, *, mode="private", client_address="", config=None):
     key, payload = validate(data)
     if mode not in MODES:
         raise InquiryError("Netinkamas užklausos režimas.")
+    decoded = decode_photos(data.get("photos", []))
+    fingerprint = {"payload": payload, "mode": mode}
+    if decoded:
+        # Preserve the digest of historical no-photo requests unchanged.
+        fingerprint["photos"] = [{"mime": item["mime"], "sha256": item["source_hash"]}
+                                 for item in decoded]
     digest = hashlib.sha256(json.dumps(
-        {"payload": payload, "mode": mode}, ensure_ascii=False,
+        fingerprint, ensure_ascii=False,
         sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
     with store.connection() as conn:
         initialize(conn)
@@ -239,7 +339,10 @@ def create(data, *, mode="private", client_address="", config=None):
                 raise InquiryConflict("Šios paslaugos užklausos šiuo metu nepriimamos.")
             _reserve(conn, client_address, payload)
         snapshot = _item_snapshot(conn, payload)
+        prepared = prepare_photos(decoded)
         stored = dict(payload)
+        if prepared:
+            stored["photo_paths"] = [photo["path"] for photo in prepared]
         if snapshot is not None:
             stored["item_snapshot"] = snapshot
         source = "private_internal" if mode == "private" else "public_customer"
@@ -249,6 +352,14 @@ def create(data, *, mode="private", client_address="", config=None):
         conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", ("inquiry-reference:" + reference,))
         if conn.execute("SELECT 1 FROM auto_parts_inquiries WHERE reference=%s", (reference,)).fetchone():
             reference = "AV-" + uuid.UUID(key).hex.upper()
+        # Sorted insertion order avoids deadlocks across inquiries attaching
+        # the same pictures in different gallery orders. Every image and the
+        # inquiry commit together; a failed inquiry leaves no orphan images.
+        unique_photos = {photo["id"]: photo for photo in prepared}
+        for photo_key in sorted(unique_photos):
+            photo = unique_photos[photo_key]
+            conn.execute("INSERT INTO auto_parts_images (id,mime,data) VALUES (%s,%s,%s) ON CONFLICT DO NOTHING",
+                         (photo["id"], photo["mime"], photo["data"]))
         conn.execute("""INSERT INTO auto_parts_inquiries
             (id,reference,payload,payload_hash,mode,source,consent_version)
             VALUES (%s,%s,%s::jsonb,%s,%s,%s,%s)""",
@@ -262,7 +373,11 @@ _SELECT = "id,reference,payload,mode,source,status,revision,created_at,updated_a
 def _row(row):
     key, reference, payload, mode, source, status, revision, created, updated, consent = row
     fields = ("service", "name", "phone", "email", "vehicle", "place", "notes", "item_id", "item_snapshot")
-    return dict({name: payload[name] for name in fields if name in payload}, id=str(key),
+    photos = payload.get("photo_paths", [])
+    photos = ([path for path in photos if isinstance(path, str)
+               and re.fullmatch(r"/api/image/[0-9a-f]{64}", path)][:MAX_PHOTOS]
+              if isinstance(photos, list) else [])
+    return dict({name: payload[name] for name in fields if name in payload}, photos=photos, id=str(key),
                 reference=reference, mode=mode, source=source, status=status, revision=revision,
                 created_at=created.isoformat(), updated_at=updated.isoformat(), consent_at=consent.isoformat())
 

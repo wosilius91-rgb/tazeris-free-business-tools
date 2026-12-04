@@ -210,7 +210,7 @@ class EndToEnd(unittest.TestCase):
                 draft=next(j for j in get("/api/valuation-requests",200,True)["requests"] if j["id"]==key)
                 self.assertEqual(draft["status"],"ready")
                 self.assertFalse(any(i["id"]==key for i in get("/api/preview/items",200,True)["items"]))
-                self.assertEqual((draft["draft"]["market"],draft["draft"]["quick"]),(100,85))
+                self.assertEqual((draft["draft"]["market"],draft["draft"]["quick"]),(100,80))
                 self.assertEqual(post("/api/valuation-requests",job,202)[0]["status"],"ready")
                 approval=dict(draft["draft"],request_id=key,photo=photo,photos=[photo])
                 approval["sources"]=[dict(x,admin_confirmed=True) for x in approval["sources"]]
@@ -223,9 +223,9 @@ class EndToEnd(unittest.TestCase):
                 post("/api/items",approval,201)
                 post("/api/items",approval,201)
                 item=next(i for i in get("/api/items",200,True)["items"] if i["id"]==key)
-                self.assertEqual((item["market"],item["quick"]),(100,85))
+                self.assertEqual((item["market"],item["quick"]),(100,80))
                 demo=next(i for i in get("/api/preview/items",200,True)["items"] if i["id"]==key)
-                self.assertEqual(demo["quick"],85)
+                self.assertEqual(demo["quick"],80)
                 self.assertEqual(demo["photo"],photo)
                 self.assertEqual(demo["kind"],"part")
                 self.assertFalse(set(demo)-{"id","name","description","quick","status","photo","photos","kind"})
@@ -235,15 +235,15 @@ class EndToEnd(unittest.TestCase):
                 self.assertEqual(store.get_image(photo.rsplit("/",1)[1])[1],raw)
                 jobs=get("/api/items/"+key+"/publications",200,True)
                 self.assertEqual(len(jobs["jobs"]),2)
-                self.assertTrue(all(j["status"]=="blocked" and j["price_cents"]==8500 for j in jobs["jobs"]))
+                self.assertTrue(all(j["status"]=="blocked" and j["price_cents"]==8000 for j in jobs["jobs"]))
                 post("/api/items/"+key+"/price",{"quick":75,"revision":item["revision"]},401,False)
                 updated=post("/api/items/"+key+"/price",{"quick":75,"revision":item["revision"]},200)[0]
                 jobs=get("/api/items/"+key+"/publications",200,True)["jobs"]
                 self.assertEqual(len([j for j in jobs if j["status"]=="blocked" and j["price_cents"]==7500]),2)
-                self.assertEqual(len([j for j in jobs if j["status"]=="superseded" and j["price_cents"]==8500]),2)
-                reverted=post("/api/items/"+key+"/price",{"quick":85,"revision":updated["revision"]},200)[0]
+                self.assertEqual(len([j for j in jobs if j["status"]=="superseded" and j["price_cents"]==8000]),2)
+                reverted=post("/api/items/"+key+"/price",{"quick":80,"revision":updated["revision"]},200)[0]
                 jobs=get("/api/items/"+key+"/publications",200,True)["jobs"]
-                self.assertEqual(len([j for j in jobs if j["status"]=="blocked" and j["price_cents"]==8500]),2)
+                self.assertEqual(len([j for j in jobs if j["status"]=="blocked" and j["price_cents"]==8000]),2)
                 updated=post("/api/items/"+key+"/price",{"quick":75,"revision":reverted["revision"]},200)[0]
                 post("/api/items/"+key+"/sell",{"actual_price":73.21,"revision":item["revision"]},409)
                 post("/api/items/"+key+"/sell",{"actual_price":73.21,"revision":updated["revision"]},200)
@@ -293,7 +293,7 @@ class EndToEnd(unittest.TestCase):
                 Image.new("RGB",(24,24),"red").save(second,"PNG")
                 other=post("/api/upload",{"data":base64.b64encode(second.getvalue()).decode(),"mime":"image/png"},201)[0]["photo"]
                 manual={"request_id":manual_key,"photo":other,"photos":[other],
-                    "name":"Izoliuoto testo detalė","description":"Tik testas","market":100,"quick":85,
+                    "name":"Izoliuoto testo detalė","description":"Tik testas","market":100,"quick":80,
                     "sources":[{"url":"https://example.lt/test/3","price":80,"admin_confirmed":True},
                                {"url":"https://example.lt/test/4","price":120,"admin_confirmed":True}]}
                 post("/api/items",manual,409)
@@ -371,7 +371,7 @@ class EndToEnd(unittest.TestCase):
                 review_key=str(uuid.uuid4())
                 post("/api/valuation-requests",dict(red_job,request_id=review_key),202)
                 review_path="/api/valuation-requests/"+review_key+"/identity"
-                verified={"market":100,"quick":85,"sources":manual["sources"]}
+                verified={"market":100,"quick":80,"sources":manual["sources"]}
                 review_data=dict(identity,review=verified)
                 post(review_path,review_data,401,False)
                 post(review_path,dict(identity,review=dict(verified,market=999)),400)

@@ -23,8 +23,23 @@ Reikšmes įrašykite hostingo paslapčių nustatymuose. Tikrų prisijungimų, s
 | `AUTO_PARTS_PUBLIC_ORIGIN` | Tikslus HTTPS svetainės adresas be kelio ir be galinio `/`, pavyzdžiui `https://jusu-domenas.lt`. Naudojamas užklausų kilmei ir telefono prisijungimo raktams tikrinti. |
 | `AUTO_PARTS_WEBSITE_PUBLIC` | `0` – savininko privatus režimas. `1` – tik aiškiai patvirtinus viešą paleidimą ir paruošus tikrus kontaktus bei paslaugas. |
 | `PORT` | Hostingo suteiktas prievadas; numatyta `10000`. Programa klausosi `0.0.0.0`. |
+| `CLOUDFLARE_ACCOUNT_ID` | Neprivaloma: „Cloudflare“ paskyros ID, jei atpažinimo prijungimą valdo hostingas. |
+| `CLOUDFLARE_AUTH_TOKEN` | Neprivaloma: tik šiai paskyrai suteiktas „Workers AI Read / Edit“ raktas. Abu „Cloudflare“ kintamieji nustatomi kartu. |
 
 Esamos vertinimo eilės ar darbuotojų paslaptys gali likti dabartinėje hostingo paslapčių saugykloje. Jos nėra būtina klientų svetainės formai veikti ir neturi būti skelbiamos klientų dalyje.
+
+## Nuotrauka, vertinimas ir patvirtinimas
+
+Savininko skiltyje „Vertinimas“ įkeliama iki 6 prekės nuotraukų. Fone veikiantis darbuotojas parengia lietuvišką pavadinimą, aprašymą ir palyginamų Lietuvos pasiūlymų kainas. Juodraštis išsaugomas PostgreSQL, todėl jį galima atverti vėliau ar kitame telefone. Prekė į sandėlį įrašoma tik savininkui paspaudus „Patvirtinti ir įrašyti į sandėlį“; prieš tai galima pakeisti pavadinimą, aprašymą ir abi kainas.
+
+Atpažinimui reikia atskiro savininko „Cloudflare Workers AI“ prijungimo. Jį galima įrašyti valdymo „Nustatymuose“, nesiunčiant rakto pokalbyje ir nededant jo į programos kodą. Prieš išsaugant atliekama tikra ryšio patikra. Duomenų bazėje raktas šifruojamas naudojant `AUTO_PARTS_SESSION_SECRET`; atsakymai naršyklei ir programos ZIP atsarginė kopija rakto negrąžina. Jei keičiamas šis session secret, reikia atpažinimą prijungti iš naujo. Pilnas `pg_dump` išsaugo šifruotą prijungimą tik kartu su tuo pačiu, saugiai perkeltu secret. Hostingo kintamieji, kai nustatyti, turi pirmenybę prieš valdymo nustatymus.
+
+Naudojamas modelis `@cf/google/gemma-4-26b-a4b-it`. Siunčiamos tik riboto dydžio prekės nuotraukų peržiūros ir savininko nurodytas prekės pavadinimas, o ne klientų ar finansų registrai. Programa leidžia iki 60 kreipinių per UTC dieną, įskaitant prijungimo patikras. Tai papildoma programos riba, ne paslaugos nemokamos kvotos dydis. Savininkas turi pasirinkti „Workers Free“; programa mokamo plano neįjungia. Paslaugos limitai ar ryšio sutrikimai parodomi juodraštyje, nuotraukos lieka išsaugotos.
+
+Kainų paieška naudoja originaliuose produktų puslapiuose pateiktus EUR pasiūlymus. Bent du skirtingi tinkami pasiūlymai leidžia skaičiuoti medianą, greito pardavimo pasiūlymas yra 80 % jos. Naujos ir naudotos prekės nemaišomos. Neįskaitomas modelis, nepatikimas atpažinimas ar palyginamų pasiūlymų trūkumas palieka kainas tuščias su paaiškinimu. Tokį aprašymą galima išsaugoti ir papildyti tikromis savininko kainomis. Matomas ekranas nėra įrodymas, kad visos prekės funkcijos veikia.
+
+Oficiali prijungimo dokumentacija: https://developers.cloudflare.com/workers-ai/get-started/rest-api/
+Nemokama kvota ir planai: https://developers.cloudflare.com/workers-ai/platform/pricing/
 
 ## Paleidimas su Python
 
@@ -68,7 +83,7 @@ Naršyklės savininko prisijungimui būtinas teisingai sukonfigūruotas HTTPS ad
 2. Naują paslaugą paleiskite su `AUTO_PARTS_WEBSITE_PUBLIC=0`, teisingu `AUTO_PARTS_PUBLIC_ORIGIN` ir autorizuota duomenų bazės jungtimi.
 3. Jei bazė perkeliama, per galutinį kopijavimą sustabdykite duomenų keitimą senoje sistemoje. Patikrinkite prekių, originalių nuotraukų, pardavimų, finansų, nustatymų ir užklausų kiekius naujoje bazėje.
 4. Prisijunkite savininko paskyra naujame adrese. Telefono prisijungimo raktas susietas su domenu: naujame domene gali reikėti vieną kartą prisijungti pradiniu slaptažodžiu ir iš naujo susieti telefoną. Seno domeno raktų neištrinkite, kol nauja prieiga nepatikrinta.
-5. Patikrinkite svetainę telefone: katalogą, nuotraukos didinimą, užklausos išsaugojimą, tos užklausos matomumą valdyme ir jos būsenos pakeitimą. Pasikartojantis tos pačios užklausos pateikimas neturi sukurti antro įrašo.
+5. Patikrinkite svetainę telefone: katalogą, nuotraukos didinimą, užklausos su iki 3 nuotraukų išsaugojimą, jos matomumą valdyme ir būsenos pakeitimą. Patikrinkite atpažinimo prijungimą bei naujos nuotraukos kelią iki juodraščio. Pasikartojantis tos pačios užklausos ar prekės patvirtinimas neturi sukurti antro įrašo.
 6. Tik patikrinę nukreipkite domeną į naują paslaugą. Seną paslaugą stabdykite tada, kai naujas adresas ir duomenys patikrinti.
 
 ## Viešas paleidimas vėliau

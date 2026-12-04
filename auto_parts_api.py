@@ -108,6 +108,8 @@ def handle(h):
     path=urlparse(h.path).path
     if not path.startswith("/api/"): return False
     try:
+        import auto_parts_recognition as recognition
+        if recognition.handle(h): return True
         import auto_parts_website as website
         if website.handle(h): return True
         if h.command=="GET":
@@ -276,9 +278,26 @@ def handle(h):
                 data=body(h)
                 photos=photo_paths(data)
                 result=queue.enqueue_details(data["request_id"],photos,data.get("hint",""))
-                if result.get("search",{}).get("state") in ("queued","evaluating"):
+                if (result.get("search",{}).get("state") in ("queued","evaluating")
+                        or result.get("recognition",{}).get("state") in ("pending","running")):
                     h.wake_search_worker()
                 reply(h,202,dict(result,id=data["request_id"]))
+            elif re.fullmatch(r"/api/valuation-requests/[0-9a-f-]{36}/recognize",path):
+                import auto_parts_valuation_queue as queue
+                data=body(h,2048)
+                if not isinstance(data,dict) or set(data)!={"edit_revision"}: raise ValueError("Invalid retry")
+                result=queue.enqueue_recognition(path.split("/")[3],data["edit_revision"])
+                if result is None: reply(h,404,{"error":"Not found"})
+                else:
+                    h.wake_search_worker()
+                    reply(h,202,result)
+            elif re.fullmatch(r"/api/valuation-requests/[0-9a-f-]{36}/approve",path):
+                result=store.approve_valuation(path.split("/")[3],body(h,32768))
+                reply(h,200 if result["duplicate"] else 201,dict(result,approved=True))
+            elif re.fullmatch(r"/api/valuation-requests/[0-9a-f-]{36}/draft",path):
+                import auto_parts_valuation_queue as queue
+                result=queue.save_draft(path.split("/")[3],body(h,32768))
+                reply(h,200 if result is not None else 404,result if result is not None else {"error":"Not found"})
             elif re.fullmatch(r"/api/valuation-requests/[0-9a-f-]{36}/search",path):
                 import auto_parts_valuation_queue as queue
                 data=body(h)

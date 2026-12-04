@@ -1,6 +1,8 @@
 """Website launch gates and inquiries; DB tests use only isolated local fixtures."""
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
+import base64
+import hashlib
 import http.client
 import http.server
 from io import BytesIO
@@ -11,6 +13,8 @@ import unittest
 from unittest.mock import patch
 from urllib.parse import urlparse
 import uuid
+
+from PIL import Image
 
 import auto_parts_inquiries as inquiries
 import auto_parts_website as website
@@ -31,6 +35,13 @@ def configuration(**updates):
               "transport_details": "", "services": {"buy": True, "transport": False, "parts": True}}
     result.update(updates)
     return result
+
+
+def photo_fixture(color="navy", size=(12, 8), image_format="JPEG", **save_options):
+    raw = BytesIO()
+    Image.new("RGB", size, color).save(raw, image_format, **save_options)
+    mime = {"JPEG": "image/jpeg", "PNG": "image/png", "WEBP": "image/webp"}[image_format]
+    return {"mime": mime, "data": base64.b64encode(raw.getvalue()).decode("ascii")}
 
 
 class InquiryValidation(unittest.TestCase):
@@ -58,6 +69,53 @@ class InquiryValidation(unittest.TestCase):
         with self.assertRaises(inquiries.InquiryError):
             inquiries.validate(fixture(service="transport", item_id=key))
 
+    def test_attachment_count_byte_limits_and_encoded_format(self):
+        photo = photo_fixture()
+        self.assertEqual(len(inquiries.decode_photos([photo] * 3)), 3)
+        for value in (None, {}, [photo] * 4, [{"mime": [], "data": "AA=="}],
+                      [dict(photo, filename="untrusted")], [dict(photo, mime="image/svg+xml")],
+                      [dict(photo, data="")], [dict(photo, data="not base64!")],
+                      [dict(photo, data=base64.b64encode(b"x" * (inquiries.MAX_PHOTO_BYTES + 1)).decode())]):
+            with self.subTest(case=type(value).__name__), self.assertRaises(inquiries.InquiryError):
+                inquiries.decode_photos(value)
+        # Images are not returned among the normalized customer text fields.
+        _, payload = inquiries.validate(fixture(photos=[photo]))
+        self.assertNotIn("photos", payload)
+
+    def test_attachments_verify_type_dimensions_corruption_and_animation(self):
+        png = photo_fixture(image_format="PNG")
+        animated = BytesIO()
+        Image.new("RGB", (12, 8), "blue").save(animated, "PNG", save_all=True,
+                                               append_images=[Image.new("RGB", (12, 8), "red")], duration=100, loop=0)
+        invalid = [dict(png, mime="image/jpeg"), photo_fixture(size=(1601, 8)),
+                   {"mime": "image/jpeg", "data": base64.b64encode(b"not an image").decode()},
+                   {"mime": "image/png", "data": base64.b64encode(animated.getvalue()).decode()}]
+        for photo in invalid:
+            with self.subTest(mime=photo["mime"]), self.assertRaises(inquiries.InquiryError):
+                inquiries.prepare_photos(inquiries.decode_photos([photo]))
+
+    def test_attachment_orientation_and_metadata_removed(self):
+        exif = Image.Exif()
+        exif[274] = 6
+        exif[315] = "PRIVATE SYNTHETIC METADATA"
+        photo = photo_fixture(exif=exif)
+        result = inquiries.prepare_photos(inquiries.decode_photos([photo]))[0]
+        self.assertEqual(result["mime"], "image/jpeg")
+        self.assertEqual(result["id"], hashlib.sha256(result["data"]).hexdigest())
+        self.assertEqual(result["path"], "/api/image/" + result["id"])
+        self.assertLessEqual(len(result["data"]), inquiries.MAX_PHOTO_BYTES)
+        self.assertNotIn(b"PRIVATE SYNTHETIC METADATA", result["data"])
+        with Image.open(BytesIO(result["data"])) as image:
+            self.assertEqual(image.size, (8, 12))
+            self.assertFalse(image.getexif())
+            self.assertNotIn("icc_profile", image.info)
+        transparent = BytesIO()
+        Image.new("RGBA", (10, 10), (0, 0, 0, 0)).save(transparent, "PNG")
+        result = inquiries.prepare_photos(inquiries.decode_photos([
+            {"mime": "image/png", "data": base64.b64encode(transparent.getvalue()).decode()}]))[0]
+        with Image.open(BytesIO(result["data"])) as image:
+            self.assertEqual(image.getpixel((0, 0)), (255, 255, 255))
+
 
 class WebsiteLaunchGates(unittest.TestCase):
     def setUp(self):
@@ -80,6 +138,7 @@ class WebsiteLaunchGates(unittest.TestCase):
         self.assertEqual(value["phone"], "")
         self.assertNotIn("purchase_budget_cents", value)
         self.assertNotIn("secret", value)
+        self.assertEqual(value["inquiry_photos"], {"max_count": 3, "max_bytes": 1048576, "max_dimension": 1600})
 
     def test_launch_requires_every_condition_and_https(self):
         with patch.dict(os.environ, {"AUTO_PARTS_WEBSITE_PUBLIC": "1"}), patch.object(website, "_database_ready"):
@@ -180,6 +239,26 @@ class WebsiteHttpAuthorization(unittest.TestCase):
                 website.handle(h)
                 self.assertEqual(h.status, 403)
 
+    def test_attachment_request_limit_is_checked_before_read_or_storage(self):
+        current = {"mode": "private", "services": {"buy": True}}
+        with patch("auto_parts_api.admin", return_value=True), \
+             patch("auto_parts_origin.valid_origin", return_value=True), \
+             patch.object(website, "config", return_value=current), \
+             patch.object(inquiries, "create") as create:
+            h = MemoryHandler("/api/website/inquiries", method="POST", data=fixture(),
+                              headers={"Content-Length": str(inquiries.MAX_REQUEST_BYTES + 1)})
+            website.handle(h)
+            self.assertEqual(h.status, 413)
+            self.assertEqual(h.rfile.tell(), 0)
+            create.assert_not_called()
+            data = fixture(photos=[photo_fixture(size=(1600, 1600))])
+            h = MemoryHandler("/api/website/inquiries", method="POST", data=data)
+            self.assertGreater(int(h.headers["Content-Length"]), 16384)
+            create.return_value = {"ok": True, "duplicate": False, "reference": "AV-FIXTURE"}
+            website.handle(h)
+            self.assertEqual(h.status, 201)
+            self.assertEqual(create.call_args.args[0], data)
+
 
 @unittest.skipUnless(os.environ.get("AUTO_PARTS_TEST_DATABASE_URL"), "isolated test database not configured")
 class InquiryPostgres(unittest.TestCase):
@@ -199,7 +278,7 @@ class InquiryPostgres(unittest.TestCase):
             inquiries.initialize(conn)
 
     def setUp(self):
-        self.keys, self.item_keys = [], []
+        self.keys, self.item_keys, self.photo_keys = [], [], []
         self.peer = "isolated-fixture-" + uuid.uuid4().hex
 
     def tearDown(self):
@@ -208,11 +287,77 @@ class InquiryPostgres(unittest.TestCase):
                 conn.execute("DELETE FROM auto_parts_inquiries WHERE id=ANY(%s::uuid[])", (self.keys,))
             if self.item_keys:
                 conn.execute("DELETE FROM auto_parts_inventory WHERE id=ANY(%s::uuid[])", (self.item_keys,))
+            if self.photo_keys:
+                conn.execute("DELETE FROM auto_parts_images WHERE id=ANY(%s)", (self.photo_keys,))
 
     def data(self, **updates):
         result = fixture(**updates)
         self.keys.append(result["request_id"])
         return result
+
+    def photo(self):
+        value = photo_fixture(color="#" + uuid.uuid4().hex[:6], size=(19, 13))
+        prepared = inquiries.prepare_photos(inquiries.decode_photos([value]))[0]
+        self.photo_keys.append(prepared["id"])
+        return value, prepared
+
+    def test_attachment_persistence_deduplication_retry_and_changed_photo_conflict(self):
+        first, prepared_first = self.photo()
+        second, prepared_second = self.photo()
+        data = self.data(photos=[first, first, second])
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            receipts = list(pool.map(lambda _: inquiries.create(data), range(2)))
+        self.assertEqual(sum(r["duplicate"] for r in receipts), 1)
+        expected = [prepared_first["path"], prepared_first["path"], prepared_second["path"]]
+        row = next(x for x in inquiries.list_requests()["inquiries"] if x["id"] == data["request_id"])
+        self.assertEqual(row["photos"], expected)
+        self.assertNotIn(first["data"], json.dumps(row))
+        self.assertNotIn(second["data"], json.dumps(row))
+        with store.connection() as conn:
+            payload = conn.execute("SELECT payload FROM auto_parts_inquiries WHERE id=%s", (data["request_id"],)).fetchone()[0]
+            self.assertEqual(payload["photo_paths"], expected)
+            self.assertNotIn("photos", payload)
+            self.assertEqual(conn.execute("SELECT count(*) FROM auto_parts_images WHERE id=ANY(%s)", (self.photo_keys,)).fetchone()[0], 2)
+        self.assertEqual(store.get_image(prepared_first["id"]), ("image/jpeg", prepared_first["data"]))
+        with patch.object(inquiries, "prepare_photos", side_effect=AssertionError("retry must not process again")):
+            self.assertTrue(inquiries.create(data)["duplicate"])
+        for changed in ([], [first], [second, first, first]):
+            with self.subTest(count=len(changed)), self.assertRaises(inquiries.InquiryConflict):
+                inquiries.create(dict(data, photos=changed))
+        updated = inquiries.update_status(row["id"], {"status": "contacted", "revision": 1})["inquiry"]
+        self.assertEqual(updated["photos"], expected)
+
+    def test_attachment_failures_leave_no_inquiry_or_orphan_image(self):
+        photo, prepared = self.photo()
+        bad = {"mime": "image/jpeg", "data": base64.b64encode(b"damaged fixture").decode()}
+        invalid = self.data(photos=[photo, bad])
+        with self.assertRaises(inquiries.InquiryError):
+            inquiries.create(invalid)
+        self.assertIsNone(store.get_image(prepared["id"]))
+        original_dumps = json.dumps
+
+        def fail_inquiry_insert(value, **kwargs):
+            if isinstance(value, dict) and "photo_paths" in value:
+                raise RuntimeError("synthetic failure after image insert")
+            return original_dumps(value, **kwargs)
+
+        valid = self.data(photos=[photo])
+        with patch.object(inquiries.json, "dumps", side_effect=fail_inquiry_insert), self.assertRaises(RuntimeError):
+            inquiries.create(valid)
+        self.assertIsNone(store.get_image(prepared["id"]))
+        with store.connection() as conn:
+            self.assertEqual(conn.execute("SELECT count(*) FROM auto_parts_inquiries WHERE id=ANY(%s::uuid[])", (self.keys,)).fetchone()[0], 0)
+
+    def test_no_photo_idempotency_digest_remains_backward_compatible(self):
+        data = self.data()
+        inquiries.create(data)
+        _, payload = inquiries.validate(data)
+        expected = hashlib.sha256(json.dumps({"payload": payload, "mode": "private"},
+                                            ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        with store.connection() as conn:
+            digest = conn.execute("SELECT payload_hash FROM auto_parts_inquiries WHERE id=%s", (data["request_id"],)).fetchone()[0]
+        self.assertEqual(digest, expected)
+        self.assertTrue(inquiries.create(dict(data, photos=[]))["duplicate"])
 
     def test_durable_idempotency_concurrent_retry_and_revision_control(self):
         data = self.data()
@@ -284,6 +429,11 @@ class InquiryPostgres(unittest.TestCase):
             self.assertEqual(result["mode"], "public")
         with self.assertRaises(inquiries.RateLimited):
             inquiries.create(values[5], mode="public", client_address=self.peer, config=configuration())
+        # A throttled request must not decode image pixels or create files.
+        with patch.object(inquiries, "prepare_photos", side_effect=AssertionError("must throttle first")), \
+             self.assertRaises(inquiries.RateLimited):
+            inquiries.create(dict(values[5], photos=[photo_fixture()]), mode="public",
+                             client_address=self.peer, config=configuration())
         self.assertTrue(inquiries.create(values[0], mode="public", client_address=self.peer, config=configuration())["duplicate"])
         with self.assertRaises(inquiries.InquiryConflict):
             inquiries.create(self.data(service="transport"), mode="public", client_address=self.peer, config=configuration())
@@ -402,8 +552,9 @@ class InquiryPostgres(unittest.TestCase):
                     self.assertEqual(call(photos[1][0])[0], 404)
                     self.assertEqual(call(photos[1][0], owner=True)[:2], (200, photos[1][1]))
 
+                    attached_photo = photo_fixture(color="green", image_format="PNG")
                     data = fixture(service="parts", item_id=item_id, phone="",
-                                   email=uuid.uuid4().hex + "@example.lt")
+                                   email=uuid.uuid4().hex + "@example.lt", photos=[attached_photo])
                     for untrusted in ("https://untrusted.example", None):
                         status, _, _ = call("/api/website/inquiries", data,
                                             request_origin=untrusted,
@@ -431,6 +582,17 @@ class InquiryPostgres(unittest.TestCase):
                     self.assertEqual(len(rows), 1)
                     self.assertEqual((rows[0]["id"], rows[0]["source"], rows[0]["email"]),
                                      (receipt["id"], "public_customer", data["email"]))
+                    self.assertEqual(len(rows[0]["photos"]), 1)
+                    inquiry_photo = rows[0]["photos"][0]
+                    self.assertNotIn(attached_photo["data"], raw.decode())
+                    self.assertEqual(call(inquiry_photo)[0], 404)
+                    status, photo_bytes, photo_headers = call(inquiry_photo, owner=True)
+                    self.assertEqual(status, 200)
+                    self.assertEqual(photo_headers["Content-Type"], "image/jpeg")
+                    with Image.open(BytesIO(photo_bytes)) as image:
+                        self.assertEqual(image.size, (12, 8))
+                        self.assertFalse(image.getexif())
+                    self.assertNotIn(inquiry_photo, json.dumps(catalogue))
                     status, raw, _ = call("/api/items", owner=True)
                     self.assertEqual(status, 200)
                     self.assertEqual(json.loads(raw)["items"][0]["purchase_cost_cents"], 700)

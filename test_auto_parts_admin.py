@@ -1,4 +1,5 @@
 """Owner workspace browser checks against local fixtures, never a live account."""
+import base64
 import http.server
 import json
 import os
@@ -15,7 +16,7 @@ ROOT = pathlib.Path(__file__).resolve().parent
 CHROME = shutil.which('google-chrome') or shutil.which('chromium') or shutil.which('chromium-browser')
 NODE = shutil.which('node')
 CLIENTS = [
-    {'id': 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'reference': 'AV-TEST-1001', 'service': 'buy', 'mode': 'private', 'status': 'new', 'revision': 3, 'name': 'Testinis Jonas', 'phone': '+37060000002', 'email': 'jonas@example.test', 'vehicle': 'Audi A4', 'place': 'Klaipėda', 'notes': 'Testinė pastaba <img src=x onerror=alert(1)>', 'created_at': '2026-12-04T12:00:00+00:00'},
+    {'id': 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'reference': 'AV-TEST-1001', 'service': 'buy', 'mode': 'private', 'status': 'new', 'revision': 3, 'photos': ['/api/image/'+'a'*64, '/api/image/'+'b'*64, 'https://invalid.example/photo.jpg'], 'name': 'Testinis Jonas', 'phone': '+37060000002', 'email': 'jonas@example.test', 'vehicle': 'Audi A4', 'place': 'Klaipėda', 'notes': 'Testinė pastaba <img src=x onerror=alert(1)>', 'created_at': '2026-12-04T12:00:00+00:00'},
     {'id': 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', 'reference': 'AV-TEST-1002', 'service': 'transport', 'mode': 'public', 'status': 'contacted', 'revision': 7, 'name': 'Testinė Rasa', 'phone': '+37060000003', 'email': '', 'vehicle': 'BMW 320', 'place': 'Klaipėda → Švėkšna', 'notes': 'Ilga žyma: ' + 'X' * 100, 'created_at': '2026-12-04T13:00:00+00:00'},
 ]
 
@@ -33,6 +34,7 @@ window.fetch=async (url,options={})=>{
  if(path.pathname==='/api/logout'&&method==='POST'){window.__session=false;return response({ok:true})}
  if(path.pathname==='/api/items'&&method==='GET')return response({items:[]});
  if(path.pathname==='/api/valuation-requests'&&method==='GET')return response({requests:[]});
+ if(path.pathname==='/api/recognition/config'&&method==='GET')return response({configured:false,managed_by_host:false,attempts_today:0,daily_attempt_limit:60});
  if(path.pathname==='/api/settings'&&method==='GET')return response(window.__settings);
  if(path.pathname==='/api/settings'&&method==='POST'){
   window.__settingsWrites.push(data);
@@ -116,7 +118,9 @@ frame.addEventListener('load',async()=>{
   check($('customerList').textContent.includes('Privatus įrašas')&&$('customerList').textContent.includes('Iš svetainės'),'Private and public source labels');
   check($('customerList').querySelector('a[href="tel:+37060000002"]'),'Customer call link');
   check($('customerList').querySelector('a[href="mailto:jonas@example.test"]'),'Customer email link');
-  check(!$('customerList').querySelector('img')&&$('customerList').textContent.includes('<img src=x'),'Customer text is escaped');
+  check(!$('customerList').querySelector('img[src="x"]')&&$('customerList').textContent.includes('<img src=x'),'Customer text is escaped');
+  check($('customerList').querySelectorAll('.customer-photos img').length===2,'Only private valid customer image paths rendered');
+  check($('customerList').querySelector('.customer-photos a').rel==='noopener noreferrer','Customer image opens securely');
   check($('customerPage').textContent==='1–2'&&$('customerPrevious').disabled&&$('customerNext').disabled,'Customer count and pagination');
   field('customerStatusFilter','new');await until(()=>!$('customerRefresh').disabled&&$('customerList').querySelectorAll('article').length===1);
   let query=new URL(w.__queries.at(-1),w.location.origin);
@@ -187,6 +191,8 @@ def fixture_server():
                 content, kind = PARENT.encode(), 'text/html; charset=utf-8'
             elif self.path.startswith('/valdymas'):
                 content, kind = page, 'text/html; charset=utf-8'
+            elif re.fullmatch(r'/api/image/[ab]{64}',self.path):
+                content, kind = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Zl1sAAAAASUVORK5CYII='), 'image/png'
             elif self.path == '/autovalta-logo.png':
                 content, kind = logo, 'image/png'
             else:

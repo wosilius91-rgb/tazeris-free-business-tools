@@ -1,0 +1,325 @@
+"""Recognition lifecycle and explicit approval using disposable local PostgreSQL.
+
+Provider results are synthetic fixtures. These tests never call an AI service or
+use a customer's photos, prices, contacts, inventory, or external listings.
+"""
+import base64
+from concurrent.futures import ThreadPoolExecutor
+import http.client
+import http.server
+from io import BytesIO
+import json
+import os
+import threading
+import unittest
+from unittest.mock import patch
+from urllib.parse import urlparse
+import uuid
+
+from PIL import Image
+import auto_parts_valuation_queue as queue
+import auto_parts_storage as store
+from auto_parts_domain import owner_prices
+
+
+def result(**changes):
+    value=dict(name="TESTINĖ nešiojama racija",description="Izoliuoto testo radijo ryšio įrenginys.",
+               market=40,pricing_state="priced",kind="part",confidence=.9,
+               sources=[{"url":"https://example.lt/sintetinis-skelbimas","price":40,
+                         "title":"Tik sintetinis palyginimas","verified_by":"not-trusted","admin_confirmed":True}])
+    value.update(changes)
+    return value
+
+
+class RecognitionRules(unittest.TestCase):
+    def test_partial_identification_and_twenty_percent_default(self):
+        value=queue.recognition_draft(result(quick=39))
+        self.assertEqual((value["market"],value["quick"]),(40,32))
+        self.assertFalse({"admin_confirmed","verified_by"}&value["sources"][0].keys())
+        value=queue.recognition_draft(result(market=None,pricing_state="needs_price",sources=[]))
+        self.assertEqual(value["name"],result()["name"])
+        self.assertTrue(value["description"])
+        self.assertEqual(value["pricing_state"],"needs_price")
+        self.assertIsNone(value["market"])
+        self.assertIsNone(value["quick"])
+        ungrounded=queue.recognition_draft(result(market=500,sources=[]))
+        self.assertIsNone(ungrounded["market"])
+        self.assertEqual(ungrounded["pricing_state"],"needs_price")
+        self.assertEqual(owner_prices(45,33),(4500,3300))
+        for prices in ((0,0),(10,11),(True,1),(10,None)):
+            with self.subTest(prices=prices), self.assertRaises(ValueError):
+                owner_prices(*prices)
+
+
+@unittest.skipUnless(os.environ.get("AUTO_PARTS_TEST_DATABASE_URL"),"isolated test database not configured")
+class RecognitionPostgres(unittest.TestCase):
+    def setUp(self):
+        from psycopg import sql
+        self.url=os.environ["AUTO_PARTS_TEST_DATABASE_URL"]
+        parsed=urlparse(self.url)
+        if parsed.hostname not in ("127.0.0.1","localhost") or parsed.path!="/auto_parts_test":
+            raise RuntimeError("Refusing non-local test database")
+        self.base=patch.dict(os.environ,{"AUTO_PARTS_DATABASE_URL":self.url,
+            "AUTO_PARTS_SESSION_SECRET":"recognition-fixture-secret-"*3,
+            "AUTO_PARTS_PUBLIC_ORIGIN":"https://tazeris-auto-parts.onrender.com",
+            "AUTO_PARTS_WEBSITE_PUBLIC":"0"})
+        self.base.start()
+        self.schema="recognition_fixture_"+uuid.uuid4().hex
+        with store.connection() as conn:
+            conn.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(self.schema)))
+        sep="&" if "?" in self.url else "?"
+        self.scope=patch.dict(os.environ,{"AUTO_PARTS_DATABASE_URL":self.url+sep+"options=-csearch_path%3D"+self.schema})
+        self.scope.start()
+        store.initialize()
+        raw=BytesIO()
+        Image.new("RGB",(20,20),"blue").save(raw,"PNG")
+        self.image=raw.getvalue()
+        self.photo="/api/image/"+store.put_image(self.image,"image/png")
+
+    def tearDown(self):
+        from psycopg import sql
+        self.scope.stop()
+        try:
+            with store.connection() as conn:
+                conn.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(self.schema)))
+        finally:
+            self.base.stop()
+
+    def upload(self,hint=""):
+        key=str(uuid.uuid4())
+        initial=queue.enqueue_details(key,[self.photo],hint)
+        self.assertEqual(initial["recognition"]["state"],"pending")
+        return key
+
+    def job(self,key):
+        return next(x for x in queue.list_requests(key) if x["id"]==key)
+
+    def approval(self,key,**changes):
+        job=self.job(key)
+        draft=job["draft"]
+        value={k:draft[k] for k in ("review_id","name","description","market","quick")}
+        value["edit_revision"]=job["edit_revision"]
+        value.update(changes)
+        return value
+
+    def test_no_inventory_until_explicit_editable_approval_and_duplicate_race(self):
+        key=self.upload()
+        claim=queue.claim_recognition()
+        self.assertEqual(claim["photos"],[self.photo])
+        self.assertTrue(claim["previews"])
+        self.assertEqual(self.job(key)["recognition"]["state"],"running")
+        self.assertNotIn("token",self.job(key)["recognition"])
+        self.assertIsNone(queue.claim_recognition())
+        self.assertTrue(queue.finish_recognition(key,claim["token"],result()))
+        job=self.job(key)
+        self.assertEqual((job["status"],job["recognition"]["state"]),("ready","ready"))
+        self.assertEqual(store.list_items(),[])
+        changes=self.approval(key,market=45,quick=33,name="Savininko patikslinta racija")
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            receipts=list(pool.map(lambda _:store.approve_valuation(key,changes),range(2)))
+        self.assertEqual(sum(r["duplicate"] for r in receipts),1)
+        item=store.list_items()[0]
+        self.assertEqual(len(store.list_items()),1)
+        self.assertEqual((item["market"],item["quick"]),(45,33))
+        self.assertEqual(item["photos"],[self.photo])
+        self.assertTrue(item["user_price_override"])
+        self.assertEqual(item["valuation_method"],"owner_confirmed")
+        self.assertFalse({"admin_confirmed","verified_by"}&item["sources"][0].keys())
+        self.assertEqual(self.job(key)["status"],"completed")
+        self.assertFalse(queue.finish_recognition(key,claim["token"],result(market=500)))
+        with self.assertRaises(store.InventoryConflict):
+            store.approve_valuation(key,dict(changes,quick=34))
+
+    def test_identification_survives_no_prices_and_owner_can_enter_final_prices(self):
+        key=self.upload()
+        self.assertTrue(queue.process_recognition(lambda _:result(market=None,pricing_state="needs_price",sources=[])))
+        job=self.job(key)
+        self.assertEqual(job["draft"]["pricing_state"],"needs_price")
+        self.assertTrue(job["draft"]["name"])
+        self.assertTrue(job["draft"]["description"])
+        with self.assertRaises(ValueError): store.approve_valuation(key,self.approval(key))
+        store.approve_valuation(key,self.approval(key,market=25,quick=18))
+        item=store.list_items()[0]
+        self.assertEqual(item["sources"],[])
+        self.assertIsNone(item["suggested_market"])
+        self.assertEqual((item["market"],item["quick"]),(25,18))
+
+    def test_manual_edit_retry_and_reject_fence_old_worker_results(self):
+        key=self.upload()
+        claim=queue.claim_recognition()
+        queue.edit_identity(key,"Savininko pavadinimas","Patikslintas aprašymas",expected_revision=0)
+        self.assertFalse(queue.finish_recognition(key,claim["token"],result()))
+        self.assertEqual(self.job(key)["identity"]["name"],"Savininko pavadinimas")
+        self.assertIsNone(queue.claim_recognition())
+        retry=queue.enqueue_recognition(key,self.job(key)["edit_revision"])
+        self.assertEqual(retry["recognition"]["state"],"pending")
+        claim=queue.claim_recognition()
+        queue.reject(key,self.job(key)["edit_revision"])
+        self.assertFalse(queue.finish_recognition(key,claim["token"],result()))
+        self.assertEqual(store.list_items(),[])
+        self.assertEqual(self.job(key)["status"],"rejected")
+
+    def test_owner_partial_draft_preserves_prices_and_cancels_stale_recognition(self):
+        key=self.upload()
+        old=queue.claim_recognition()
+        fields=dict(name="Savininko patikslinta detalė",description="Matomi požymiai, modelis nežinomas.",
+                    market=None,quick=None,edit_revision=0)
+        saved=queue.save_draft(key,fields)
+        self.assertTrue(saved["draft"]["owner_prepared"])
+        self.assertEqual(saved["draft"]["pricing_state"],"needs_price")
+        self.assertFalse(queue.finish_recognition(key,old["token"],result()))
+        with self.assertRaises(store.InventoryConflict): queue.save_draft(key,fields)
+        second=queue.save_draft(key,dict(fields,market=29,quick=23,edit_revision=saved["edit_revision"]))
+        self.assertEqual((second["draft"]["market"],second["draft"]["quick"]),(29,23))
+        self.assertEqual(second["draft"]["sources"],[])
+        self.assertEqual(store.list_items(),[])
+        store.approve_valuation(key,self.approval(key))
+        self.assertEqual((store.list_items()[0]["market"],store.list_items()[0]["quick"]),(29,23))
+
+    def test_owner_draft_keeps_evidence_only_for_same_identity(self):
+        key=self.upload()
+        queue.process_recognition(lambda _:result())
+        job=self.job(key)
+        data={k:job["draft"][k] for k in ("name","description","market","quick")}
+        data["edit_revision"]=job["edit_revision"]
+        saved=queue.save_draft(key,dict(data,market=42,quick=31))
+        self.assertEqual(saved["draft"]["sources"],job["draft"]["sources"])
+        changed=queue.save_draft(key,dict(data,name="Visai kitas daiktas",edit_revision=saved["edit_revision"]))
+        self.assertEqual(changed["draft"]["sources"],[])
+
+    def test_owner_draft_reloads_acquisition_and_preserves_older_client_fields(self):
+        key=self.upload()
+        fields=dict(name="Testinis automobilis",description="Izoliuoto testo automobilio juodraštis.",
+                    market=1500,quick=1200,edit_revision=0)
+        saved=queue.save_draft(key,dict(fields,kind="car",purchase_cost="1050.45",purchased_on="2026-12-03"))
+        for draft in (saved["draft"],self.job(key)["draft"]):
+            self.assertEqual((draft["kind"],draft["purchase_cost_cents"],draft["purchased_on"]),
+                             ("car",105045,"2026-12-03"))
+            self.assertNotIn("purchase_cost",draft)
+        # A previous UI version knows only the text and two selling prices.
+        legacy=queue.save_draft(key,dict(fields,description="Patikslintas testinis aprašymas.",
+                                       edit_revision=saved["edit_revision"]))
+        reloaded=self.job(key)
+        self.assertEqual(reloaded["edit_revision"],legacy["edit_revision"])
+        self.assertEqual((reloaded["draft"]["kind"],reloaded["draft"]["purchase_cost_cents"],
+                          reloaded["draft"]["purchased_on"]),("car",105045,"2026-12-03"))
+        self.assertEqual(store.list_items(),[])
+
+    def test_owner_draft_cost_validation_and_explicit_clear(self):
+        key=self.upload()
+        fields=dict(name="Testinė dalis",description="Tik testinis juodraštis.",
+                    market=30,quick=24,edit_revision=0)
+        saved=queue.save_draft(key,dict(fields,kind="part",purchase_cost="0.00",purchased_on="2026-12-03"))
+        self.assertEqual(self.job(key)["draft"]["purchase_cost_cents"],0)
+        fields["edit_revision"]=saved["edit_revision"]
+        for changes in (dict(kind="unknown"),dict(kind="part",purchase_cost="-1",purchased_on="2026-12-03"),
+                        dict(kind="part",purchase_cost="10",purchased_on="2026-02-30"),
+                        dict(kind="part",purchase_cost_cents=1000)):
+            with self.subTest(changes=changes),self.assertRaises(ValueError):
+                queue.save_draft(key,dict(fields,**changes))
+            self.assertEqual(self.job(key)["edit_revision"],saved["edit_revision"])
+        # Current UI always sends kind. Missing purchase_cost means the owner
+        # cleared it; keeping the old zero-cost or date would invent an entry.
+        cleared=queue.save_draft(key,dict(fields,kind="car"))
+        for draft in (cleared["draft"],self.job(key)["draft"]):
+            self.assertEqual(draft["kind"],"car")
+            self.assertNotIn("purchase_cost_cents",draft)
+            self.assertNotIn("purchased_on",draft)
+
+    def test_transient_errors_are_bounded_and_expired_tokens_cannot_finish(self):
+        class Temporary(Exception):
+            user_message="Sintetinė laikina klaida"
+            retryable=True
+        def fail(_): raise Temporary("Never expose this provider debug detail")
+        key=self.upload()
+        for attempt in range(1,4):
+            self.assertTrue(queue.process_recognition(fail))
+            job=self.job(key)
+            self.assertEqual(job["recognition"]["attempts"],attempt)
+            self.assertEqual(job["recognition"]["state"],"pending" if attempt<3 else "error")
+            self.assertIsNone(queue.claim_recognition())
+            with store.connection() as conn:
+                conn.execute("UPDATE auto_parts_valuation_queue SET recognition_payload=recognition_payload || '{\"retry_after\":0}'::jsonb WHERE id=%s",(key,))
+        self.assertEqual(store.list_items(),[])
+        queue.enqueue_recognition(key,job["edit_revision"])
+        old=queue.claim_recognition()
+        with store.connection() as conn:
+            conn.execute("UPDATE auto_parts_valuation_queue SET recognition_payload=recognition_payload || '{\"started_at\":0}'::jsonb WHERE id=%s",(key,))
+        replacement=queue.claim_recognition()
+        self.assertNotEqual(old["token"],replacement["token"])
+        self.assertFalse(queue.finish_recognition(key,old["token"],result()))
+        self.assertTrue(queue.finish_recognition(key,replacement["token"],result()))
+
+    def test_real_http_upload_poll_approve_keeps_auth_and_revision_guards(self):
+        import auto_parts_api as api
+        import auto_parts_auth as auth
+        from auto_parts_server import Handler
+        token=auth.issue_session()
+        api.register_session(token)
+        server=http.server.ThreadingHTTPServer(("127.0.0.1",0),Handler)
+        thread=threading.Thread(target=server.serve_forever,daemon=True)
+        thread.start()
+        try:
+            def call(path,data=None,admin=True,origin=True):
+                headers={}
+                if admin: headers["Cookie"]="auto_parts_session="+token
+                if data is not None:
+                    headers["Content-Type"]="application/json"
+                    if origin: headers["Origin"]="https://tazeris-auto-parts.onrender.com"
+                client=http.client.HTTPConnection("127.0.0.1",server.server_port,timeout=10)
+                try:
+                    client.request("GET" if data is None else "POST",path,
+                        None if data is None else json.dumps(data),headers)
+                    response=client.getresponse()
+                    raw=response.read()
+                    return response.status,json.loads(raw)
+                finally: client.close()
+            status,uploaded=call("/api/upload",{"data":base64.b64encode(self.image).decode(),"mime":"image/png"})
+            self.assertEqual(status,201)
+            key=str(uuid.uuid4())
+            status,initial=call("/api/valuation-requests",{"request_id":key,"photo":uploaded["photo"],"photos":[uploaded["photo"]]})
+            self.assertEqual(status,202)
+            self.assertEqual(initial["recognition"]["state"],"pending")
+            self.assertTrue(queue.process_recognition(lambda _:result()))
+            status,listing=call("/api/valuation-requests?focus="+key)
+            self.assertEqual(status,200)
+            ready=next(x for x in listing["requests"] if x["id"]==key)
+            data=self.approval(key,market=50,quick=37)
+            endpoint="/api/valuation-requests/"+key+"/approve"
+            self.assertEqual(call(endpoint,data,admin=False)[0],401)
+            self.assertEqual(call(endpoint,data,origin=False)[0],403)
+            self.assertEqual(call(endpoint,dict(data,edit_revision=ready["edit_revision"]-1))[0],409)
+            self.assertEqual(call(endpoint,dict(data,review_id=str(uuid.uuid4())))[0],409)
+            self.assertEqual(call(endpoint,dict(data,sources=[]))[0],400)
+            self.assertEqual(call("/api/items")[1]["items"],[])
+            status,saved=call(endpoint,data)
+            self.assertEqual(status,201)
+            self.assertTrue(saved["approved"])
+            self.assertEqual(call(endpoint,data)[0],200)
+            self.assertEqual(call("/api/items",admin=False)[1],{"items":[]})
+            item=call("/api/items")[1]["items"][0]
+            self.assertEqual((item["market"],item["quick"]),(50,37))
+            # The same public HTTP contract also keeps a manual partial draft
+            # usable when a provider is not configured, without invented prices.
+            manual_key=str(uuid.uuid4())
+            call("/api/valuation-requests",{"request_id":manual_key,"photo":uploaded["photo"],"photos":[uploaded["photo"]]})
+            draft_path="/api/valuation-requests/"+manual_key+"/draft"
+            proposal=dict(name="Patikslinta valdymo galvutė",description="Modelis nenustatytas.",market=None,quick=None,edit_revision=0)
+            self.assertEqual(call(draft_path,proposal,admin=False)[0],401)
+            self.assertEqual(call(draft_path,proposal,origin=False)[0],403)
+            status,partial=call(draft_path,proposal)
+            self.assertEqual(status,200)
+            self.assertIsNone(partial["draft"]["market"])
+            self.assertEqual(call(draft_path,proposal)[0],409)
+            status,edited=call(draft_path,dict(proposal,market=29,quick=23,edit_revision=partial["edit_revision"]))
+            self.assertEqual(status,200)
+            self.assertEqual((edited["draft"]["market"],edited["draft"]["quick"]),(29,23))
+            self.assertEqual(call("/api/valuation-requests/"+manual_key+"/approve",self.approval(manual_key))[0],201)
+            self.assertEqual(len(call("/api/items")[1]["items"]),2)
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=3)
+
+
+if __name__=="__main__": unittest.main()

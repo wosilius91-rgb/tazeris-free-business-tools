@@ -15,13 +15,13 @@ class InventoryRulesTests(unittest.TestCase):
             {"url": "https://example.lt/part/1", "price": "40", "admin_confirmed": True},
             {"url": "https://example2.lt/part/2", "price": "45", "admin_confirmed": True},
         ]
-        self.assertEqual(validate_valuation("42.50", "36.13", sources), (4250, 3613))
+        self.assertEqual(validate_valuation("42.50", "34.00", sources), (4250, 3400))
         with self.assertRaises(ValueError):
             validate_valuation("30", "35", sources)
         with self.assertRaises(ValueError):
             validate_valuation("40", "34", [sources[0], sources[0]])
         with self.assertRaises(ValueError):
-            validate_valuation("42.50", "36.13", [sources[0], {"url": "http://example2.lt/2", "price": "45", "admin_confirmed": True}])
+            validate_valuation("42.50", "34.00", [sources[0], {"url": "http://example2.lt/2", "price": "45", "admin_confirmed": True}])
 
     def test_rrr_locale_variants_identify_the_same_listing(self):
         from auto_parts_domain import comparable_listing_key

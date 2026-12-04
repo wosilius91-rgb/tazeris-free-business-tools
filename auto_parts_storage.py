@@ -84,6 +84,66 @@ class InventoryConflict(ValueError):
     """The same submission identifier cannot create a different item."""
 
 
+def approve_valuation(key, data):
+    """Approve an editable draft explicitly; never rely on provider approval flags."""
+    import auto_parts_valuation_queue as queue
+    from auto_parts_domain import owner_prices
+    from auto_parts_finance import cost_fields, cost_audit
+    from datetime import datetime, timezone
+    key=queue.request_id(key)
+    required={"review_id","edit_revision","name","description","market","quick"}
+    optional={"kind","purchase_cost","purchased_on"}
+    if not isinstance(data,dict) or not required.issubset(data) or set(data)-required-optional:
+        raise ValueError("Invalid approval fields")
+    review_id=queue.request_id(data["review_id"])
+    revision=data["edit_revision"]
+    if type(revision) is not int or revision<0: raise ValueError("Missing draft revision")
+    name,description=data["name"],data["description"]
+    if not isinstance(name,str) or not 1<=len(name.strip())<=200: raise ValueError("Invalid name")
+    if not isinstance(description,str) or not 1<=len(description.strip())<=10000: raise ValueError("Invalid description")
+    market,quick=owner_prices(data["market"],data["quick"])
+    fields=dict(name=name.strip(),description=description.strip(),market=market/100,quick=quick/100)
+    fields.update(cost_fields(data))
+    fingerprint=hashlib.sha256(json.dumps(dict(fields,review_id=review_id,edit_revision=revision),
+        ensure_ascii=False,sort_keys=True,separators=(",",":")).encode()).hexdigest()
+    with connection() as conn:
+        queue.initialize(conn)
+        row=conn.execute("""SELECT photos,rejected_at,status,draft_payload,edit_revision,recognition_payload,search_payload
+            FROM auto_parts_valuation_queue WHERE id=%s FOR UPDATE""",(key,)).fetchone()
+        if not row: raise InventoryConflict("Nerastas vertinimo juodraštis.")
+        existing=conn.execute("SELECT payload FROM auto_parts_inventory WHERE id=%s",(key,)).fetchone()
+        if existing:
+            if existing[0].get("approval_fingerprint")!=fingerprint:
+                raise InventoryConflict("Šis įrašas jau patvirtintas kitais duomenimis. Patikrinkite sandėlį.")
+            return {"id":key,"duplicate":True}
+        queue.check_edit_revision(revision,row[4])
+        if row[1] is not None or row[2]=="completed": raise InventoryConflict("Juodraštis nebegalioja.")
+        draft=row[3] or {}
+        if draft.get("review_id")!=review_id:
+            raise InventoryConflict("Vertinimas pasikeitė. Peržiūrėkite naujausią juodraštį.")
+        if (row[5] or {}).get("state") in ("pending","running") or (row[6] or {}).get("state") in ("queued","evaluating"):
+            raise InventoryConflict("Vertinimas dar vyksta. Palaukite rezultato.")
+        photos=row[0]
+        if not isinstance(photos,list) or not 1<=len(photos)<=6: raise ValueError("Invalid photos")
+        for path in photos:
+            if not isinstance(path,str) or not conn.execute("SELECT 1 FROM auto_parts_images WHERE id=%s",
+                (path.rsplit("/",1)[-1],)).fetchone(): raise ValueError("Missing photo")
+        payload=dict(fields,photo=photos[0],photos=photos,status="available",sources=draft.get("sources",[]),
+            valuation_method="owner_confirmed",approval_fingerprint=fingerprint,
+            approved_at=datetime.now(timezone.utc).isoformat(),
+            suggested_market=draft.get("market"),suggested_quick=draft.get("quick"),
+            suggestion_pricing_state=draft.get("pricing_state","priced"),
+            user_price_override=fields["market"]!=draft.get("market") or fields["quick"]!=draft.get("quick"))
+        conn.execute("INSERT INTO auto_parts_inventory (id,payload) VALUES (%s,%s::jsonb)",(key,json.dumps(payload,ensure_ascii=False)))
+        if "purchase_cost_cents" in payload: cost_audit(conn,key,1,payload)
+        import auto_parts_publication as publication
+        for platform in publication.PLATFORMS:
+            publication.record_blocked(conn,key,platform,"publish",quick)
+        conn.execute("""UPDATE auto_parts_valuation_queue SET status='completed',note=NULL,
+            recognition_payload=NULL,search_payload=NULL,updated_at=now() WHERE id=%s""",(key,))
+    return {"id":key,"duplicate":False}
+
+
 def insert_item(payload, request_id=None, search_id=None, edit_revision=None):
     key = str(uuid.UUID(request_id)) if request_id is not None else str(uuid.uuid4())
     with connection() as conn:
@@ -95,12 +155,14 @@ def insert_item(payload, request_id=None, search_id=None, edit_revision=None):
             from auto_parts_valuation_queue import initialize as initialize_queue, check_edit_revision
             initialize_queue(conn)
             queued = conn.execute(
-                "SELECT photos,rejected_at,status,search_payload,draft_payload,edit_revision FROM auto_parts_valuation_queue WHERE id=%s FOR UPDATE",
+                "SELECT photos,rejected_at,status,search_payload,draft_payload,edit_revision,recognition_payload FROM auto_parts_valuation_queue WHERE id=%s FOR UPDATE",
                 (key,)).fetchone()
             if queued is not None and queued[1] is not None:
                 raise InventoryConflict("Rejected valuation request")
             if queued is not None and queued[0] != payload.get("photos"):
                 raise InventoryConflict("Different photos for same valuation request")
+            if queued is not None and queued[2]!="completed" and (queued[6] or {}).get("state")=="running":
+                raise InventoryConflict("Nuotraukos vertinimas dar vyksta.")
             # A different phone or tab may still show the previous quote.
             # Do not approve it while a new private search is outstanding.
             # Saving an explicitly reviewed draft cancels that search. An

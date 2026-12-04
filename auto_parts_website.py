@@ -121,6 +121,8 @@ def config():
         "services": {key: raw.get("services", {}).get(key) is True for key in sorted(inquiries.SERVICES)},
         "mode": mode, "accepting_inquiries": True,
         "privacy_contact": privacy_contact,
+        "inquiry_photos": {"max_count": inquiries.MAX_PHOTOS, "max_bytes": inquiries.MAX_PHOTO_BYTES,
+                           "max_dimension": inquiries.MAX_PHOTO_DIMENSION},
     }
 
 
@@ -207,7 +209,10 @@ def handle(h):
         elif h.command == "POST" and path == "/api/website/inquiries":
             # An administrator using a public site creates a real customer
             # inquiry; private preparation stays distinctly marked internal.
-            result = inquiries.create(body(h, 16384), mode=current["mode"],
+            if int(h.headers.get("Content-Length", "0")) > inquiries.MAX_REQUEST_BYTES:
+                reply(h, 413, {"error": "Nuotraukos per didelės. Pridėkite iki 3 nuotraukų po 1 MB."})
+                return True
+            result = inquiries.create(body(h, inquiries.MAX_REQUEST_BYTES), mode=current["mode"],
                                       client_address=h.client_address[0], config=current)
             reply(h, 200 if result["duplicate"] else 201, result)
         else:

@@ -1,7 +1,7 @@
 name: Auto Parts isolated integration tests
 on:
   push:
-    branches: [auto-parts, 'autovalta-website-*']
+    branches: [auto-parts, 'autovalta-website-*', 'autovalta-recognition-*']
     paths:
       - 'auto_parts*'
       - 'test_auto_parts*'
@@ -54,7 +54,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
       - name: Verify portable hosting image
-        if: startsWith(github.ref_name, 'autovalta-website-')
+        if: startsWith(github.ref_name, 'autovalta-website-') || startsWith(github.ref_name, 'autovalta-recognition-')
         run: |
           docker build --file Dockerfile.autovalta --tag autovalta-hosting-check .
           docker run --rm -i --network host --entrypoint python \

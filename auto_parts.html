@@ -26,6 +26,7 @@ button {background:#42a5f5;color:#071b2e} a{color:#8bcaff}
 @media(max-width:680px){body{padding:12px}.workshop-banner{margin-bottom:14px}#shared{padding:18px 14px}#adminMenu{grid-template-columns:repeat(4,minmax(0,1fr));gap:5px;margin-block:18px}#adminMenu button{font-size:11px;padding:12px 3px}#sharedList{grid-template-columns:1fr}.customer-toolbar{grid-template-columns:1fr 1fr}.customer-toolbar .wide{grid-column:1/-1}.customer-actions a,.customer-actions button{flex:1;text-align:center}.item{padding:16px}.workspace-top{align-items:flex-start}.workspace-top h2{font-size:22px}.workspace-link{font-size:13px;padding:8px 11px}#sharedAdmin .panelTitle{font-size:24px}}
 @media(max-width:350px){#adminMenu{grid-template-columns:repeat(2,minmax(0,1fr))}.customer-toolbar{grid-template-columns:1fr}.customer-toolbar .wide{grid-column:auto}}
 @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important;transition:none!important;animation:none!important}}
+.valuation-steps{display:flex;gap:8px;list-style:none;padding:0;counter-reset:step}.valuation-steps li{flex:1;background:#192a38;padding:12px;border-radius:10px;font-size:13px}.valuation-steps li::before{counter-increment:step;content:counter(step);display:block;color:#9dceff;font-size:20px;font-weight:750}.valuation-notice{border-left:3px solid #68adee;padding:12px 16px;background:#172b3b;border-radius:6px;overflow-wrap:anywhere}.valuation-notice:empty{display:none}.valuation-prices{display:grid;grid-template-columns:1fr 1fr;gap:14px}.valuation-prices input{font-size:23px;font-weight:700}.valuation-actions{display:flex;gap:10px;flex-wrap:wrap}.valuation-actions button{flex:1}.secondary-button{background:#293c4c;color:#e3edf8}#sharedValuation{border:1px solid #486880;background:#14232e;border-radius:14px;padding:20px;margin-top:22px;scroll-margin-top:16px}#sharedCommit{width:100%;margin-top:20px;min-height:54px}#sharedRequests article{border-bottom:1px solid #344552;padding:14px 0;overflow-wrap:anywhere}#sharedRequests article img{float:left;width:70px;height:70px;object-fit:contain;margin:0 12px 8px 0;border-radius:8px}#sharedRequests article::after{content:'';display:block;clear:both}#sharedRequests article button{font-size:13px;margin:6px 6px 6px 0}#sharedSources a{overflow-wrap:anywhere}#recognitionSetup{margin-block:24px;padding:18px;border:1px solid #486880;border-radius:12px;max-width:680px}#recognitionForm input[type=checkbox]{width:auto;margin-right:8px}#recognitionForm label{display:block}#recognitionSetupStatus{overflow-wrap:anywhere}.customer-photos{display:flex;gap:10px;flex-wrap:wrap}.customer-photos img{width:100px;height:85px;object-fit:cover;border-radius:8px}#sharedApprovalNote{font-size:13px;color:#bfd0de}@media(max-width:480px){#sharedValuation{padding:14px}.valuation-prices{grid-template-columns:1fr}.valuation-steps{gap:5px}.valuation-steps li{padding:10px 7px;font-size:12px}.valuation-actions{display:block}.valuation-actions button{width:100%}}
 </style><h1 class="workshop-banner"><img src="/autovalta-logo.png" width="2172" height="724" alt="AUTOVALTA – automobilių supirkimas, transportavimas, dalys"></h1><section id="shared"><div class="workspace-top"><h2>AUTOVALTA valdymas</h2><a class="workspace-link" href="/svetaine">Atverti svetainę ↗</a></div><p id="sharedStatus" role="status"></p><details id="loginPanel" open><summary>Administratoriaus prisijungimas</summary><button id="sharedPasskeyLogin" type="button">Prisijungti su telefono atrakinimu</button><p id="passkeyLoginStatus" role="status"></p><details><summary>Pirmasis susiejimas arba prieigos atkūrimas</summary><form id="sharedLogin"><input id="sharedPassword" type="password" autocomplete="current-password" required placeholder="Slaptažodis"><button>Prisijungti</button></form><small>Prisijungus vieną kartą, susiek telefoną. Vėliau svetainės slaptažodžio įvesti nereikės.</small></details></details><div id="sharedAdmin" hidden><nav id="adminMenu" aria-label="Valdymo meniu"><button type="button" data-admin-page="valuation">Vertinimas</button><button type="button" data-admin-page="stock">Sandėlis</button><button type="button" data-admin-page="buy">Supirkimas</button><button type="button" data-admin-page="transport">Vežimas</button><button type="button" data-admin-page="ads">Reklama</button><button type="button" data-admin-page="clients">Klientai</button><button type="button" data-admin-page="finance">Finansai</button><button type="button" data-admin-page="settings">Nustatymai</button></nav>
 <div data-admin-panel="settings" hidden>
 <h3 class="panelTitle">Nustatymai</h3><p class="panelNote" id="settingsModeNote">Kontaktai ir paslaugų informacija vienoje vietoje. Dabar svetainė prieinama tik jums; nustatymų išsaugojimas jos nepaleidžia viešai.</p>
@@ -39,10 +40,26 @@ button {background:#42a5f5;color:#071b2e} a{color:#8bcaff}
 <label for="settingsBudget">Vidinis supirkimo biudžetas (€)</label><input id="settingsBudget" inputmode="decimal" required><small>Biudžetas klientams nerodomas.</small>
 <fieldset><legend>Paslaugos svetainėje</legend><label><input id="settingsBuy" type="checkbox">Automobilių supirkimas</label><label><input id="settingsTransport" type="checkbox">Transportavimas</label><label><input id="settingsParts" type="checkbox">Autodalys</label></fieldset>
 <button type="submit" id="settingsSave" disabled>Išsaugoti nustatymus</button></form><p id="settingsStatus" role="status"></p>
+<div id="recognitionSetup"><h3>Nuotraukų atpažinimas</h3><p id="recognitionSetupStatus" role="status">Tikrinamas prijungimas…</p><p class="panelNote">Atpažinimui siunčiamos tik mažos įkeltų prekių nuotraukų kopijos. Aprašymas ir kainos lieka juodraščiu iki jūsų patvirtinimo.</p><details id="recognitionSetupDetails"><summary>Prijungti „Cloudflare Workers AI“</summary><p>Naudokite nemokamą „Workers Free“ planą. Pasiekus nemokamą paslaugos limitą atpažinimas sustoja; mokamo plano ši svetainė neįjungia.</p><p><a href="https://dash.cloudflare.com/" target="_blank" rel="noopener noreferrer">Atverti „Cloudflare“ paskyrą ↗</a></p><form id="recognitionForm"><label for="recognitionAccount">Paskyros ID (Account ID)</label><input id="recognitionAccount" autocomplete="off" autocapitalize="none" spellcheck="false" pattern="[a-fA-F0-9]{32}" maxlength="32" required><label for="recognitionToken">Workers AI API raktas</label><input id="recognitionToken" type="password" autocomplete="off" spellcheck="false" minlength="20" maxlength="200" required><small>Reikalingos tik „Workers AI Read“ ir „Workers AI Edit“ teisės. Raktas išsaugomas užšifruotas ir vėliau nerodomas.</small><label><input id="recognitionFree" type="checkbox" required>Patikrinau, kad paskyroje naudojamas nemokamas „Workers Free“ planas.</label><button id="recognitionSave" type="submit">Patikrinti ir prijungti</button></form></details><button id="recognitionDisconnect" class="secondary-button" type="button" hidden>Atjungti atpažinimą</button></div>
 <p><a class="workspace-link" href="/svetaine">Atverti AUTOVALTA svetainę ↗</a></p>
 <button id="sharedLogout">Atsijungti</button> <button id="sharedPasskeyRegister" type="button">Susieti telefoną be slaptažodžio</button><p id="passkeyRegisterStatus" role="status"></p>
 <p><a href="/api/backup" download>Atsisiųsti duomenų ir nuotraukų atsarginę kopiją (ZIP)</a></p></div>
-<div data-admin-panel="valuation"><h3 class="panelTitle">Vertinimas</h3><h3>Įkelti automobilio arba detalės nuotraukas (iki 6)</h3><input id="sharedPhoto" type="file" multiple accept="image/jpeg,image/png,image/webp"><p id="sharedUploadStatus" role="status"></p><img id="sharedPreview" alt="Įkelta detalės nuotrauka" hidden><div id="sharedExtraPreview"></div><label for="sharedHint">Detalės pavadinimas ar OEM (jei žinomas)</label><input id="sharedHint" maxlength="200" placeholder="Pvz., detalės pavadinimas ir OEM"><button id="sharedUpload">Įkelti nuotraukas vertinimui</button><h3>Vertinimo užklausos</h3><button id="sharedRequestsRefresh" type="button">Atnaujinti būsenas</button><div id="sharedRequests" role="status"></div><div id="sharedValuation" hidden><input id="sharedName" placeholder="Detalės pavadinimas / OEM kodas"><textarea id="sharedDescription" placeholder="Lietuviškas detalės aprašymas" rows="4" style="width:100%;box-sizing:border-box"></textarea><button id="sharedDraftSave" type="button">Išsaugoti juodraštį</button><button id="sharedFind">Ieškoti kainų</button><div id="sharedLabelCodes" role="status"></div><div id="sharedEvidence" aria-live="polite"></div><div id="sharedApprovalFields" hidden><label for="sharedKind">Prekės kategorija</label><select id="sharedKind"><option value="part">Detalė</option><option value="car">Automobilis</option></select><label for="sharedPurchaseCost">Faktinė įsigijimo suma (€), jei žinoma</label><input id="sharedPurchaseCost" inputmode="decimal" placeholder="Neįvesta – savikaina nežinoma"><label for="sharedPurchasedOn">Įsigijimo data (jei įvesta suma)</label><input id="sharedPurchasedOn" type="date"></div><button id="sharedCommit" disabled>Į sandėlį</button></div></div><div id="sharedStock" data-admin-panel="stock" hidden><h3 class="panelTitle">Sandėlis</h3><label for="stockKind">Kategorija</label><select id="stockKind"><option value="all">Visos prekės</option><option value="car">Automobiliai</option><option value="part">Detalės</option></select><label for="stockStatus">Būsena</label><select id="stockStatus"><option value="available">Parduodama</option><option value="sold">Parduota (visa istorija)</option><option value="all">Visos</option></select><div id="sharedList"></div></div>
+<div data-admin-panel="valuation"><h3 class="panelTitle">Nuotrauka → paruošta prekė</h3>
+<p class="panelNote">Įkelkite racijos, žarnos, žibinto, automobilio ar kitos prekės nuotraukas. Peržiūrėkite parengtą aprašymą ir kainas, pataisykite, jei reikia, ir patvirtinkite.</p>
+<ol class="valuation-steps"><li>Įkelkite nuotrauką</li><li>Peržiūrėkite aprašymą ir kainas</li><li>Patvirtinkite į sandėlį</li></ol>
+<div id="recognitionBanner" class="valuation-notice" role="status"></div><button id="recognitionOpenSettings" type="button" class="secondary-button" hidden>Prijungti atpažinimą</button>
+<label for="sharedPhoto">Prekės nuotraukos (iki 6)</label><input id="sharedPhoto" type="file" multiple accept="image/jpeg,image/png,image/webp"><p class="panelNote">Pridėkite bendrą vaizdą ir aiškią modelio etiketę, jei ji yra. Daugiau vaizdų padeda tiksliau nustatyti prekę.</p>
+<label for="sharedHint">Pavadinimas ar modelis, jei žinote (neprivaloma)</label><input id="sharedHint" maxlength="200" placeholder="Pvz., Sepura racija"><button id="sharedUpload">Atpažinti ir paruošti aprašymą</button>
+<p id="sharedUploadStatus" class="valuation-notice" role="status"></p><img id="sharedPreview" alt="Įkelta prekės nuotrauka" hidden><div id="sharedExtraPreview"></div>
+<div id="sharedValuation" hidden><h3>Prekės juodraštis</h3><p id="sharedRecognitionNote" class="panelNote" role="status"></p>
+<label for="sharedName">Prekės pavadinimas</label><input id="sharedName" maxlength="200" placeholder="Prekės pavadinimas ir tikslus modelis, jei žinomas">
+<label for="sharedDescription">Aprašymas</label><textarea id="sharedDescription" maxlength="10000" placeholder="Prekės aprašymas lietuviškai" rows="6"></textarea>
+<div class="valuation-prices"><div><label for="sharedMarket">Rinkos kaina (€)</label><input id="sharedMarket" inputmode="decimal" placeholder="Dar nenustatyta"></div><div><label for="sharedQuick">Greito pardavimo kaina (€)</label><input id="sharedQuick" inputmode="decimal" placeholder="Dar nenustatyta"></div></div><p class="panelNote">Siūloma greito pardavimo kaina – 20 % mažesnė už rinkos kainą. Abi kainas galite pakeisti.</p><div id="sharedSources"></div>
+<div class="valuation-actions"><button id="sharedDraftSave" class="secondary-button" type="button">Išsaugoti juodraštį</button><button id="sharedRecognize" class="secondary-button" type="button">Pakartoti atpažinimą</button></div>
+<details id="sharedManualSearch"><summary>Papildomai patikrinti kainas ar modelio kodą</summary><button id="sharedFind" class="secondary-button" type="button">Ieškoti papildomų kainų</button><div id="sharedLabelCodes" role="status"></div><div id="sharedEvidence" aria-live="polite"></div></details>
+<div id="sharedApprovalFields"><label for="sharedKind">Prekės kategorija</label><select id="sharedKind"><option value="part">Detalė / kita prekė</option><option value="car">Automobilis</option></select><label for="sharedPurchaseCost">Faktinė įsigijimo suma (€), jei žinoma</label><input id="sharedPurchaseCost" inputmode="decimal" placeholder="Neįvesta – savikaina nežinoma"><label for="sharedPurchasedOn">Įsigijimo data (jei įvesta suma)</label><input id="sharedPurchasedOn" type="date"></div>
+<div id="sharedConflict" class="valuation-notice" role="status" hidden></div><p id="sharedApprovalNote" role="status">Į sandėlį bus įrašyta tik patvirtinus šį juodraštį.</p><button id="sharedCommit" disabled>Patvirtinti ir įrašyti į sandėlį</button></div>
+<details id="requestHistory" open><summary style="font-size:19px;margin-top:24px">Išsaugoti vertinimai</summary><button id="sharedRequestsRefresh" class="secondary-button" type="button">Atnaujinti būsenas</button><div id="sharedRequests" role="status"></div></details></div><div id="sharedStock" data-admin-panel="stock" hidden><h3 class="panelTitle">Sandėlis</h3><label for="stockKind">Kategorija</label><select id="stockKind"><option value="all">Visos prekės</option><option value="car">Automobiliai</option><option value="part">Detalės</option></select><label for="stockStatus">Būsena</label><select id="stockStatus"><option value="available">Parduodama</option><option value="sold">Parduota (visa istorija)</option><option value="all">Visos</option></select><div id="sharedList"></div></div>
 <div data-admin-panel="buy" hidden><h3 class="panelTitle">Supirkimas</h3><p id="buyBudget">Vidinis supirkimo biudžetas: 1 000 €.</p><p class="panelNote">Registruokite siūlomus automobilius, klientų kontaktus ir pageidaujamas kainas. Užklausos saugomos skiltyje „Klientai“.</p><p><a class="workspace-link" href="/svetaine/kontaktai?paslauga=buy">Įrašyti automobilio užklausą ↗</a></p><button type="button" data-customer-service="buy">Supirkimo užklausos</button> <button type="button" data-admin-go="settings">Keisti biudžetą</button></div>
 <div data-admin-panel="transport" hidden><h3 class="panelTitle">Transportavimas</h3><p id="transportStatus" class="panelNote">Paslaugos aktyvumą ir tralo duomenis valdykite nustatymuose. Privačiai galite registruoti planuojamas keliones.</p><p><a class="workspace-link" href="/svetaine/kontaktai?paslauga=transport">Įrašyti transportavimo užklausą ↗</a></p><button type="button" data-customer-service="transport">Transportavimo užklausos</button> <button type="button" data-admin-go="settings">Paslaugos nustatymai</button></div>
 <div data-admin-panel="ads" hidden><h3 class="panelTitle">Reklama</h3><p class="panelNote">Facebook ir Skelbiu.lt automatinės jungtys dar neprijungtos. Išorinių skelbimų būsena matoma prie kiekvienos sandėlio prekės.</p><p><a class="workspace-link" href="/svetaine/dalys">Peržiūrėti savo katalogą ↗</a></p></div>
@@ -54,7 +71,7 @@ const $=id=>document.getElementById(id);let items=[];try{items=JSON.parse(localS
 const el=id=>document.getElementById(id);let admin=false,catalogGeneration=0,sessionGeneration=0,reportGeneration=0;
 const msg=t=>el('sharedStatus').textContent=t;
 function checkUnauthorized(status,generation){if(status===401&&admin&&generation===sessionGeneration){clearAdminView();void refresh();}}
-async function api(path,data){const generation=sessionGeneration;const r=await fetch('/api/'+path,{credentials:'same-origin',cache:'no-store',...(data===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})});if(path!=='login')checkUnauthorized(r.status,generation);const j=await r.json();if(!r.ok)throw Error(j.error||'Klaida');return j}
+async function api(path,data){const generation=sessionGeneration;const r=await fetch('/api/'+path,{credentials:'same-origin',cache:'no-store',...(data===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})});if(path!=='login')checkUnauthorized(r.status,generation);const j=await r.json();if(!r.ok){const error=Error(j.error||'Klaida');error.status=r.status;throw error}return j}
 const euro=n=>Number(n).toFixed(2)+' €';
 async function refresh(){const generation=++catalogGeneration;try{const session=await api('session');if(generation!==catalogGeneration)return;if(admin&&!session.admin)clearAdminView(false);const justLoggedIn=!admin&&session.admin;if(justLoggedIn)sessionGeneration++;admin=session.admin;el('sharedAdmin').hidden=!admin;el('loginPanel').hidden=admin;el('localArchive').hidden=!admin;if(!admin)el('localArchive').open=false;if(justLoggedIn)showAdminPage('valuation');if(!admin){el('sharedList').replaceChildren();msg('Prisijunkite, kad atvertumėte privatų valdymą.');return}const {items}=await api('items');if(generation!==catalogGeneration)return;el('sharedList').replaceChildren();for(const x of items){const card=document.createElement('article');card.className='item';card.dataset.kind=x.kind==='car'?'car':'part';card.dataset.status=x.status;const h=document.createElement('h3');h.textContent=x.name;card.append(h);for(const path of (Array.isArray(x.photos)?x.photos:[x.photo])){if(/^\/api\/image\/[a-f0-9]{64}$/.test(path)){const im=document.createElement('img');im.src=path;im.alt='Detalės nuotrauka';im.loading='lazy';const pic=document.createElement('div');pic.className='pic';pic.append(im);if(x.status==='sold'){const tag=document.createElement('span');tag.className='stamp';tag.textContent='PARDUOTA';pic.append(tag)}card.append(pic)}}const p=document.createElement('p');p.textContent=x.description||'';card.append(p);const price=document.createElement('p');price.textContent=x.status==='sold'?(admin&&Number.isFinite(x.actual_price_cents)?'PARDUOTA · Faktinė kaina: '+euro(x.actual_price_cents/100):'PARDUOTA'):'Rinkos: '+euro(x.market)+' · Greito pardavimo: '+euro(x.quick);card.append(price);if(admin&&x.status==='available'){const b=document.createElement('button');b.textContent='Parduota';b.onclick=async()=>{const v=prompt('Faktinė pardavimo kaina (€)',x.quick);if(v===null||!v.trim())return;const amount=Number(v.trim().replace(',','.'));if(!Number.isFinite(amount)||amount<0){msg('Įveskite tinkamą faktinę kainą.');return}b.disabled=true;try{await api('items/'+x.id+'/sell',{revision:x.revision,actual_price:amount});await refresh()}catch(e){msg(e.message)}finally{b.disabled=false}};card.append(b);const edit=document.createElement('button');edit.textContent='Keisti greito pardavimo kainą';edit.onclick=async()=>{const v=prompt('Nauja greito pardavimo kaina (€)',x.quick);if(v===null)return;const amount=Number(v.trim().replace(',','.'));if(!Number.isFinite(amount)||amount<=0){msg('Įveskite teigiamą kainą.');return}edit.disabled=true;try{await api('items/'+x.id+'/price',{revision:x.revision,quick:amount});await refresh()}catch(e){msg(e.message)}finally{edit.disabled=false}};card.append(edit)}if(admin){const costs=document.createElement('p');costs.textContent='Savikaina: '+(Number.isInteger(x.purchase_cost_cents)?euro(x.purchase_cost_cents/100):'neįvesta')+' · '+(x.kind==='car'?'Automobilis':'Detalė');card.append(costs);const editCost=document.createElement('button');editCost.textContent='Faktinė savikaina';editCost.onclick=async()=>{const v=prompt('Faktinė įsigijimo kaina (€; 0 jei gauta nemokamai)',Number.isInteger(x.purchase_cost_cents)?x.purchase_cost_cents/100:'');if(v===null||!v.trim())return;const date=prompt('Faktinė įsigijimo data (YYYY-MM-DD)',x.purchased_on||financeToday());if(!date)return;const kind=confirm('Ar tai automobilis? Gerai – automobilis; Atšaukti – detalė.')?'car':'part';const amount=Number(v.replace(',','.'));if(!Number.isFinite(amount)||amount<0)return;editCost.disabled=true;try{await api('items/'+x.id+'/cost',{revision:x.revision,purchase_cost:amount,purchased_on:date,kind});await refresh();if(el('financePanel').open)void loadFinance()}catch(e){msg(e.message)}finally{editCost.disabled=false}};card.append(editCost);const extra=document.createElement('button');extra.textContent='Pridėti prekės išlaidas';extra.onclick=()=>{resetFinanceForm();el('financeCategory').value='item_cost';el('financeFormActivity').value=x.kind==='car'?'cars':'parts';el('financeItem').value=x.id;showAdminPage('finance');el('financePanel').open=true;el('financeForm').scrollIntoView({block:'start'});el('financeAmount').focus()};card.append(extra);const listings=document.createElement('button');listings.textContent='Išorinių skelbimų būsena';listings.onclick=async()=>{listings.disabled=true;try{const result=await api('items/'+x.id+'/publications');const view=document.createElement('div');view.textContent='Jungtys: '+Object.entries(result.connectors).map(([k,v])=>k+': '+v).join(' · ');for(const j of result.jobs){const p=document.createElement('p');p.textContent=j.platform+' · '+j.action+' · '+j.status+(j.last_error?' · '+j.last_error:'');view.append(p)}for(const l of result.listings){const p=document.createElement('p');p.textContent=l.platform+' · '+l.status+(l.external_url?' · '+l.external_url:'');view.append(p)}if(!result.jobs.length&&!result.listings.length){const p=document.createElement('p');p.textContent='Išorinių skelbimų nėra.';view.append(p)}card.append(view)}catch(e){msg(e.message)}finally{listings.disabled=false}};card.append(listings)}el('sharedList').append(card)}applyStockFilter();msg('');if(admin)void refreshRequests();else clearPrivateRequests()}catch(e){if(generation===catalogGeneration)msg('Bendras sandėlis nepasiekiamas: '+e.message)}}
 el('sharedLogin').onsubmit=async e=>{e.preventDefault();if(passkeyBusy)return;try{await api('login',{password:el('sharedPassword').value});await refresh()}catch(e){msg(e.message)}finally{el('sharedPassword').value=''}};
@@ -116,10 +133,11 @@ async function usePasskey(registration){
 }
 el('sharedPasskeyLogin').onclick=()=>void usePasskey(false);
 el('sharedPasskeyRegister').onclick=()=>void usePasskey(true);
-function clearAdminView(invalidateCatalog=true){admin=false;sessionGeneration++;if(invalidateCatalog)catalogGeneration++;clearPrivateRequests();resetUpload();el('sharedPhoto').value='';el('sharedUploadStatus').textContent='';el('sharedReport').textContent='';clearFinance();clearSettings();clearCustomers();el('sharedList').replaceChildren();el('sharedAdmin').hidden=true;el('localArchive').hidden=true;el('localArchive').open=false;el('loginPanel').hidden=false;}
+function clearAdminView(invalidateCatalog=true){admin=false;sessionGeneration++;if(invalidateCatalog)catalogGeneration++;clearPrivateRequests();resetUpload();el('sharedPhoto').value='';el('sharedUploadStatus').textContent='';el('sharedReport').textContent='';clearFinance();clearSettings();clearRecognitionConfig();clearCustomers();el('sharedList').replaceChildren();el('sharedAdmin').hidden=true;el('localArchive').hidden=true;el('localArchive').open=false;el('loginPanel').hidden=false;}
 el('sharedLogout').onclick=async()=>{try{await api('logout',{});clearAdminView();await refresh()}catch(e){msg(e.message)}};
 
 let sharedPhotos=[], sharedQuote=null, evidenceSearchId=null, draftRevision=null, autoDescription='', uploadGeneration=0, searchGeneration=0, commitBusy=false, submissionId=null, uploadAttemptId=null;
+let proposalReviewId=null,proposalDirty=false,quickAuto=true,localCostEdits=new Set(),proposalConflict=false;
 let requestGeneration=0,requestPollTimer=null,pendingRequestIds=new Set(),knownRequestStates=null,activeSearch=null,waitingPhotoDraft=null;
 function catalogChanged(previous, requests) {
   if(previous===null)return false;
@@ -138,41 +156,70 @@ function scheduleRequestPoll(){
 function canApplyPhotoResult(waiting,job,current){
   return !!(waiting&&job&&job.id===waiting.id&&current.id===waiting.id&&
     current.g===waiting.g&&current.name===waiting.name&&current.description===waiting.description&&
-    !current.busy&&!current.activeSearch&&['ready','needs_review'].includes(job.status));
+    !current.busy&&!current.activeSearch&&!['pending','running'].includes(job.recognition?.state)&&['ready','needs_review'].includes(job.status));
 }
-function openDraft(job, hint=''){
+function recognitionMessage(job){
+  const state=job.recognition?.state;
+  if(state==='running')return 'Atpažįstama prekė ir tikrinamos rinkos kainos… Nuotraukos išsaugotos, galite grįžti vėliau.';
+  if(state==='pending')return 'Nuotraukos išsaugotos. Laukiama atpažinimo'+(job.recognition?.retry_after?' pakartojimo':'')+'…';
+  if(state==='error')return job.recognition?.error||job.note||'Automatinis atpažinimas nepavyko. Nuotraukos išsaugotos; galite pakartoti arba užpildyti juodraštį.';
+  if(job.draft)return 'Juodraštis parengtas. Peržiūrėkite aprašymą ir abi kainas, tada patvirtinkite.';
+  return job.note||'Nuotraukos išsaugotos. Galite užpildyti juodraštį arba pakartoti atpažinimą.';
+}
+function showProposalSources(sources){
+  const target=el('sharedSources');target.replaceChildren();
+  const valid=(sources||[]).filter(s=>{try{comparableKey(s.url);return Number.isFinite(s.price)&&s.price>0}catch(e){return false}});
+  if(!valid.length)return;
+  const details=document.createElement('details'),summary=document.createElement('summary');summary.textContent='Kainų šaltiniai ('+valid.length+')';details.append(summary);
+  for(const source of valid){const p=document.createElement('p'),a=document.createElement('a');a.href=source.url;a.target='_blank';a.rel='noopener noreferrer';a.textContent=euro(source.price)+' · '+(source.title||new URL(source.url).hostname);p.append(a);details.append(p)}
+  target.append(details);
+}
+function readProposal(complete=false){
+  const name=el('sharedName').value.trim(),description=el('sharedDescription').value.trim();
+  if(!name)throw Error('Įrašykite prekės pavadinimą.');
+  if(complete&&!description)throw Error('Papildykite prekės aprašymą.');
+  const read=id=>{const raw=el(id).value.trim();if(!raw&&!complete)return null;const price=priceInput(raw);if(!Number.isFinite(price))throw Error('Įrašykite teigiamą rinkos ir greito pardavimo kainą.');return price};
+  const market=read('sharedMarket'),quick=read('sharedQuick');
+  if(market!==null&&quick!==null&&quick>market)throw Error('Greito pardavimo kaina negali viršyti rinkos kainos.');
+  return {name,description,market,quick};
+}
+function updateApprovalState(){
+  let reason='';try{readProposal(true)}catch(e){reason=e.message}
+  el('sharedCommit').disabled=!!reason||!submissionId||commitBusy||proposalConflict||el('sharedDraftSave').disabled;
+  el('sharedApprovalNote').textContent=proposalConflict?'Pasirinkite, kurią juodraščio versiją išsaugoti.':reason||'Viskas paruošta jūsų patvirtinimui. Įrašius prekė bus matoma sandėlyje.';
+}
+function editProposal(){
+  proposalDirty=true;searchGeneration++;waitingPhotoDraft=null;activeSearch=null;sharedQuote=null;
+  updateApprovalState();
+}
+function openDraft(job, hint='',keepLocalCosts=false){
+  const costs=keepLocalCosts?[...localCostEdits].map(id=>[id,el(id).value]):[];
   resetUpload();el('sharedPhoto').value='';
-  submissionId=job.id;draftRevision=job.edit_revision??null;sharedPhotos=job.photos;el('sharedUploadStatus').dataset.photo=job.photo;
+  submissionId=job.id;draftRevision=job.edit_revision??0;sharedPhotos=job.photos||[job.photo];el('sharedUploadStatus').dataset.photo=job.photo;
   el('sharedPreview').src=job.photo;el('sharedPreview').hidden=false;
-  for(const path of job.photos.slice(1)){const im=document.createElement('img');im.src=path;im.alt='Papildoma nuotrauka';im.style.maxWidth='100px';el('sharedExtraPreview').append(im)}
-  el('sharedValuation').hidden=false;
-  el('sharedUploadStatus').textContent='Privatus juodraštis. Įveskite arba patikslinkite detalės pavadinimą / OEM ir patikrinkite skelbimus. Automatinis atpažinimas dar nepatvirtintas.';
-  const identity=job.identity||job.draft||{name:hint,description:''};
-  el('sharedName').value=identity.name||'';
-  el('sharedDescription').value=identity.description||'';
-  suggestLithuanianDescription();
-  if(job.status==='pending'&&!identity.name){
+  for(const path of sharedPhotos.slice(1)){const im=document.createElement('img');im.src=path;im.alt='Papildoma prekės nuotrauka';im.style.maxWidth='100px';el('sharedExtraPreview').append(im)}
+  el('sharedValuation').hidden=false;el('sharedApprovalFields').hidden=false;
+  el('sharedUploadStatus').textContent=recognitionMessage(job);
+  const identity=job.draft||job.identity||{name:hint,description:''};
+  el('sharedName').value=identity.name||'';el('sharedDescription').value=identity.description||'';
+  el('sharedMarket').value=Number.isFinite(identity.market)&&identity.market>0?String(identity.market):'';
+  el('sharedQuick').value=Number.isFinite(identity.quick)&&identity.quick>0?String(identity.quick):'';
+  quickAuto=!el('sharedQuick').value||(Number.isFinite(identity.market)&&Math.round(identity.quick*100)===Math.round(identity.market*80));proposalReviewId=identity.review_id||null;proposalDirty=false;
+  el('sharedKind').value=identity.kind==='car'?'car':'part';
+  el('sharedPurchaseCost').value=Number.isInteger(identity.purchase_cost_cents)?(identity.purchase_cost_cents/100).toFixed(2):'';
+  el('sharedPurchasedOn').value=identity.purchased_on||financeToday();
+  el('sharedRecognitionNote').textContent=identity.notice||(identity.pricing_state==='needs_price'?'Prekės aprašymas išsaugotas. Patikimų palyginamų kainų trūksta — pridėkite tikslesnę modelio nuotrauką arba įrašykite savo kainas.':'');
+  showProposalSources(identity.sources);
+  if(['pending','running'].includes(job.recognition?.state)||job.status==='pending'){
     waitingPhotoDraft={id:job.id,g:searchGeneration,name:el('sharedName').value,description:el('sharedDescription').value};
   }
-  if(job.status==='needs_review'&&job.note)el('sharedUploadStatus').textContent='Reikia patikslinimo: '+job.note;
-  if(job.status==='ready')el('sharedUploadStatus').textContent='Privatus vertinimas parengtas. Peržiūrėkite ir patvirtinkite prieš įrašydami į sandėlį.';
-  if(!identity.name&&job.labels)renderLabelCodes(job.labels.codes||[],()=>admin&&submissionId===job.id,job.labels.state==='failed'?'Serverio etikečių skaitymas nepavyko.':'');
-  if(job.status==='ready'&&job.draft?.reviewed_by_admin===true&&job.draft.name===el('sharedName').value.trim()){
-    const d=job.draft,g=searchGeneration,session=sessionGeneration;
-    const current=()=>admin&&g===searchGeneration&&session===sessionGeneration&&submissionId===job.id&&el('sharedName').value.trim()===d.name;
-    showComparableEvidence(d.name,d.sources||[],current,'Išsaugoti administratoriaus patikrinti skelbimai. Prieš įrašydami patikrinkite, ar kainos vis dar aktualios.',true,d.review_id||null);
-  }else if(job.search&&job.search.name===el('sharedName').value.trim()&&['needs_review','failed'].includes(job.search.state)){
-    const d=job.search,g=searchGeneration,session=sessionGeneration;
-    const current=()=>admin&&g===searchGeneration&&session===sessionGeneration&&submissionId===job.id&&el('sharedName').value.trim()===d.name;
-    showComparableEvidence(d.name,[...(d.prices||[]),...(d.candidates||[])],current,d.error||'Išsaugoti nepatvirtinti paieškos rezultatai. Atverkite originalius skelbimus.',false,d.search_id||null);
-  }else if(job.search?.search_id&&job.search.name===el('sharedName').value.trim()&&['queued','evaluating'].includes(job.search.state)){
+  if(!identity.name&&job.labels)renderLabelCodes(job.labels.codes||[],()=>admin&&submissionId===job.id,job.labels.state==='failed'?'Etiketė nenuskaityta.':'');
+  if(!['pending','running','ready'].includes(job.recognition?.state)&&job.search?.search_id&&job.search.name===el('sharedName').value.trim()&&['queued','evaluating'].includes(job.search.state)){
     activeSearch={id:job.id,searchId:job.search.search_id,name:job.search.name,g:searchGeneration,session:sessionGeneration};
-    el('sharedEvidence').textContent=job.search.retry_after?'Šaltiniai laikinai nepasiekiami. Paieška bus automatiškai kartojama.':'Ieškoma kainų… Užklausa išsaugota; galima grįžti vėliau.';
-  }else if(job.status==='ready'&&job.draft&&job.draft.name===el('sharedName').value.trim()){
-    const d=job.draft,g=searchGeneration,session=sessionGeneration;
-    const current=()=>admin&&g===searchGeneration&&session===sessionGeneration&&submissionId===job.id&&el('sharedName').value.trim()===d.name;
-    showComparableEvidence(d.name,d.sources||[],current,'Privatus vertinimas: rinkos '+euro(d.market)+' · greito pardavimo '+euro(d.quick)+'. Patvirtinkite šaltinius prieš įrašydami.',false,d.review_id||null);
+    el('sharedEvidence').textContent='Ieškoma papildomų kainų…';
   }
+  for(const [id,value] of costs){el(id).value=value;localCostEdits.add(id)}
+  updateApprovalState();
 }
 async function refreshRequests(){
   const target=el('sharedRequests');
@@ -185,14 +232,15 @@ async function refreshRequests(){
     if(!admin||generation!==requestGeneration)return;
     const completed=catalogChanged(knownRequestStates,requests);
     knownRequestStates=new Map(requests.map(job=>[job.id,job.status]));
-    pendingRequestIds=new Set(requests.filter(job=>job.status==='pending'||job.search?.state==='queued'||job.search?.state==='evaluating').map(job=>job.id));
+    pendingRequestIds=new Set(requests.filter(job=>job.status==='pending'&&job.recognition?.state!=='error'||['pending','running'].includes(job.recognition?.state)||job.search?.state==='queued'||job.search?.state==='evaluating').map(job=>job.id));
     const waiting=waitingPhotoDraft;
     if(waiting){
       const job=requests.find(j=>j.id===waiting.id);
       const current={id:submissionId,g:searchGeneration,name:el('sharedName').value,description:el('sharedDescription').value,
         busy:commitBusy||el('sharedUpload').disabled||el('sharedFind').disabled||el('sharedDraftSave').disabled,activeSearch};
-      if(canApplyPhotoResult(waiting,job,current))openDraft(job);
-      else if(current.id!==waiting.id||current.g!==waiting.g||current.name!==waiting.name||current.description!==waiting.description||
+      if(canApplyPhotoResult(waiting,job,current))openDraft(job,'',true);
+      else if(job&&current.id===waiting.id&&current.g===waiting.g){el('sharedUploadStatus').textContent=recognitionMessage(job);if(job.recognition?.state==='error')waitingPhotoDraft=null;}
+      if(current.id!==waiting.id||current.g!==waiting.g||current.name!==waiting.name||current.description!==waiting.description||
         (job&&['completed','rejected'].includes(job.status)))waitingPhotoDraft=null;
     }
     const a=activeSearch;
@@ -215,9 +263,9 @@ async function refreshRequests(){
       const row=document.createElement('article');
       const im=document.createElement('img');im.src=job.photo;im.loading='lazy';im.alt='Vertinama detalė';im.style.maxWidth='100px';row.append(im);
       const note=document.createElement('p');
-      note.textContent=({pending:'Privatus juodraštis – galite iškart ieškoti pagal modelį / OEM; automatinis nuotraukos vertinimas dar laukia',ready:'Privatus vertinimas parengtas – peržiūrėkite ir patvirtinkite',completed:'Įrašyta į bendrą sandėlį',needs_review:'Reikia patikslinimo',rejected:'Atmestas privatus juodraštis'}[job.status]||'Nežinoma būsena')+(job.note?' · '+job.note:'')+(job.search?.state==='queued'?(job.search.retry_after?' · Paieška automatiškai kartojama':' · Paieška eilėje'):job.search?.state==='evaluating'?' · Ieškoma kainų…':job.search?.state==='failed'?' · Paieška nepavyko, galima kartoti':'');row.append(note);
+      note.textContent=job.status==='completed'?'Įrašyta į sandėlį':job.status==='rejected'?'Atmestas juodraštis':recognitionMessage(job);row.append(note);
       if(job.status==='needs_review'||job.status==='pending'||job.status==='ready'){
-        const button=document.createElement('button');button.textContent=job.status==='ready'?'Peržiūrėti juodraštį':'Įvertinti rankiniu būdu';
+        const button=document.createElement('button');button.textContent=job.status==='ready'?'Peržiūrėti ir patvirtinti':'Atverti juodraštį';
         button.onclick=()=>{
           if(commitBusy||el('sharedUpload').disabled)return;
           openDraft(job);
@@ -251,13 +299,15 @@ function clearQuote(){
   sharedQuote=null;
   evidenceSearchId=null;
   el('sharedCommit').disabled=true;
-  el('sharedApprovalFields').hidden=true;
+  el('sharedApprovalFields').hidden=false;
   el('sharedEvidence').replaceChildren();
 }
 function resetUpload(){
   uploadGeneration++;
   clearQuote();
-  autoDescription='';
+  el('sharedConflict').hidden=true;el('sharedConflict').replaceChildren();
+  autoDescription='';proposalReviewId=null;proposalDirty=false;quickAuto=true;localCostEdits.clear();proposalConflict=false;
+  el('sharedMarket').value='';el('sharedQuick').value='';el('sharedSources').replaceChildren();el('sharedRecognitionNote').textContent='';el('sharedManualSearch').open=false;
   el('sharedName').value='';
   el('sharedDescription').value='';
   el('sharedKind').value='part';
@@ -276,13 +326,13 @@ function resetUpload(){
 }
 el('sharedPhoto').onchange=()=>{
   resetUpload();
-  el('sharedUploadStatus').textContent=el('sharedPhoto').files.length?'Pasirinktos nuotraukos. Paspauskite „Įkelti nuotraukas“.':'';
+  el('sharedUploadStatus').textContent=el('sharedPhoto').files.length?'Pasirinktos nuotraukos. Paspauskite „Atpažinti ir paruošti aprašymą“.':'';
 };
 function suggestLithuanianDescription(){
   const name=el('sharedName').value.trim(),field=el('sharedDescription');
   if(!name||name.length>200)return;
   if(field.value.trim()&&field.value!==autoDescription)return;
-  autoDescription='Parduodama naudota automobilio detalė: '+name+'. Būklę ir komplektaciją vertinkite pagal pateiktą nuotrauką. Suderinamumą su konkrečiu automobiliu būtina patikrinti pagal OEM kodą arba detalės žymėjimą.';
+  autoDescription='Parduodama '+name+'. Komplektacija matoma nuotraukose. Tikslų modelį ir veikimą reikia patikrinti.';
   field.value=autoDescription;
 }
 // Decoded codes are private suggestions, not verified OEM identifiers.
@@ -427,8 +477,7 @@ el('sharedUpload').onclick=async()=>{
       el('sharedValuation').scrollIntoView({block:'start'});
       // A known model/OEM search is already saved server-side and will
       // complete even if the browser closes before receiving this response.
-      if(hint&&!queued.search)void el('sharedFind').onclick();
-      else if(!hint&&!queued.identity&&(queued.labels?.codes?.length||0)<12)void offerLabelCodes(scanFiles,uploadGeneration,requestId,queued.labels?.codes||[]);
+      if(!hint&&!queued.identity&&(queued.labels?.codes?.length||0)<12)void offerLabelCodes(scanFiles,uploadGeneration,requestId,queued.labels?.codes||[]);
     }else{
       resetUpload();el('sharedPhoto').value='';el('sharedHint').value='';
       el('sharedUploadStatus').textContent='Nuotraukos išsaugotos. Peržiūrėkite juodraščio būseną.';
@@ -437,12 +486,16 @@ el('sharedUpload').onclick=async()=>{
   }catch(e){if(g===uploadGeneration)el('sharedUploadStatus').textContent=e.message}
   finally{b.disabled=false}
 };
-el('sharedName').oninput=()=>{clearQuote();suggestLithuanianDescription()};
+el('sharedName').oninput=()=>{editProposal()};
+el('sharedDescription').oninput=editProposal;
+el('sharedMarket').oninput=()=>{if(quickAuto){const value=priceInput(el('sharedMarket').value);el('sharedQuick').value=Number.isFinite(value)?(Math.round(value*100*.8)/100).toFixed(2):''}editProposal()};
+el('sharedQuick').oninput=()=>{quickAuto=false;editProposal()};
+for(const id of ['sharedKind','sharedPurchaseCost','sharedPurchasedOn']){el(id).addEventListener('input',()=>localCostEdits.add(id));el(id).addEventListener('change',()=>localCostEdits.add(id))}
 function calculateQuote(name,sources){
   if(sources.length<2)return null;
   const a=sources.map(x=>Math.round(x.price*100)).sort((a,b)=>a-b);
   const marketCents=Math.round((a[Math.floor((a.length-1)/2)]+a[Math.floor(a.length/2)])/2);
-  return {name,market:marketCents/100,quick:Math.floor((marketCents*85+50)/100)/100,sources};
+  return {name,market:marketCents/100,quick:Math.floor((marketCents*80+50)/100)/100,sources};
 }
 function comparableKey(value){
   const u=new URL(value),host=u.hostname.toLowerCase().replace(/^www\./,'');
@@ -480,9 +533,9 @@ function showComparableEvidence(name,initial,current,note='',restoreConfirmed=fa
   const refreshQuote=()=>{
     if(!current())return;
     sharedQuote=calculateQuote(name,[...selected.values()]);
-    el('sharedCommit').disabled=!sharedQuote||commitBusy;
-    el('sharedApprovalFields').hidden=!sharedQuote;
-    summary.textContent=sharedQuote?'Orientacinė rinkos kaina: '+euro(sharedQuote.market)+' · Greito pardavimo: '+euro(sharedQuote.quick)+' (85 % rinkos kainos; pagal patikrintus pasiūlymus).':(note?note+' ':'')+'Atverkite ir patvirtinkite bent du skirtingus aktyvius skelbimus, atitinkančius detalę ir kainą.';
+    if(sharedQuote){el('sharedMarket').value=String(sharedQuote.market);el('sharedQuick').value=String(sharedQuote.quick);proposalDirty=true;quickAuto=false;}
+    updateApprovalState();
+    summary.textContent=sharedQuote?'Orientacinė rinkos kaina: '+euro(sharedQuote.market)+' · Greito pardavimo: '+euro(sharedQuote.quick)+' (80 % rinkos kainos; pagal patikrintus pasiūlymus).':(note?note+' ':'')+'Atverkite ir patvirtinkite bent du skirtingus aktyvius skelbimus, atitinkančius detalę ir kainą.';
   };
   const appendSource=(x,confirmed=false)=>{
     const key=comparableKey(x.url);
@@ -537,23 +590,60 @@ function showComparableEvidence(name,initial,current,note='',restoreConfirmed=fa
   manual.append(heading,url,price,add,error);evidence.append(manual);
   refreshQuote();
 }
-el('sharedDraftSave').onclick=async()=>{
-  if(!admin||!submissionId||commitBusy)return;
-  const name=el('sharedName').value.trim(),description=el('sharedDescription').value.trim(),id=submissionId,g=searchGeneration;
-  if(!name){el('sharedUploadStatus').textContent='Įveskite detalės pavadinimą arba OEM.';return;}
-  const b=el('sharedDraftSave');b.disabled=true;
+const proposalControlIds=['sharedPhoto','sharedName','sharedDescription','sharedMarket','sharedQuick','sharedKind','sharedPurchaseCost','sharedPurchasedOn','sharedUpload','sharedFind','sharedDraftSave','sharedRecognize','sharedLogout'];
+function lockProposal(value){for(const id of proposalControlIds)el(id).disabled=value;updateApprovalState()}
+async function saveProposal(){
+  const values=readProposal(),id=submissionId,session=sessionGeneration;
+  if(!id)throw Error('Pirmiausia įkelkite prekės nuotrauką.');
+  const cost=approvalCostFields(el('sharedKind').value,el('sharedPurchaseCost').value,el('sharedPurchasedOn').value);
+  const saved=await api('valuation-requests/'+id+'/draft',{...values,...cost,edit_revision:draftRevision});
+  if(!admin||session!==sessionGeneration||id!==submissionId)throw Error('Prisijungimo būsena pasikeitė.');
+  draftRevision=saved.edit_revision;proposalReviewId=saved.review_id||saved.draft?.review_id;proposalDirty=false;proposalConflict=false;
+  activeSearch=null;waitingPhotoDraft=null;el('sharedConflict').hidden=true;el('sharedConflict').replaceChildren();showProposalSources(saved.draft?.sources);return saved;
+}
+async function showProposalConflict(error,id){
+  el('sharedUploadStatus').textContent=error.status===409?'Juodraštį atnaujino atpažinimas arba kitas langas. Jūsų pataisymai ekrane išliko.':error.message;
+  if(error.status!==409||!admin||submissionId!==id)return;
+  proposalConflict=true;updateApprovalState();
+  const session=sessionGeneration,target=el('sharedConflict');
   try{
-    const quote=sharedQuote&&sharedQuote.name===name?sharedQuote:null;
-    const review=quote?{market:quote.market,quick:quote.quick,sources:quote.sources}:null;
-    const saved=await api('valuation-requests/'+id+'/identity',{name,description,review,edit_revision:draftRevision});
-    if(submissionId===id&&g===searchGeneration){
-      draftRevision=saved.edit_revision??draftRevision;
-      if(review){activeSearch=null;evidenceSearchId=saved.review_id||null;}
-      el('sharedUploadStatus').textContent=review?'Privatus juodraštis su patikrintomis kainomis išsaugotas. Į sandėlį neįrašytas.':'Privatus juodraštis išsaugotas.';
-    }
-    await refreshRequests();
-  }catch(e){if(submissionId===id)el('sharedUploadStatus').textContent=e.message}
-  finally{b.disabled=false}
+    const {requests}=await api('valuation-requests?focus='+encodeURIComponent(id));
+    if(!admin||session!==sessionGeneration||submissionId!==id)return;
+    const latest=requests.find(job=>job.id===id);if(!latest)return;
+    target.replaceChildren();target.hidden=false;
+    const p=document.createElement('p');p.textContent=['completed','rejected'].includes(latest.status)?(latest.status==='completed'?'Ši prekė jau įrašyta į sandėlį.':'Šis juodraštis atmestas.'):'Naujausia išsaugota versija: '+((latest.draft||latest.identity)?.name||'atpažįstama prekė')+(Number.isFinite(latest.draft?.market)?' · rinkos '+euro(latest.draft.market)+' · greito pardavimo '+euro(latest.draft.quick):' · kainos dar nenustatytos');target.append(p);
+    if(['completed','rejected'].includes(latest.status)){updateApprovalState();el('sharedCommit').disabled=true;return}
+    const useLatest=document.createElement('button');useLatest.type='button';useLatest.textContent='Atverti išsaugotą versiją';useLatest.className='secondary-button';useLatest.onclick=()=>{if(!commitBusy&&!el('sharedDraftSave').disabled&&submissionId===id)openDraft(latest)};
+    const keep=document.createElement('button');keep.type='button';keep.textContent='Išsaugoti mano pataisymus';keep.id='sharedKeepEdits';
+    keep.onclick=async()=>{
+      if(!admin||commitBusy||el('sharedDraftSave').disabled||submissionId!==id||session!==sessionGeneration)return;
+      draftRevision=latest.edit_revision;proposalReviewId=null;proposalDirty=true;lockProposal(true);keep.disabled=true;
+      try{await saveProposal();el('sharedUploadStatus').textContent='Jūsų pataisymai išsaugoti. Peržiūrėkite ir patvirtinkite į sandėlį.';await refreshRequests()}
+      catch(e){if(admin&&session===sessionGeneration&&submissionId===id)await showProposalConflict(e,id)}
+      finally{lockProposal(false);keep.disabled=false}
+    };target.append(useLatest,keep);
+  }catch(e){if(admin&&session===sessionGeneration&&submissionId===id)el('sharedUploadStatus').textContent+=' Naujausios versijos nepavyko įkelti; bandykite išsaugoti dar kartą.'}
+}
+el('sharedDraftSave').onclick=async()=>{
+  if(!admin||!submissionId||commitBusy||el('sharedDraftSave').disabled)return;
+  const id=submissionId,generation=sessionGeneration;lockProposal(true);
+  try{await saveProposal();el('sharedUploadStatus').textContent='Juodraštis išsaugotas. Į sandėlį dar neįrašytas.';await refreshRequests()}
+  catch(e){if(admin&&generation===sessionGeneration&&submissionId===id)await showProposalConflict(e,id)}
+  finally{lockProposal(false)}
+};
+el('sharedRecognize').onclick=async()=>{
+  if(!admin||!submissionId||commitBusy||el('sharedRecognize').disabled)return;
+  if(proposalDirty&&!confirm('Pakartotinio atpažinimo rezultatas pakeis šio juodraščio pataisymus. Tęsti?'))return;
+  const id=submissionId,generation=sessionGeneration;lockProposal(true);
+  try{
+    const result=await api('valuation-requests/'+id+'/recognize',{edit_revision:draftRevision});
+    if(!admin||generation!==sessionGeneration||id!==submissionId)return;
+    draftRevision=result.edit_revision??draftRevision;clearQuote();proposalReviewId=null;proposalDirty=false;
+    waitingPhotoDraft={id,g:searchGeneration,name:el('sharedName').value,description:el('sharedDescription').value};
+    el('sharedUploadStatus').textContent='Atpažinimas užregistruotas. Rezultatas čia pasirodys automatiškai.';
+    pendingRequestIds.add(id);
+  }catch(e){if(admin&&generation===sessionGeneration&&id===submissionId)el('sharedUploadStatus').textContent=e.message}
+  finally{lockProposal(false);if(admin)void refreshRequests()}
 };
 el('sharedFind').onclick=async()=>{
   const name=el('sharedName').value.trim(),photo=el('sharedUploadStatus').dataset.photo,b=el('sharedFind');
@@ -568,7 +658,7 @@ el('sharedFind').onclick=async()=>{
     const id=submissionId;
     const d=await api('valuation-requests/'+id+'/search',{name,description:el('sharedDescription').value.trim(),async:true,edit_revision:draftRevision});
     if(!current()||submissionId!==id)return;
-    draftRevision=d.edit_revision??draftRevision;
+    draftRevision=d.edit_revision??draftRevision;proposalReviewId=null;proposalDirty=true;
     activeSearch={id,searchId:d.search_id,name,g,session:generation};
     el('sharedEvidence').textContent='Paieška užregistruota. Rezultatai automatiškai pasirodys čia.';
   }catch(e){if(current())showComparableEvidence(name,[],current,'Automatinė paieška nepavyko. Galite pridėti originalius skelbimus.')}
@@ -586,26 +676,18 @@ function approvalCostFields(kind,value,date){
   return {kind,purchase_cost:(cents/100).toFixed(2),purchased_on:date};
 }
 el('sharedCommit').onclick=async()=>{
-  const q=sharedQuote,description=el('sharedDescription').value.trim(),photo=el('sharedUploadStatus').dataset.photo;
-  if(!q||!description||!photo||commitBusy||el('sharedDraftSave').disabled||q.name!==el('sharedName').value.trim())return;
-  let cost;
-  try{cost=approvalCostFields(el('sharedKind').value,el('sharedPurchaseCost').value,el('sharedPurchasedOn').value)}catch(e){el('sharedUploadStatus').textContent=e.message;return}
-  const b=el('sharedCommit');
-  commitBusy=true;b.disabled=true;
-  for(const id of ['sharedPhoto','sharedName','sharedDescription','sharedKind','sharedPurchaseCost','sharedPurchasedOn','sharedUpload','sharedFind','sharedDraftSave','sharedLogout'])el(id).disabled=true;
+  if(!admin||!submissionId||commitBusy||el('sharedDraftSave').disabled||el('sharedCommit').disabled)return;
+  const id=submissionId,generation=sessionGeneration;let values,cost;
+  try{values=readProposal(true);cost=approvalCostFields(el('sharedKind').value,el('sharedPurchaseCost').value,el('sharedPurchasedOn').value)}catch(e){el('sharedUploadStatus').textContent=e.message;return}
+  commitBusy=true;lockProposal(true);el('sharedUploadStatus').textContent='Prekė įrašoma į sandėlį…';
   try{
-    submissionId??=crypto.randomUUID();
-    await api('items',{...q,...cost,description,photo,photos:[...sharedPhotos],request_id:submissionId,search_id:evidenceSearchId,edit_revision:draftRevision});
-    resetUpload();
-    el('sharedPhoto').value='';
-    el('sharedUploadStatus').textContent='Prekė įrašyta į bendrą sandėlį.';
-    await refresh();
-  }catch(e){el('sharedUploadStatus').textContent=e.message}
-  finally{
-    commitBusy=false;
-    for(const id of ['sharedPhoto','sharedName','sharedDescription','sharedKind','sharedPurchaseCost','sharedPurchasedOn','sharedUpload','sharedFind','sharedDraftSave','sharedLogout'])el(id).disabled=false;
-    b.disabled=!sharedQuote;
-  }
+    if(proposalDirty||!proposalReviewId)await saveProposal();
+    await api('valuation-requests/'+id+'/approve',{...values,...cost,review_id:proposalReviewId,edit_revision:draftRevision});
+    if(!admin||generation!==sessionGeneration||id!==submissionId)return;
+    resetUpload();el('sharedPhoto').value='';
+    await refresh();showAdminPage('stock');msg('Prekė patvirtinta ir įrašyta į sandėlį.');
+  }catch(e){if(admin&&generation===sessionGeneration&&id===submissionId)await showProposalConflict(e,id)}
+  finally{commitBusy=false;lockProposal(false)}
 };
 
 const financeLabels={purchase:'Pirkimas',sale:'Pardavimas',transport:'Transporto pajamos',fuel:'Kuras',repair:'Remontas',other_expense:'Kitos išlaidos',other_income:'Kitos pajamos',item_cost:'Prekės išlaidos'};
@@ -625,10 +707,42 @@ function applyStockFilter(){const list=el('sharedList');let count=0;for(const ca
 function clearSettings(){settingsGeneration++;settingsRevision=null;el('settingsForm').reset();el('websiteReadiness').replaceChildren();el('settingsSave').disabled=true;el('settingsStatus').textContent='';el('buyBudget').textContent='Vidinis supirkimo biudžetas: 1 000 € (numatytasis).'}
 function displaySettings(data){settingsRevision=data.revision;el('settingsName').value=data.name;el('settingsPhone').value=data.phone;el('settingsEmail').value=data.email||'';el('settingsOperator').value=data.operator_name||'';el('settingsTerritory').value=data.territory;el('settingsTransportDetails').value=data.transport_details||'';el('settingsBudget').value=(data.purchase_budget_cents/100).toFixed(2);el('settingsBuy').checked=data.services.buy;el('settingsTransport').checked=data.services.transport;el('settingsParts').checked=data.services.parts;el('buyBudget').textContent='Vidinis supirkimo biudžetas: '+euro(data.purchase_budget_cents/100);el('settingsSave').disabled=false}
 async function loadSettings(){if(!admin||settingsBusy)return;const g=++settingsGeneration;el('settingsSave').disabled=true;el('settingsStatus').textContent='Kraunama…';try{const data=await api('settings');if(admin&&g===settingsGeneration){displaySettings(data);el('settingsStatus').textContent='Nustatymai įkelti.';void loadWebsiteReadiness()}}catch(e){if(admin&&g===settingsGeneration)el('settingsStatus').textContent=e.message}}
-function showAdminPage(name){if(!admin)return;for(const pane of document.querySelectorAll('[data-admin-panel]'))pane.hidden=pane.dataset.adminPanel!==name;for(const b of document.querySelectorAll('#adminMenu button')){if(b.dataset.adminPage===name)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')}if(name==='stock')applyStockFilter();if(name==='finance')el('financePanel').open=true;if(name==='settings'||name==='buy'||name==='transport')void loadSettings();if(name==='clients')void loadCustomers()}
+function showAdminPage(name){if(!admin)return;for(const pane of document.querySelectorAll('[data-admin-panel]'))pane.hidden=pane.dataset.adminPanel!==name;for(const b of document.querySelectorAll('#adminMenu button')){if(b.dataset.adminPage===name)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')}if(name==='stock')applyStockFilter();if(name==='finance')el('financePanel').open=true;if(name==='settings'||name==='buy'||name==='transport')void loadSettings();if(name==='clients')void loadCustomers();if(name==='valuation'||name==='settings')void loadRecognitionConfig()}
 for(const b of document.querySelectorAll('[data-admin-page]'))b.onclick=()=>showAdminPage(b.dataset.adminPage);for(const b of document.querySelectorAll('[data-admin-go]'))b.onclick=()=>showAdminPage(b.dataset.adminGo);
 el('stockKind').onchange=applyStockFilter;el('stockStatus').onchange=applyStockFilter;
 el('settingsForm').onsubmit=async e=>{e.preventDefault();if(!admin||settingsRevision===null||settingsBusy)return;const budget=el('settingsBudget').value.trim().replace(',','.');if(!/^\d+(?:\.\d{1,2})?$/.test(budget)){el('settingsStatus').textContent='Įveskite tinkamą biudžetą.';return}const g=sessionGeneration;settingsBusy=true;el('settingsSave').disabled=true;try{const data=await api('settings',{name:el('settingsName').value,phone:el('settingsPhone').value.replace(/[\s()-]/g,''),email:el('settingsEmail').value.trim(),operator_name:el('settingsOperator').value.trim(),territory:el('settingsTerritory').value,transport_details:el('settingsTransportDetails').value,purchase_budget:budget,services:{buy:el('settingsBuy').checked,transport:el('settingsTransport').checked,parts:el('settingsParts').checked},revision:settingsRevision});if(admin&&g===sessionGeneration){displaySettings(data);el('settingsStatus').textContent='Nustatymai išsaugoti.';void loadWebsiteReadiness()}}catch(e){if(admin&&g===sessionGeneration)el('settingsStatus').textContent=e.message}finally{settingsBusy=false;el('settingsSave').disabled=!admin||settingsRevision===null}};
+
+let recognitionGeneration=0,recognitionBusy=false,recognitionConfigured=false;
+function clearRecognitionConfig(){recognitionGeneration++;recognitionConfigured=false;el('recognitionForm').reset();el('recognitionSetupStatus').textContent='';el('recognitionBanner').textContent='';el('recognitionDisconnect').hidden=true;el('recognitionOpenSettings').hidden=true}
+function displayRecognitionConfig(config){
+  recognitionConfigured=!!config.configured;
+  const status=recognitionConfigured?'Atpažinimas prijungtas. Šiandien naudota '+(config.attempts_today||0)+' iš '+(config.daily_attempt_limit||60)+' svetainės bandymų.':'Automatinis atpažinimas dar neprijungtas. Nuotraukos išsaugomos, o juodraštį galite užpildyti patys.';
+  el('recognitionSetupStatus').textContent=status+(config.notice?' '+config.notice:'');el('recognitionBanner').textContent=el('recognitionSetupStatus').textContent;
+  el('recognitionOpenSettings').hidden=recognitionConfigured;el('recognitionDisconnect').hidden=!recognitionConfigured||!!config.managed_by_host;
+  el('recognitionSetupDetails').open=!recognitionConfigured;
+}
+async function loadRecognitionConfig(){
+  if(!admin||recognitionBusy)return;const generation=++recognitionGeneration,session=sessionGeneration;
+  try{const config=await api('recognition/config');if(admin&&session===sessionGeneration&&generation===recognitionGeneration)displayRecognitionConfig(config)}
+  catch(e){if(admin&&session===sessionGeneration&&generation===recognitionGeneration){el('recognitionBanner').textContent='Nepavyko patikrinti atpažinimo prijungimo. '+e.message;el('recognitionSetupStatus').textContent=el('recognitionBanner').textContent}}
+}
+el('recognitionOpenSettings').onclick=()=>{showAdminPage('settings');el('recognitionSetup').scrollIntoView({block:'start',behavior:'smooth'})};
+el('recognitionForm').onsubmit=async e=>{
+  e.preventDefault();if(!admin||recognitionBusy)return;
+  const generation=sessionGeneration;recognitionBusy=true;el('recognitionSave').disabled=true;el('recognitionSetupStatus').textContent='Tikrinamas ryšys su „Cloudflare“…';
+  try{
+    const config=await api('recognition/config',{account_id:el('recognitionAccount').value.trim(),api_token:el('recognitionToken').value.trim(),free_plan_confirmed:el('recognitionFree').checked});
+    if(!admin||generation!==sessionGeneration)return;displayRecognitionConfig(config);el('recognitionForm').reset();el('recognitionSetupStatus').textContent='Atpažinimas prijungtas. Atverkite išsaugotą nuotrauką ir paspauskite „Pakartoti atpažinimą“.';
+  }catch(e){if(admin&&generation===sessionGeneration)el('recognitionSetupStatus').textContent=e.message}
+  finally{el('recognitionToken').value='';recognitionBusy=false;el('recognitionSave').disabled=false}
+};
+el('recognitionDisconnect').onclick=async()=>{
+  if(!admin||recognitionBusy||!confirm('Atjungti nuotraukų atpažinimą? Išsaugoti juodraščiai ir sandėlis liks.'))return;
+  const generation=sessionGeneration;recognitionBusy=true;el('recognitionDisconnect').disabled=true;
+  try{const config=await api('recognition/config',{action:'disconnect'});if(admin&&generation===sessionGeneration)displayRecognitionConfig(config)}
+  catch(e){if(admin&&generation===sessionGeneration)el('recognitionSetupStatus').textContent=e.message}
+  finally{recognitionBusy=false;el('recognitionDisconnect').disabled=false}
+};
 
 async function loadWebsiteReadiness(){
  if(!admin)return;const generation=sessionGeneration,target=el('websiteReadiness');
@@ -651,6 +765,8 @@ function customerCard(item){
  card.append(customerText('span',customerStatusNames[item.status]||item.status,'customer-badge '+item.status),customerText('span',item.mode==='public'?'Iš svetainės':'Privatus įrašas','customer-badge'));
  card.append(customerText('h4',item.vehicle||customerServiceNames[item.service]||'Užklausa'),customerText('p',customerServiceNames[item.service]+' · '+(item.place||'')),customerText('p',item.name));
  if(item.notes)card.append(customerText('p',item.notes,'notes'));
+ const photos=(item.photos||[]).filter(path=>typeof path==='string'&&/^\/api\/image\/[a-f0-9]{64}$/.test(path));
+ if(photos.length){const gallery=document.createElement('div');gallery.className='customer-photos';for(const [index,path] of photos.entries()){const link=document.createElement('a'),img=document.createElement('img');link.href=path;link.target='_blank';link.rel='noopener noreferrer';img.src=path;img.alt='Kliento nuotrauka '+(index+1);img.loading='lazy';link.append(img);gallery.append(link)}card.append(gallery)}
  card.append(customerText('p',item.reference+' · '+customerDate(item.created_at),'meta'));
  const actions=document.createElement('div');actions.className='customer-actions';
  if(/^\+[1-9][0-9]{6,14}$/.test(item.phone||'')){const a=customerText('a',item.phone);a.href='tel:'+item.phone;actions.append(a)}
