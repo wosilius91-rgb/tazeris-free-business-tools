@@ -247,6 +247,7 @@ async function run(){
   check(shown('buy'),'History navigation');
   result.textContent='PASS '+checks+' browser assertions';
  }catch(e){result.textContent='FAIL '+checks+' '+e.message;console.error(e)}
+ finally{await fetch('/test-result',{method:'POST',body:result.textContent})}
 }
 frame.addEventListener('load',run);
 </script>"""
@@ -281,6 +282,7 @@ frame.addEventListener('load',async()=>{
   check(w.__errors.length===0,'No public-mode errors');
   result.textContent='PASS '+checks+' browser assertions';
  }catch(e){result.textContent='FAIL '+checks+' '+e.message;console.error(e)}
+ finally{await fetch('/test-result',{method:'POST',body:result.textContent})}
 });
 </script>"""
 
@@ -388,12 +390,13 @@ frame.addEventListener('load',async()=>{
   check(w.__writes.length===0&&w.__unexpected===0&&w.__errors.length===0,'Sharing performed no external requests, inquiry writes or JS errors');
   result.textContent='PASS '+checks+' browser assertions';
  }catch(e){result.textContent='FAIL '+checks+' '+e.message;console.error(e)}
+ finally{await fetch('/test-result',{method:'POST',body:result.textContent})}
 });
 </script>"""
 
 
 @contextmanager
-def fixture_server():
+def fixture_server(report=None):
     source = (ROOT / "auto_parts_preview.html").read_text(encoding="utf-8")
     page = source.replace("<script>", MOCK + "<script>", 1).encode()
     png = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAGUlEQVR4nGOMSilmIAUwkaR6VMOohiGlAQDX0gFREIN0cwAAAABJRU5ErkJggg==")
@@ -402,6 +405,19 @@ def fixture_server():
     class Handler(http.server.BaseHTTPRequestHandler):
         def log_message(self, *args):
             pass
+
+        def do_POST(self):
+            if self.path != "/test-result" or report is None:
+                self.send_error(404)
+                return
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 0 < length <= 8192:
+                self.send_error(400)
+                return
+            report["result"] = self.rfile.read(length).decode("utf-8", "replace")
+            self.send_response(204)
+            self.end_headers()
+            report["event"].set()
 
         def do_GET(self):
             if self.path == "/test":
@@ -433,6 +449,7 @@ def fixture_server():
     finally:
         server.shutdown()
         server.server_close()
+        thread.join(timeout=3)
 
 
 class WebsiteTests(unittest.TestCase):
@@ -455,35 +472,45 @@ class WebsiteTests(unittest.TestCase):
                 run = subprocess.run([NODE, "--check", str(path)], capture_output=True, text=True, timeout=10)
                 self.assertEqual(run.returncode, 0, run.stderr)
 
-    def run_browser(self, url, minimum_checks):
-        with tempfile.TemporaryDirectory() as profile:
-            run = subprocess.run([
+    def run_browser(self, path, minimum_checks):
+        # Image decoding, canvas encoding and FileReader use real browser I/O.
+        # A virtual-time budget can exhaust the unchanged 3-second JS polling
+        # deadline before those operations get CPU time. Keep real timers and
+        # receive the complete result from the isolated parent page instead.
+        report = {"event": threading.Event()}
+        with fixture_server(report) as base, tempfile.TemporaryDirectory() as profile, tempfile.TemporaryFile() as logs:
+            browser = subprocess.Popen([
                 CHROME, "--headless=new", "--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu",
                 "--no-first-run", "--disable-background-networking", f"--user-data-dir={profile}",
-                "--window-size=1600,1000", "--virtual-time-budget=18000", "--dump-dom", url,
-            ], capture_output=True, text=True, timeout=45)
-            self.assertEqual(run.returncode, 0, run.stderr[-2000:])
-            match = re.search(r'<div id="result">([^<]+)</div>', run.stdout)
-            self.assertIsNotNone(match, run.stdout[:1000])
-            result = match.group(1)
+                "--window-size=1600,1000", base + path,
+            ], stdout=logs, stderr=logs)
+            try:
+                finished = report["event"].wait(45)
+            finally:
+                browser.terminate()
+                try:
+                    browser.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    browser.kill()
+                    browser.wait(timeout=5)
+            logs.seek(0)
+            self.assertTrue(finished, logs.read()[-4000:].decode("utf-8", "replace"))
+            result = report["result"]
             self.assertRegex(result, r"^PASS \d+ browser assertions$", result)
             self.assertGreaterEqual(int(result.split()[1]), minimum_checks)
             print(result, flush=True)
 
     @unittest.skipUnless(CHROME, "Chromium unavailable")
     def test_customer_website_in_browser(self):
-        with fixture_server() as base:
-            self.run_browser(base + "/test", 120)
+        self.run_browser("/test", 120)
 
     @unittest.skipUnless(CHROME, "Chromium unavailable")
     def test_contact_and_service_modes(self):
-        with fixture_server() as base:
-            self.run_browser(base + "/test-configured", 10)
+        self.run_browser("/test-configured", 10)
 
     @unittest.skipUnless(CHROME, "Chromium unavailable")
     def test_product_links_and_sharing(self):
-        with fixture_server() as base:
-            self.run_browser(base + "/test-item-links", 50)
+        self.run_browser("/test-item-links", 50)
 
     @unittest.skipUnless(CHROME and os.getenv("AUTOVALTA_SCREENSHOT_DIR"), "Screenshots requested separately")
     def test_capture_fixture_screenshots(self):

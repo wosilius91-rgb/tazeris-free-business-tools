@@ -38,12 +38,6 @@ def snippet_prices(text):
   except InvalidOperation:continue
  return values
 
-def lithuanian_listing_url(url):
- try:
-  p=urlparse(url)
-  return p.scheme=='https' and bool(p.hostname and p.hostname.lower().endswith('.lt')) and not p.username and not p.password and p.port in (None,443) and p.path not in ('','/')
- except (ValueError,TypeError):return False
-
 def listing_key(url):
  # Keep search deduplication identical to the administrator evidence validator.
  from auto_parts_domain import comparable_listing_key
@@ -345,16 +339,41 @@ def summarize_listings(groups):
  for item in groups.values():
   vals=item['values'];base=dict(url=item['url'],title=item['title'],verified=False)
   if len(vals)==1 and item['title_values']==vals:
-   prices.append(dict(base,price=next(iter(vals)),source='search_snippet'))
+   prices.append(dict(base,price=next(iter(vals)),currency='EUR',source='search_snippet'))
   elif len(candidates)<40:candidates.append(dict(base,price=None,source='search_candidate',conflicting_prices=len(vals)>1))
  prices.sort(key=lambda x:x['price'])
  return prices,candidates
+
+def global_search_query(q):
+ # Translate only known generic part/position words. Brand, model, and OEM
+ # identifiers are preserved; foreign titles still have to match those.
+ value=search_text(q)
+ translations=(
+  (r'\bvaldymo\s+pult\w*\b','control head'),
+  (r'\bvaldymo\s+blok\w*\b','control unit'),
+  (r'\b(?:radij\w*|magnetol\w*|racij\w*|stotel\w*)\b','radio'),
+  (r'\b(?:zibint\w*|far[aoeuy]\w*|lemp\w*)\b','headlight'),
+  (r'\b(?:zarn\w*|slang\w*)\b','hose'),
+  (r'\b(?:bamper\w*|bufer\w*)\b','bumper'),
+  (r'\bveidrod\w*\b','mirror'), (r'\bkapot\w*\b','hood'),
+  (r'\bsparn\w*\b','fender'), (r'\bpurkstuk\w*\b','injector'),
+  (r'\bamortizator\w*\b','shock absorber'), (r'\bratlank\w*\b','rim'),
+  (r'\bpadang\w*\b','tyre'), (r'\bsiurbl\w*\b','pump'),
+  (r'\bpriekin\w*\b','front'), (r'\bgalin\w*\b','rear'),
+  (r'\bkair\w*\b','left'), (r'\bdesin\w*\b','right'),
+  (r'\bvirsutin\w*\b','upper'), (r'\bapatin\w*\b','lower'),
+  (r'\bnaudot\w*\b','used'), (r'\bnauj\w*\b','new'),
+ )
+ for pattern,replacement in translations:value=re.sub(pattern,replacement,value)
+ return value
 
 def price_results(q):
  out=[];candidates=[];groups={};unsuitable_keys=set()
  # Reject obviously unrelated search hits; snippets remain unverified evidence.
  try:
   if q:
+   from auto_parts_domain import safe_source_url
+   global_query=global_search_query(q)
    results=[]; failures=[]
    def lookup(request):
     query,region=request
@@ -362,10 +381,13 @@ def price_results(q):
     except Exception as e:
      failures.append(type(e).__name__);return []
    with ThreadPoolExecutor(max_workers=4) as pool:
-    for batch in pool.map(lookup,[(q+' naudota detalė kaina €','lt-lt'),(q+' naudotos autodetalės parduoda €','lt-lt'),(q+' site:rrr.lt','lt-lt'),(q+' site:skelbiu.lt','lt-lt')]):results.extend(batch)
+    requests=[(q+' kaina naudotas','lt-lt'),(q+' used price','wt-wt'),
+              (global_query+' used for sale','wt-wt'),(global_query+' site:ebay.com','wt-wt')]
+    for batch in pool.map(lookup,requests):results.extend(batch)
    for x in results:
     url=x.get('href','');title=x.get('title','');body=x.get('body','')
-    if not lithuanian_listing_url(url):continue
+    try:url=safe_source_url(url)
+    except (ValueError,TypeError):continue
     key=listing_key(url)
     if key is None:continue
     # Conflicting titles for a canonical listing may represent stale results.
@@ -374,13 +396,13 @@ def price_results(q):
     # condition from unrelated recommendations in the snippet body.
     if unsuitable_comparison(title):
      unsuitable_keys.add(key);continue
-    if not matching_listing(q,title,body,url):continue
+    if not matching_listing(q,title,body,url) and not matching_listing(global_query,title,body,url):continue
     accumulate_listing(groups,key,url,title,body)
   for key in unsuitable_keys:groups.pop(key,None)
   out,candidates=summarize_listings(groups)
   if q and not results and failures:
    return 503,{'error':'Paieškos šaltiniai laikinai nepasiekiami','prices':[],'candidates':[]}
-  return 200,{'prices':out,'candidates':candidates,'verification':'unverified_search_snippets','notice':'Kainos rastos Lietuvos svetainių paieškos ištraukose; originalūs skelbimai nepatikrinti. Nevertinti kaip patvirtintų rinkos kainų.'}
+  return 200,{'prices':out,'candidates':candidates,'verification':'unverified_search_snippets','notice':'Pasiūlymai rasti pasaulio svetainių paieškos ištraukose; originalūs skelbimai nepatikrinti. Rodomos tik ištraukose aiškiai EUR nurodytos sumos, kitų valiutų kainos neperskaičiuojamos. Tai nėra patvirtintos rinkos kainos.'}
  except Exception:return 503,{'error':'Paieška laikinai nepasiekiama','prices':[],'candidates':[]}
 
 # Wake immediately on a submitted request; recover expired claims after restart.

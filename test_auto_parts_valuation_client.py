@@ -31,7 +31,7 @@ class ValuationClientTests(unittest.TestCase):
             run=subprocess.run([NODE,"--check"],input=script,capture_output=True,text=True,timeout=10)
             self.assertEqual(run.returncode,0,run.stderr)
         snippets=[]
-        for name in ("canApplyPhotoResult","comparableKey","approvalCostFields"):
+        for name in ("canApplyPhotoResult","safeSourceUrl","comparableKey","approvalCostFields"):
             m=re.search(r"^function "+name+r"\(.*?^\}",html,re.M|re.S)
             self.assertIsNotNone(m)
             snippets.append(m.group())
@@ -56,6 +56,11 @@ assert.equal(canApplyPhotoResult(waiting,{...ready,id:'b'},current),false);
 assert.equal(comparableKey('https://autoplius.lt/skelbimai/bmw-123.html'),comparableKey('https://m.autoplius.lt/skelbimai/bmw-123.html?utm_source=x'));
 assert.throws(()=>comparableKey('https://autoplius.lt/skelbimai/naudoti-automobiliai'));
 assert.equal(comparableKey('https://rrr.lt/autodalis/abc123-radio'),comparableKey('https://rrr.lt/en/used-part/ABC123-radio-cd'));
+assert.equal(comparableKey('https://www.example.co.uk/products/radio?utm_source=x'),comparableKey('https://example.co.uk/products/radio'));
+assert.equal(comparableKey('https://www.ebay.com/itm/123456789012'),comparableKey('https://www.ebay.de/itm/sepura/123456789012?lang=de'));
+assert.equal(comparableKey('https://example.com/product?id=12&lang=lt'),comparableKey('https://example.com/product?id=12&lang=en'));
+assert.notEqual(comparableKey('https://example.com/product?id=12'),comparableKey('https://example.com/product?id=13'));
+for(const url of ['javascript:alert(1)','http://example.com/item','https://127.0.0.1/item','https://localhost/item','https://foo.local/item','https://example.com/','https://user:pass@example.com/item','https://example.com/search/item','https://example.com/product?url=https://other.com/item','https://example.com/a%5Cb','https://www.ebay.com/sch/sepura'])assert.throws(()=>comparableKey(url));
 """
         run=subprocess.run([NODE,"-"],input="\n".join(snippets)+"\n"+checks,capture_output=True,text=True,timeout=10)
         self.assertEqual(run.returncode,0,run.stderr)

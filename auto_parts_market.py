@@ -18,7 +18,7 @@ import ssl
 import time
 import unicodedata
 from threading import Lock
-from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
+from urllib.parse import urljoin, urlsplit, urlunsplit
 from xml.etree import ElementTree
 
 
@@ -29,8 +29,6 @@ _POOL = ThreadPoolExecutor(max_workers=4, thread_name_prefix="autovalta-market")
 ECB_URL = "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml"
 _FX_LOCK = Lock()
 _FX_CACHE = None
-_TRACKING = {"fbclid", "gclid", "msclkid"}
-_REDIRECT_KEYS = {"url", "redirect", "redirect_url", "target", "next", "dest", "destination"}
 _AVAILABLE = {"instock", "limitedavailability", "onlineonly", "instoreonly"}
 _CONDITIONS = {"usedcondition": "used", "newcondition": "new", "refurbishedcondition": "refurbished"}
 _CONTROL_HEAD = r"\b(?:valdymo\s+pult\w*|control\s+(?:head|panel|console)\w*|colour\s+console|color\s+console|bedienteil\w*|bedieningspaneel\w*|bedieningsunit\w*|cabezal\s+(?:de\s+)?control)\b"
@@ -51,7 +49,7 @@ _GENERIC_WORDS = frozenset("""
     automobiliu autodetale detale dalis parduodamas parduodama kaina kainos
     radijo radijas rysio stotele stotis radio transceiver terminal terminalas
     tetra cb am fm uhf vhf dab valdymo pultas control head panel console
-    colour color display colourdisplay farbdisplay bedienteil bedieningspaneel bedieningsunit cabezal
+    colour color display colourdisplay farbdisplay spalvotas spalvota spalvotu bedienteil bedieningspaneel bedieningsunit cabezal
     zarna zarnos hose vamzdis vamzdelis pipe tube ausinimo cooling radiator
     zibintas zibintai lempa lempute sviesa headlight taillight headlamp lamp light
     priekinis priekinio priekine galinis galinio galine kairys kairysis kaire
@@ -83,38 +81,13 @@ def _unsuitable(value):
 
 def _url(value):
     """Global public DNS names; resolution is separately checked and pinned."""
-    if not isinstance(value, str) or not 1 <= len(value) <= 2048 or re.search(r"[\s\\\x00-\x1f\x7f]", value):
-        raise ValueError("Invalid market URL")
-    p = urlsplit(value)
-    host = (p.hostname or "").lower().encode("idna").decode("ascii")
-    if (p.scheme != "https" or p.username or p.password or p.port not in (None, 443)
-            or len(host) > 253 or not re.fullmatch(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,63}|xn--[a-z0-9-]{2,59})", host)
-            or host.rsplit(".", 1)[-1] in {"localhost", "local", "internal", "invalid", "test", "example", "onion", "lan", "home", "arpa"}):
-        raise ValueError("Unsupported market host")
-    if p.path in ("", "/") or re.search(r"/(?:search|paieska|redirect|proxy|login|prisijungti)(?:[/.]|$)", p.path, re.I):
-        raise ValueError("Not a product page")
-    params = parse_qsl(p.query, keep_blank_values=True)
-    if any(k.casefold() in _REDIRECT_KEYS for k, _ in params):
-        raise ValueError("Redirect parameter")
-    params = [(k, v) for k, v in params if not k.casefold().startswith("utm_") and k.casefold() not in _TRACKING]
-    return urlunsplit(("https", host, p.path, urlencode(params), ""))
+    from auto_parts_domain import safe_source_url
+    return safe_source_url(value)
 
 
 def _key(url):
     from auto_parts_domain import comparable_listing_key
-    url = _url(url)
-    p = urlsplit(url)
-    host = p.hostname.removeprefix("www.")
-    if host.endswith(".lt"):
-        return comparable_listing_key(url)
-    if re.fullmatch(r"ebay\.(?:com|co\.uk|de|fr|it|es|ie|com\.au|ca|at|be|nl|ch)", host):
-        item = re.search(r"/itm/(?:[^/]+/)?(\d{9,15})(?:/|$)", p.path)
-        if item:
-            return ("ebay", item.group(1))
-    # Tracking and display-language query strings never create another offer.
-    identity = {"id", "item", "itemid", "item_id", "product", "productid", "product_id", "pid", "sku", "offer"}
-    query = tuple(sorted((k, v) for k, v in parse_qsl(p.query) if k.lower() in identity))
-    return (host, p.path.rstrip("/"), query)
+    return comparable_listing_key(url)
 
 
 class _PinnedHTTPS(http.client.HTTPSConnection):
@@ -290,7 +263,7 @@ def validated_offer_evidence(source):
                  "source": "product_page", "evidence": source["evidence"], "verified": True,
                  "active": True, "identity_match": "exact", "observed_at": observed.isoformat()}
         original_currency = source.get("original_currency", "EUR")
-        original_cents = _cents(source.get("original_price", source["price"]))
+        original_cents = _cents(source.get("original_price", source["price"]), max_amount=1000000000000)
         if not isinstance(original_currency, str) or not re.fullmatch(r"[A-Z]{3}", original_currency) or original_cents is None:
             return None
         entry.update(original_price=original_cents / 100, original_currency=original_currency)
@@ -394,7 +367,7 @@ def _types(node):
     return {_term(v) for v in (value if isinstance(value, list) else [value])}
 
 
-def _cents(value):
+def _cents(value, *, max_amount=1000000):
     if isinstance(value, bool) or not isinstance(value, (str, float, int, Decimal)):
         return None
     raw = re.sub(r"[ \u00a0\u202f]", "", str(value))
@@ -408,7 +381,7 @@ def _cents(value):
         return None
     try:
         amount = Decimal(raw)
-        if not amount.is_finite() or not 0 < amount <= 1000000:
+        if not amount.is_finite() or not 0 < amount <= max_amount:
             return None
         return int((amount * 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
     except InvalidOperation:
@@ -447,6 +420,66 @@ def _single_exact(identity):
     return model or (named_generation and identity.get("kind") != "car")
 
 
+def _code_in_text(code, text):
+    compact = re.sub(r"[^a-z0-9]", "", _norm(code))
+    return bool(compact and re.search(r"(?<![a-z0-9])" + r"[ ._-]*".join(map(re.escape, compact)) + r"(?![a-z0-9])", _norm(text)))
+
+
+def _structured_identity_consistent(product, identity, title):
+    """A seller's internal SKU is not an OEM; explicit model/MPN conflicts are."""
+    model = product.get("model")
+    if isinstance(model, dict):
+        model = model.get("name")
+    if isinstance(model, str):
+        words = _specific_words(model.replace("-", " "))
+        if any(not _code_in_text(word, title) for word in words):
+            return False
+        generations = set(re.findall(r"\b(?:ii|iii|iv|vi|vii|viii|ix|x)\+?(?![a-z0-9])", _norm(model)))
+        title_generations = set(re.findall(r"\b(?:ii|iii|iv|vi|vii|viii|ix|x)\+?(?![a-z0-9])", _norm(title)))
+        if generations and generations != title_generations:
+            return False
+    mpn = product.get("mpn")
+    if isinstance(mpn, str) and mpn.strip():
+        query = identity.get("search_query") or identity.get("name", "")
+        codes = _codes(identity) + _specific_words(query)
+        # A long observed part number can be compared with the manufacturer's
+        # number. A short model such as SCC3 and a separate MPN may both be valid.
+        known = [code for code in codes if len(re.sub(r"[^a-z0-9]", "", _norm(code))) >= 6 and re.search(r"\d", code)]
+        if known and not any(re.sub(r"[^a-z0-9]", "", _norm(code)) == re.sub(r"[^a-z0-9]", "", _norm(mpn)) for code in known):
+            return False
+        # Some manufacturers use the model name plus a Roman generation as MPN.
+        mpn_text = _norm(mpn).replace("-", " ")
+        model_words = _specific_words(mpn_text)
+        generations = set(re.findall(r"\b(?:ii|iii|iv|vi|vii|viii|ix|x)\+?(?![a-z0-9])", mpn_text))
+        if generations and model_words and all(_code_in_text(word, title) for word in model_words):
+            if generations != set(re.findall(r"\b(?:ii|iii|iv|vi|vii|viii|ix|x)\+?(?![a-z0-9])", _norm(title))):
+                return False
+    return True
+
+
+def _extra_included_components(identity, description):
+    """Do not value a bare unit from a bundle hidden only in its description."""
+    query = _norm(identity.get("search_query") or identity.get("name", ""))
+    for clause in re.split(r"[.;\n]|\b(?:but|bet|aber)\b", _norm(description)):
+        # Explicit exclusions do not describe an included component. Remain
+        # conservative for ambiguous mixed clauses rather than invent a price.
+        if re.search(r"\b(?:without|not included|not supplied|sold separately|ohne|nicht enthalten|zonder|sin|sans|nepridedam\w*|neieina)\b", clause):
+            continue
+        included = bool(re.search(r"\b(?:includes?|included|including|comes with|supplied with|komplekte|pridedam\w*|ieina|inklusive|enthalt|incluye|inclus|geleverd met)\b", clause))
+        if not included and re.search(r"\b(?:compatible|works with|requires?|for use with|suderinam\w*|tinka|kompatibel)\b", clause):
+            continue
+        included = included or bool(re.search(r"\b(?:with|met|mit|avec|con)\b", clause))
+        flags = []
+        for pattern in _ACCESSORIES[:-1]:
+            matches = list(re.finditer(pattern, clause))
+            if any(not re.search(r"\b(?:built.in|integrated|internal|integruot\w*|imontuot\w*)\s+(?:\w+\s+){0,2}$", clause[:match.start()]) for match in matches):
+                flags.append(pattern)
+        listed = len(flags) >= 2 and bool(re.search(r",|\b(?:and|ir|en|und|y|et)\b", clause))
+        if (included or listed) and any(not re.search(pattern, query) for pattern in flags):
+            return True
+    return False
+
+
 def _matching(identity, title, url):
     from auto_parts_server import matching_listing
     query = (identity.get("search_query") or identity.get("name", "")).strip()
@@ -456,6 +489,9 @@ def _matching(identity, title, url):
     if not title or _unsuitable(title) or not matching_listing(match_query, match_title, "", url):
         return False
     q, t = _norm(query), _norm(title)
+    bundle = r"\b(?:bundle|kit|set|komplekt\w*|lot|paket)\b"
+    if bool(re.search(bundle, q)) != bool(re.search(bundle, t)):
+        return False
     for year in re.findall(r"\b(?:19|20)\d{2}\b", q):
         if not re.search(r"\b" + year + r"\b", t):
             return False
@@ -463,12 +499,11 @@ def _matching(identity, title, url):
     if packs(q) != packs(t):
         return False
     for code in _codes(identity):
-        compact = re.sub(r"[^a-z0-9]", "", _norm(code))
-        if not compact or not re.search(r"(?<![a-z0-9])" + r"[ ._-]*".join(map(re.escape, compact)) + r"(?![a-z0-9])", t):
+        if not _code_in_text(code, t):
             return False
     # Search URLs and adjacent recommendations must not supply model identity.
     for word in _specific_words(query):
-        if not re.search(r"(?<![a-z0-9])" + re.escape(word) + r"(?![a-z0-9])", t):
+        if not _code_in_text(word, t):
             return False
     for word in set(re.findall(r"\b(?:cb|tetra|uhf|vhf|dab|[ivx]{1,4}|\d+(?:v|w|mhz))\b", q)):
         if word == "tetra" and re.search(_CONTROL_HEAD, q) and re.search(_CONTROL_HEAD, t) and _single_exact(identity):
@@ -526,7 +561,7 @@ def _offer(offer, product, title, now):
         return None
     if re.search(r"\b(?:nuom\w*|rental|rent)\b", _norm(title)):
         return None
-    amount = _cents(offer.get("price"))
+    amount = _cents(offer.get("price"), max_amount=1000000 if currency == "EUR" else 1000000000000)
     if amount is None:
         return None
     stock = offer.get("inventoryLevel")
@@ -545,13 +580,16 @@ def _offer(offer, product, title, now):
     if condition_value and condition_value not in _CONDITIONS:
         return None
     condition = _CONDITIONS.get(condition_value, "unknown")
-    if condition == "unknown":
-        text = _norm(title + " " + str(product.get("description", "")))
-        nearly_new = bool(re.search(r"\b(?:like new|practicamente nuevo|como nuevo|casi nuevo|zo goed als nieuw|wie neu|comme neuf)\b", text))
-        used = nearly_new or bool(re.search(r"\b(?:naudot\w*|used|second.hand|gebraucht\w*|gebruikt\w*|usad[oa]s?|segunda mano|occasion)\b", text))
-        new = not nearly_new and bool(re.search(r"\b(?:naujas|nauja|new|neu|nieuw|nuevo|nueva|neuf|neuve)\b", text))
-        if used != new:
-            condition = "used" if used else "new"
+    text = _norm(title + " " + str(product.get("description", "")))
+    nearly_new = bool(re.search(r"\b(?:like new|practicamente nuevo|como nuevo|casi nuevo|zo goed als nieuw|wie neu|comme neuf)\b", text))
+    never_used = bool(re.search(r"\b(?:never used|not used|unused|unbenutzt|ungebraucht)\b", text))
+    used_text = re.sub(r"\b(?:never used|not used|unused|unbenutzt|ungebraucht)\b", "", text)
+    used = nearly_new or bool(re.search(r"\b(?:naudot\w*|used|second.hand|gebraucht\w*|gebruikt\w*|usad[oa]s?|segunda mano|occasion)\b", used_text))
+    new = not nearly_new and (never_used or bool(re.search(r"\b(?:naujas|nauja|new|neu|nieuw|nuevo|nueva|neuf|neuve)\b", text)))
+    if used and new or condition == "used" and new or condition == "new" and used:
+        return None
+    if condition == "unknown" and used != new:
+        condition = "used" if used else "new"
     return amount, currency, condition
 
 
@@ -579,13 +617,20 @@ def parse_product_page(url, html, identity, *, now=None):
         nodes = [node for doc in page.json for node in _nodes(doc)]
         if any(_types(node) & {"itemlist", "productgroup"} for node in nodes):
             return None
-        products = [node for node in nodes if _types(node) & {"product", "car", "vehicle"}]
+        # A theme and an SEO plugin often repeat the same Product/SKU. Identical
+        # records describe one offer; conflicting records remain ambiguous.
+        products = list({json.dumps(node, sort_keys=True): node for node in nodes
+                         if _types(node) & {"product", "car", "vehicle"}}.values())
         candidates = []
         for product in products:
             title = product.get("name", "")
             if not isinstance(title, str) or not _matching(identity, title, canonical):
                 continue
             if _unsuitable(str(product.get("description", ""))):
+                continue
+            if not _structured_identity_consistent(product, identity, title):
+                continue
+            if _extra_included_components(identity, str(product.get("description", ""))):
                 continue
             links = [product.get("url"), product.get("mainEntityOfPage")]
             linked = False
@@ -687,6 +732,10 @@ def estimate(identity):
     if not _specific(identity):
         result["notice"] = "Tikslus modelis ar detalės kodas nepakankamai aiškus, todėl rinkos kaina nespėjama. Patikslinkite modelį arba įkelkite jo etiketės nuotrauką."
         return result
+    condition = identity.get("condition")
+    if condition not in ("new", "used", "used_unknown"):
+        result["notice"] = "Prekės būklė nepakankamai aiški kainai palyginti. Patvirtinkite, ar prekė nauja, ar naudota; aprašymas išsaugotas."
+        return result
     deadline = time.monotonic() + MAX_SECONDS
     query = query.strip()
     for code in _codes(identity):
@@ -696,7 +745,8 @@ def estimate(identity):
     # The latter can find an English/German original even when the owner uses LT.
     generations = re.findall(r"\b(?:ii|iii|iv|vi|vii|viii|ix)\+?\b", _norm(query))
     model_terms = " ".join(dict.fromkeys(_specific_words(query) + generations + _codes(identity)))
-    queries = [query + " price used", model_terms + " used for sale"]
+    condition_term = "new" if condition == "new" else "used"
+    queries = [query + " price " + condition_term, model_terms + " " + condition_term + " for sale"]
     batches = _run([(_lookup, (q, deadline)) for q in queries], deadline)
     urls, seen = [], set()
     for batch in batches:

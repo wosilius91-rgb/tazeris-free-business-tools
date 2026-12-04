@@ -44,6 +44,37 @@ class InventoryRulesTests(unittest.TestCase):
             with self.subTest(url=url), self.assertRaises(ValueError):
                 comparable_listing_key(url)
 
+    def test_worldwide_evidence_links_and_canonical_identity(self):
+        from auto_parts_domain import comparable_listing_key, safe_source_url
+        first='https://www.ebay.com/itm/Sepura-SCC3/297830153143?mkcid=1'
+        other='https://www.ebay.co.uk/itm/297830153143?utm_source=x'
+        self.assertEqual(comparable_listing_key(first),('ebay','297830153143'))
+        self.assertEqual(comparable_listing_key(first),comparable_listing_key(other))
+        self.assertEqual(comparable_listing_key('https://shop.de/product.php?id=17&lang=de'),
+                         comparable_listing_key('https://www.shop.de/product.php?lang=en&id=17&fbclid=x'))
+        self.assertNotEqual(comparable_listing_key('https://shop.de/product.php?id=17'),
+                            comparable_listing_key('https://shop.de/product.php?id=18'))
+        self.assertEqual(safe_source_url('https://bücher.de/item/1?utm_source=x#photo'),
+                         'https://xn--bcher-kva.de/item/1')
+        sources=[{'url':'https://example.com/item/1','price':80,'currency':'EUR','admin_confirmed':True},
+                 {'url':'https://example.co.uk/item/2','price':120,'currency':'EUR','admin_confirmed':True}]
+        self.assertEqual(validate_valuation(100,80,sources),(10000,8000))
+        sources[1]['currency']='GBP'
+        with self.assertRaisesRegex(ValueError,'eurais'):
+            validate_valuation(100,80,sources)
+
+    def test_worldwide_evidence_rejects_private_or_redirect_and_search_urls(self):
+        from auto_parts_domain import comparable_listing_key
+        for url in ('http://shop.de/item/1','https://shop.de:8443/item/1',
+                    'https://name:password@shop.de/item/1','https://127.0.0.1/item/1',
+                    'https://[::1]/item/1','https://shop.local/item/1','https://shop.internal/item/1',
+                    'https://shop.test/item/1','https://shop.de/','https://shop.de/search/one',
+                    'https://shop.de/%73earch/one','https://shop.de/item?url=https://other.com/item',
+                    'https://shop.de/it\\em/1','https://shop.de/it%5cem/1',
+                    'https://ebay.com/sch/i.html?_nkw=SCC3','https://ebay.de/itm/not-an-id'):
+            with self.subTest(url=url),self.assertRaises(ValueError):
+                comparable_listing_key(url)
+
     def test_sold_visibility_one_month(self):
         now = datetime(2026, 11, 22, tzinfo=timezone.utc)
         item = {"status": "sold", "sold_at": (now - timedelta(days=10)).isoformat()}
@@ -182,7 +213,7 @@ class ListingSearchRegressionTests(unittest.TestCase):
             self.assertEqual(listing_key(url), comparable_listing_key(url))
         self.assertEqual(listing_key(urls[0]),listing_key(urls[1]))
         self.assertIsNone(listing_key("https://rrr.lt/autodalis/"))
-        self.assertIsNone(listing_key("https://example.com/item/1"))
+        self.assertEqual(listing_key("https://example.com/item/1"),('example.com','/item/1',()))
 
     def test_model_generation_and_accents(self):
         from auto_parts_server import matching_listing
@@ -369,6 +400,45 @@ class DuplicateSearchSnippetTests(unittest.TestCase):
 
 
 class BodyOnlyPriceTests(unittest.TestCase):
+    def test_worldwide_search_preserves_currency_and_requires_matching_identity(self):
+        from unittest.mock import patch
+        from auto_parts_server import price_results
+        hits=[
+            {'href':'https://shop.de/used/audi-a6-radio','title':'Audi A6 radio 75 EUR','body':''},
+            {'href':'https://shop.com/used/audi-a6-radio','title':'Audi A6 radio $85 USD','body':''},
+            {'href':'https://shop.co.uk/used/audi-a6-radio','title':'Audi A6 radio £70 GBP','body':''},
+            {'href':'https://shop.com/used/bmw-a6-radio','title':'BMW A6 radio 40 EUR','body':'Audi A6'},
+            {'href':'https://127.0.0.1/audi-a6-radio','title':'Audi A6 radio 1 EUR','body':''},
+        ]
+        with patch('auto_parts_server.DDGS') as client:
+            client.return_value.text.return_value=hits
+            status,result=price_results('Audi A6 radijas')
+            requests=client.return_value.text.call_args_list
+        self.assertEqual(status,200)
+        self.assertEqual([(x['price'],x['currency']) for x in result['prices']],[(75,'EUR')])
+        self.assertEqual({x['url'] for x in result['candidates']},
+                         {'https://shop.com/used/audi-a6-radio','https://shop.co.uk/used/audi-a6-radio'})
+        self.assertTrue(all(x['price'] is None for x in result['candidates']))
+        self.assertTrue(all(x['verified'] is False for x in result['prices']+result['candidates']))
+        self.assertEqual(sum(call.kwargs['region']=='wt-wt' for call in requests),3)
+        self.assertTrue(any('audi a6 radio' in call.args[0] for call in requests))
+
+    def test_worldwide_locale_duplicate_is_one_unverified_offer(self):
+        from unittest.mock import patch
+        from auto_parts_server import price_results
+        with patch('auto_parts_server.DDGS') as client:
+            client.return_value.text.return_value=[
+                {'href':'https://www.ebay.com/itm/297830153143','title':'Sepura SCC3 control head 110 EUR'},
+                {'href':'https://www.ebay.de/itm/Sepura-SCC3/297830153143','title':'Sepura SCC3 control head 110 EUR'},
+                {'href':'https://www.ebay.com/sch/i.html?_nkw=SCC3','title':'Sepura SCC3 control head 5 EUR'},
+            ]
+            status,result=price_results('Sepura SCC3 valdymo pultas')
+        self.assertEqual(status,200)
+        self.assertEqual(len(result['prices']),1)
+        self.assertEqual(result['prices'][0]['price'],110)
+        self.assertFalse(result['prices'][0]['verified'])
+        self.assertEqual(result['candidates'],[])
+
     def test_related_body_price_is_never_prefilled(self):
         from unittest.mock import patch
         from auto_parts_server import price_results

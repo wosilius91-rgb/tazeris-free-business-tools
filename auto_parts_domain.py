@@ -50,13 +50,40 @@ def sales_report(items, period, now):
     rows = [i for i in items if i.get("status") == "sold" and i.get("sold_at") and start <= timestamp(i["sold_at"]) <= now]
     return {"count":len(rows), "revenue_cents":sum(i["actual_price_cents"] for i in rows), "start":start.isoformat(), "end":now.isoformat()}
 
+def safe_source_url(url):
+    """Normalize a public HTTPS evidence link without fetching it.
+
+    Network consumers must additionally check DNS and pin every connection;
+    this function is also used for owner-reviewed links, which are not fetched.
+    """
+    from urllib.parse import urlsplit, parse_qsl, urlencode, urlunsplit, unquote
+    import re
+    if not isinstance(url,str) or not 1<=len(url)<=2048 or re.search(r'[\s\\\x00-\x1f\x7f]',url):
+        raise ValueError('Netinkama skelbimo nuoroda')
+    try:
+        parsed=urlsplit(url)
+        host=(parsed.hostname or '').lower().encode('idna').decode('ascii')
+        if (parsed.scheme!='https' or parsed.username or parsed.password or parsed.port not in (None,443)
+                or len(host)>253 or not re.fullmatch(r'(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,63}|xn--[a-z0-9-]{2,59})',host)
+                or host.rsplit('.',1)[-1] in {'localhost','local','internal','invalid','test','example','onion','lan','home','arpa'}):
+            raise ValueError('Reikalinga viešo skelbimo HTTPS nuoroda')
+    except (ValueError,UnicodeError):
+        raise ValueError('Reikalinga viešo skelbimo HTTPS nuoroda') from None
+    path=unquote(parsed.path)
+    if (path in ('','/') or re.search(r'[\\\x00-\x1f\x7f]',path)
+            or re.search(r'/(?:search|paieska|redirect|proxy|login|prisijungti)(?:[/.]|$)',path,re.I)):
+        raise ValueError('Reikalinga konkretaus skelbimo nuoroda')
+    params=parse_qsl(parsed.query,keep_blank_values=True)
+    if any(k.casefold() in {'url','redirect','redirect_url','target','next','dest','destination'} for k,_ in params):
+        raise ValueError('Nukreipimo nuoroda netinka kaip kainos šaltinis')
+    params=[(k,v) for k,v in params if not k.casefold().startswith('utm_') and k.casefold() not in {'fbclid','gclid','msclkid'}]
+    return urlunsplit(('https',host,parsed.path,urlencode(params),''))
+
 def comparable_listing_key(url):
     from urllib.parse import urlsplit, parse_qsl
     import re
-    parsed=urlsplit(url)
+    parsed=urlsplit(safe_source_url(url))
     host=(parsed.hostname or '').lower().removeprefix('www.')
-    if parsed.scheme!='https' or not host.endswith('.lt') or parsed.username or parsed.password or parsed.port not in (None,443) or parsed.path in ('','/'):
-        raise ValueError('Reikalinga originalaus Lietuvos skelbimo HTTPS nuoroda')
     if host=='rrr.lt':
         match=re.fullmatch(r'/(?:autodalis|en/used-part)/([a-z0-9]+)(?:-[^/]+)?/?',parsed.path,re.I)
         if not match: raise ValueError('Reikalinga konkreti RRR detalės nuoroda')
@@ -69,7 +96,13 @@ def comparable_listing_key(url):
         match=re.fullmatch(r'/skelbimai/[^/]+-(\d+)\.html/?',parsed.path,re.I)
         if not match: raise ValueError('Reikalinga konkreti Skelbiu.lt skelbimo nuoroda')
         return (host,match.group(1))
-    query=tuple(sorted((k,v) for k,v in parse_qsl(parsed.query,keep_blank_values=True) if not k.lower().startswith('utm_') and k.lower() not in {'fbclid','gclid'}))
+    if re.fullmatch(r'ebay\.(?:com|co\.uk|de|fr|it|es|ie|com\.au|ca|at|be|nl|ch)',host):
+        match=re.fullmatch(r'/itm/(?:[^/]+/)?(\d{9,15})/?',parsed.path)
+        if not match: raise ValueError('Reikalinga konkretaus eBay skelbimo nuoroda')
+        return ('ebay',match.group(1))
+    # Display language and tracking do not create an independent offer.
+    identity={'id','item','itemid','item_id','product','productid','product_id','pid','sku','offer'}
+    query=tuple(sorted((k.lower(),v) for k,v in parse_qsl(parsed.query,keep_blank_values=True) if k.lower() in identity))
     return (host,parsed.path.rstrip('/'),query)
 
 def validate_valuation(market, quick, sources):
@@ -85,6 +118,8 @@ def validate_valuation(market, quick, sources):
             raise ValueError("Netinkamas kainos šaltinis")
         if source.get("admin_confirmed") is not True:
             raise ValueError("Skelbimas nepatikrintas administratoriaus")
+        if source.get("currency", "EUR") != "EUR":
+            raise ValueError("Patvirtinamą kainą įveskite eurais; kitos valiutos suma nėra EUR kaina")
         url = source["url"]
         if len(url) > 2048 or any(ord(ch) < 32 for ch in url):
             raise ValueError("Netinkamas šaltinio adresas")

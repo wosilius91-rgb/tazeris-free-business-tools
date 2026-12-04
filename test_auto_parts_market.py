@@ -92,6 +92,70 @@ class OriginalOfferTests(unittest.TestCase):
         self.assertIsNone(self.parse(data))
         self.assertIsNone(self.parse(extra='<meta property="product:price:amount" content="150">'))
 
+    def test_repeated_identical_product_sku_is_one_offer_but_conflicts_still_fail(self):
+        data = product()
+        data['sku'] = 'seller-stock-123'
+        repeated = [data, copy.deepcopy(data)]
+        self.assertEqual(self.parse(repeated)['price'],80)
+        repeated[1]['offers']['price'] = '100'
+        self.assertIsNone(self.parse(repeated))
+        repeated[1] = {**copy.deepcopy(data), 'sku':'different-variant-456'}
+        self.assertIsNone(self.parse(repeated))
+
+    def test_contradictory_visible_condition_cannot_be_overridden_by_schema(self):
+        for description,condition in (('Brand new in original box, never used.','UsedCondition'),
+                                      ('Used in good condition.','NewCondition'),
+                                      ('Gebraucht.','NewCondition')):
+            data = product(condition=condition)
+            data['description'] = description
+            with self.subTest(description=description):
+                self.assertIsNone(self.parse(data))
+        for description in ('Used, like new.','Prácticamente nuevo.','Gebraucht, wie neu.'):
+            data = product()
+            data['description'] = description
+            with self.subTest(description=description):
+                self.assertEqual(self.parse(data)['condition'],'used')
+
+    def test_bundle_in_description_is_not_the_bare_unit_but_exclusions_are_allowed(self):
+        for description in ('Includes microphone, speaker and mounting bracket.',
+                            'Microphone, speaker and control head.',
+                            'Met microfoon.', 'Supplied with microphone.',
+                            'Microphone not included, but speaker included.'):
+            data = product()
+            data['description'] = description
+            with self.subTest(description=description):
+                self.assertIsNone(self.parse(data))
+        for description in ('Microphone and speaker not included.',
+                            'Works with compatible microphone and speaker.',
+                            'Includes built-in speaker.'):
+            data = product()
+            data['description'] = description
+            with self.subTest(description=description):
+                self.assertIsNotNone(self.parse(data))
+        self.assertIsNone(self.parse(product(title=IDENTITY['name']+' complete kit')))
+
+    def test_structured_model_and_observed_mpn_must_not_contradict_title(self):
+        identity = {**IDENTITY,'search_query':'Sepura SCC3 control head',
+                    'name':'Sepura SCC3 valdymo pultas','visible_codes':['300-01808']}
+        data = product(title='Sepura SCC3 control head 30001808')
+        data.update(model={'name':'SCC3'},mpn='300-01808',sku='unrelated-internal-stock-22')
+        self.assertIsNotNone(self.parse(data,identity=identity))
+        data['mpn'] = '300-000760'
+        self.assertIsNone(self.parse(data,identity=identity))
+        data['mpn'] = '300-01808'
+        data['model']['name'] = 'SCC2'
+        self.assertIsNone(self.parse(data,identity=identity))
+        data = product()
+        data['mpn'] = 'TEDDY-III'
+        self.assertIsNone(self.parse(data))
+
+    def test_lithuanian_colour_adjective_does_not_hide_an_exact_foreign_model(self):
+        identity = {**IDENTITY,'search_query':'Sepura SCC3 spalvotas valdymo pultas',
+                    'name':'Sepura SCC3 spalvotas valdymo pultas'}
+        data = product(title='Sepura SCC3 colour control head')
+        self.assertIsNotNone(self.parse(data,identity=identity))
+        self.assertIsNone(self.parse(product(title='Sepura SCC2 colour control head'),identity=identity))
+
     def test_model_generation_and_accessories_do_not_become_comparables(self):
         wrong = [
             "President Barry II CB radijo stotelė", "President Teddy II+ CB radijo stotelė",
@@ -209,6 +273,33 @@ class EstimateTests(unittest.TestCase):
         self.assertIsNone(result["market"])
         data["description"] = "Naudota radijo stotelė."
         self.assertEqual(self.estimate_pages({URL1: page(data), URL2: page(data)})["market"], 80)
+
+    def test_unknown_owner_condition_is_not_silently_assumed_used(self):
+        for condition in ('unknown',None,'damaged'):
+            with self.subTest(condition=condition),patch.object(market,'_lookup') as lookup:
+                result = market.estimate({**IDENTITY,'condition':condition})
+                self.assertIsNone(result['market'])
+                self.assertIsNone(result['quick'])
+                self.assertIn('būklė',result['notice'])
+                lookup.assert_not_called()
+
+    def test_new_item_searches_new_offers_and_preserves_exact_model(self):
+        with patch.object(market,'_lookup',return_value=[]) as lookup:
+            market.estimate({**IDENTITY,'condition':'new'})
+        self.assertEqual(lookup.call_count,2)
+        for call in lookup.call_args_list:
+            self.assertIn('new',call.args[0])
+            self.assertNotIn('used',call.args[0])
+            self.assertIn('teddy',call.args[0].lower())
+
+    def test_large_original_currency_amount_is_bounded_after_eur_conversion(self):
+        result = self.estimate_pages({URL1:page(product('1500000',priceCurrency='JPY'))},
+                                     fx=ecb_xml(rates={'JPY':'150'}))
+        self.assertEqual((result['market'],result['quick']),(10000,8000))
+        source = result['sources'][0]
+        self.assertEqual((source['original_price'],source['original_currency']),(1500000,'JPY'))
+        self.assertEqual(source['exchange_rate'],'150')
+        self.assertEqual(market.validated_offer_evidence(source)['price'],10000)
 
     def test_search_prices_alone_never_count_and_failed_pages_preserve_missing_state(self):
         hits = [{"href": URL1, "title": IDENTITY["name"] + " 20 €", "price": 20},
