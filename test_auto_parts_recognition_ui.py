@@ -111,14 +111,15 @@ PARENT = r"""<!doctype html><meta charset="utf-8"><title>AUTOVALTA isolated reco
 const frame=document.getElementById('workspace'),result=document.getElementById('result');let started=false,checks=0;
 function check(ok,label){if(!ok)throw Error(label);checks++}
 function wait(ms){return new Promise(resolve=>setTimeout(resolve,ms))}
-async function until(fn,label='fixture'){for(let i=0;i<120;i++){if(fn())return;await wait(30)}throw Error('Timed out waiting for '+label)}
+async function until(fn,label='fixture'){for(let i=0;i<200;i++){if(fn())return;await wait(30)}const w=frame.contentWindow,d=w.document;throw Error('Timed out waiting for '+label+'; upload='+d.getElementById('sharedUploadStatus')?.textContent+'; files='+d.getElementById('sharedPhoto')?.files.length+'; uploads='+w.__uploads?.length+'; queue='+w.__queueWrites?.length+'; JS errors='+w.__errors?.join(';'))}
 frame.addEventListener('load',async()=>{
  if(started)return;started=true;
  try{
   let w=frame.contentWindow,d=w.document,$=id=>d.getElementById(id);
   const field=(id,value)=>{$(id).value=value;$(id).dispatchEvent(new w.Event('input',{bubbles:true}))};
   const refreshRequests=async()=>{const before=w.__requestReads;$('sharedRequestsRefresh').click();await until(()=>w.__requestReads>before);await wait(30)};
-  const choosePhoto=()=>{const binary=w.atob(w.fixturePng||FIXTURE_PNG),bytes=new w.Uint8Array(binary.length);for(let i=0;i<binary.length;i++)bytes[i]=binary.charCodeAt(i);const file=new w.File([bytes],'synthetic-recognition-fixture.png',{type:'image/png'}),transfer=new w.DataTransfer();transfer.items.add(file);$('sharedPhoto').files=transfer.files;$('sharedPhoto').dispatchEvent(new w.Event('change',{bubbles:true}))};
+  let photoSequence=0;
+  const choosePhoto=()=>{const binary=w.atob(w.fixturePng||FIXTURE_PNG),bytes=new w.Uint8Array(binary.length);for(let i=0;i<binary.length;i++)bytes[i]=binary.charCodeAt(i);const file=new w.File([bytes],'synthetic-recognition-'+(++photoSequence)+'.png',{type:'image/png'}),transfer=new w.DataTransfer();transfer.items.add(file);$('sharedPhoto').files=transfer.files;$('sharedPhoto').dispatchEvent(new w.Event('change',{bubbles:true}))};
   await until(()=>$('sharedAdmin')&&!$('sharedAdmin').hidden&&w.__recognitionReads>0,'authenticated recognition config');
   check(!$('shared').querySelector('[data-admin-panel="valuation"]').hidden,'Owner starts on valuation');
   check(w.__items.length===0&&w.__approveWrites.length===0,'Fresh fixture has no stock or approval');
@@ -228,12 +229,13 @@ frame.addEventListener('load',async()=>{
   check(w.__unexpected.length===0&&w.__errors.length===0,'Unconfigured setup uses only expected APIs');
   result.textContent='PASS '+checks+' recognition browser assertions';
  }catch(error){result.textContent='FAIL '+checks+' '+error.message;console.error(error)}
+ finally{await fetch('/test-result',{method:'POST',body:result.textContent})}
 });
 </script>""".replace("FIXTURE_PNG", json.dumps(PNG))
 
 
 @contextmanager
-def fixture_server():
+def fixture_server(report=None):
     source = (ROOT / "auto_parts.html").read_text(encoding="utf-8")
     page = source.replace('<script type="module">', MOCK + '<script type="module">', 1).encode()
     logo = (ROOT / "autovalta-logo.png").read_bytes()
@@ -242,6 +244,19 @@ def fixture_server():
     class Handler(http.server.BaseHTTPRequestHandler):
         def log_message(self, *args):
             pass
+
+        def do_POST(self):
+            if self.path != '/test-result' or report is None:
+                self.send_error(404)
+                return
+            length = int(self.headers.get('Content-Length', '0'))
+            if not 0 < length <= 8192:
+                self.send_error(400)
+                return
+            report['result'] = self.rfile.read(length).decode('utf-8', 'replace')
+            self.send_response(204)
+            self.end_headers()
+            report['event'].set()
 
         def do_GET(self):
             if self.path == "/test-recognition":
@@ -285,18 +300,30 @@ class RecognitionUITests(unittest.TestCase):
 
     @unittest.skipUnless(CHROME, "Chromium unavailable")
     def test_photo_recognition_edit_and_explicit_approval_in_browser(self):
-        with fixture_server() as base, tempfile.TemporaryDirectory() as profile:
-            run = subprocess.run([
+        # Real FileReader/image decoder operations run on browser I/O threads.
+        # Virtual time can exhaust a JS polling deadline before they finish.
+        # Use a real-time completion signal from the isolated parent page.
+        report = {"event": threading.Event()}
+        with fixture_server(report) as base, tempfile.TemporaryDirectory() as profile, tempfile.TemporaryFile() as logs:
+            browser = subprocess.Popen([
                 CHROME, "--headless=new", "--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu",
                 "--no-first-run", "--disable-background-networking", f"--user-data-dir={profile}",
-                "--window-size=1600,1300", "--virtual-time-budget=22000", "--dump-dom", base + "/test-recognition",
-            ], capture_output=True, text=True, timeout=45)
-            self.assertEqual(run.returncode, 0, run.stderr[-2000:])
-            match = re.search(r'<div id="result">([^<]+)</div>', run.stdout)
-            self.assertIsNotNone(match, run.stdout[:1000])
-            result = match.group(1)
+                "--window-size=1600,1300", base + "/test-recognition",
+            ], stdout=logs, stderr=logs)
+            try:
+                finished = report["event"].wait(45)
+            finally:
+                browser.terminate()
+                try:
+                    browser.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    browser.kill()
+                    browser.wait(timeout=5)
+            logs.seek(0)
+            self.assertTrue(finished, logs.read()[-4000:].decode("utf-8", "replace"))
+            result = report["result"]
             self.assertRegex(result, r"^PASS \d+ recognition browser assertions$", result)
-            self.assertGreaterEqual(int(result.split()[1]), 45)
+            self.assertGreaterEqual(int(result.split()[1]), 58)
             print(result, flush=True)
 
     @unittest.skipUnless(CHROME and os.getenv("AUTOVALTA_SCREENSHOT_DIR"), "Screenshots requested separately")
