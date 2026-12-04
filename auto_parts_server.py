@@ -211,6 +211,53 @@ def match_named_generation_query(query,title):
  # The remaining model/make/OEM/part checks still run normally.
  return _NAMED_GENERATION.sub(lambda m:m.group(1),query)
 
+# Explicit equipment and component qualifiers must come from the title.
+# A model match alone is not enough: a mirror glass is not an entire mirror,
+# and a halogen headlamp is not a xenon headlamp. Snippets and URL slugs
+# may contain unrelated variants, so do not use them to satisfy these checks.
+_MIRROR_FAMILY=re.compile(r'\b(?:veidrod\w*|mirror\w*)\b')
+_LAMP_FAMILY=re.compile(r'\b(?:zibint\w*|far[aoeuy]\w*|headlight\w*|taillight\w*|headlamp\w*)\b')
+_MIRROR_COMPONENTS=(
+ r'\b(?:stikl\w*|glass)\b',
+ r'\b(?:dangtel\w*|cover|cap)\b',
+ r'\b(?:varikliuk\w*|motor)\b',
+)
+_LAMP_COMPONENTS=(
+ r'\b(?:lemput\w*|bulb)\b',
+ r'\b(?:stikl\w*|les\w*|lens|glass)\b',
+ r'\b(?:balast\w*|ballast|valdymo\s+blok\w*|control\s+unit)\b',
+)
+_LAMP_TECHNOLOGY=(
+ r'\b(?:led)\b',
+ r'\b(?:ksenon\w*|xenon\w*)\b',
+ r'\b(?:halogen\w*)\b',
+)
+_MIRROR_EQUIPMENT=(
+ r'\b(?:sildom\w*|sildym\w*|heated)\b',
+ r'\b(?:aklos\w*\s+zon\w*|blind[\s-]+spot)\b',
+)
+
+def matching_equipment(query,title):
+ query=search_text(query)
+ title=search_text(title)
+ def flags(patterns,value):
+  return {i for i,pattern in enumerate(patterns) if re.search(pattern,value)}
+ for family,components,equipment in (
+  (_MIRROR_FAMILY,_MIRROR_COMPONENTS,_MIRROR_EQUIPMENT),
+  (_LAMP_FAMILY,_LAMP_COMPONENTS,_LAMP_TECHNOLOGY),
+ ):
+  if not family.search(query):continue
+  # Different subcomponents, or an unspecified assembly versus a named
+  # subcomponent, are not comparable without manual review.
+  if flags(components,query)!=flags(components,title):return False
+  requested=flags(equipment,query)
+  found=flags(equipment,title)
+  if requested and not requested.issubset(found):return False
+  # Mixed lighting technologies are ambiguous when one specific type
+  # is requested. Do not treat LED/halogen/xenon mixtures as exact matches.
+  if family is _LAMP_FAMILY and requested and found!=requested:return False
+ return True
+
 def matching_listing(q,title,body,url):
  formatted=formatted_oem_match(q,title)
  if formatted is not None:return formatted
@@ -236,6 +283,7 @@ def matching_listing(q,title,body,url):
  if not matching_make(search_text(q),primary):return False
  if not matching_position(search_text(q),primary):return False
  if not matching_part_family(search_text(q),primary):return False
+ if not matching_equipment(q,title):return False
  def exact(t):return bool(re.search(r'(?<![a-z0-9])'+re.escape(t)+r'(?![a-z0-9])',primary))
  if any(not exact(t) for t in model_codes):return False
  if identifiers and not all(re.search(r'(?<![a-z0-9])'+re.escape(t)+r'(?![a-z0-9])',title_normalized) for t in identifiers):return False

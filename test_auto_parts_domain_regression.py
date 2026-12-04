@@ -221,6 +221,29 @@ class ListingSearchRegressionTests(unittest.TestCase):
                 self.assertEqual(matching_listing(query,title,body,
                     "https://rrr.lt/autodalis/abc123-vw-golf-5-zibintas"),expected)
 
+    def test_explicit_mirror_and_lamp_equipment(self):
+        from auto_parts_server import matching_listing
+        cases = [
+            ("BMW 530e veidrodėlio stiklas", "BMW 530e veidrodėlis", "stiklas", False),
+            ("BMW 530e veidrodėlis", "BMW 530e veidrodėlio stiklas", "", False),
+            ("BMW 530e veidrodėlio stiklas", "BMW 530e veidrodėlio stikliukas", "", True),
+            ("BMW 530e veidrodėlio stiklas", "BMW 530e veidrodėlio dangtelis", "", False),
+            ("BMW 530e šildomas veidrodėlio stiklas", "BMW 530e veidrodėlio stiklas", "šildomas", False),
+            ("BMW 530e šildomas veidrodėlio stiklas", "BMW 530e šildomas veidrodėlio stiklas", "", True),
+            ("BMW 530e veidrodėlio stiklas su aklosios zonos indikacija", "BMW 530e veidrodėlio stiklas", "aklosios zonos", False),
+            ("BMW 530e veidrodėlio stiklas su aklosios zonos indikacija", "BMW 530e veidrodėlio stiklas su aklosios zonos indikacija", "", True),
+            ("Audi A6 C7 LED žibintas", "Audi A6 C7 halogeninis žibintas", "LED", False),
+            ("Audi A6 C7 LED žibintas", "Audi A6 C7 LED žibintas", "", True),
+            ("Audi A6 C7 LED žibintas", "Audi A6 C7 LED xenon žibintas", "", False),
+            ("Audi A6 C7 žibintas", "Audi A6 C7 žibinto valdymo blokas", "", False),
+            ("Audi A6 C7 xenon žibintas", "Audi A6 C7 ksenoninis žibintas", "", True),
+            ("Audi A6 C7 žibinto lemputė", "Audi A6 C7 žibinto lemputė", "", True),
+        ]
+        for query,title,body,expected in cases:
+            with self.subTest(query=query,title=title):
+                self.assertEqual(matching_listing(query,title,body,
+                    "https://rrr.lt/autodalis/abc123-led-sildomas-stiklas"),expected)
+
 class PriceSnippetRegressionTests(unittest.TestCase):
     def test_only_unambiguous_amounts(self):
         from auto_parts_server import snippet_prices
