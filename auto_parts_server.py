@@ -237,6 +237,19 @@ _MIRROR_EQUIPMENT=(
  r'\b(?:aklos\w*\s+zon\w*|blind[\s-]+spot)\b',
 )
 
+# Negated, missing or broken equipment is not equivalent to functional
+# equipment. Keep these listings out of automatic comparisons, including
+# explicit negative queries; the administrator can review them manually.
+_EQUIPMENT_NEGATION_PREFIX=r'\b(?:be|neturi|nera|without|no|not|non)[\s-]+'
+_EQUIPMENT_NEGATION_SUFFIX=r'[\s,:-]+(?:nera|neveik\w*|suged\w*|missing|not[\s-]+working|broken|inoperative)\b'
+def ambiguous_equipment(value,equipment):
+ for pattern in equipment:
+  if re.search(_EQUIPMENT_NEGATION_PREFIX+pattern,value):return True
+  if re.search(pattern+_EQUIPMENT_NEGATION_SUFFIX,value):return True
+ # Lithuanian attaches the negative prefix to the adjective.
+ if equipment is _MIRROR_EQUIPMENT and re.search(r'\b(?:nesildom\w*|nesildym\w*|unheated)\b',value):return True
+ return False
+
 def matching_equipment(query,title):
  query=search_text(query)
  title=search_text(title)
@@ -247,6 +260,7 @@ def matching_equipment(query,title):
   (_LAMP_FAMILY,_LAMP_COMPONENTS,_LAMP_TECHNOLOGY),
  ):
   if not family.search(query):continue
+  if ambiguous_equipment(query,equipment) or ambiguous_equipment(title,equipment):return False
   # Different subcomponents, or an unspecified assembly versus a named
   # subcomponent, are not comparable without manual review.
   if flags(components,query)!=flags(components,title):return False

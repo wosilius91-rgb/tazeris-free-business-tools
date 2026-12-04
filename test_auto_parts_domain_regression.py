@@ -244,6 +244,36 @@ class ListingSearchRegressionTests(unittest.TestCase):
                 self.assertEqual(matching_listing(query,title,body,
                     "https://rrr.lt/autodalis/abc123-led-sildomas-stiklas"),expected)
 
+
+    def test_negated_or_broken_equipment_requires_manual_review(self):
+        from auto_parts_server import matching_listing
+        mirror = "BMW 530e veidrodėlio stiklas"
+        lamp = "Audi A6 C7 žibintas"
+        cases = [
+            (mirror+" šildomas", mirror+" be šildymo", False),
+            (mirror+" šildomas", mirror+" nešildomas", False),
+            (mirror+" heated", mirror+" not heated", False),
+            (mirror+" heated", mirror+" non-heated", False),
+            (mirror+" heated", mirror+" unheated", False),
+            (mirror+" šildomas", mirror+" šildymas neveikia", False),
+            (mirror+" su aklosios zonos indikacija", mirror+" be aklosios zonos indikacijos", False),
+            (mirror+" blind spot", mirror+" without blind spot", False),
+            (mirror+" su aklosios zonos indikacija", mirror+" aklosios zonos nėra", False),
+            (mirror+" be šildymo", mirror+" šildomas", False),
+            (mirror+" be šildymo", mirror+" be šildymo", False),
+            (lamp+" LED", lamp+" be LED", False),
+            (lamp+" LED", lamp+" without LED", False),
+            (lamp+" LED", lamp+" LED neveikia", False),
+            (lamp+" xenon", lamp+" no xenon", False),
+            (lamp+" LED", lamp+" LED not working", False),
+            (lamp+" LED", lamp+" LED be defektų", True),
+            (mirror+" šildomas", mirror+" šildomas be defektų", True),
+        ]
+        for query,title,expected in cases:
+            with self.subTest(query=query,title=title):
+                self.assertEqual(matching_listing(query,title,"",
+                    "https://rrr.lt/autodalis/abc123-led-sildomas-stiklas"),expected)
+
 class PriceSnippetRegressionTests(unittest.TestCase):
     def test_only_unambiguous_amounts(self):
         from auto_parts_server import snippet_prices
