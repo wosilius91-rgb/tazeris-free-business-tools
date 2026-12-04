@@ -222,7 +222,7 @@ def begin_search(key, name, description, expected_revision=None):
         if prior.get("state")=="evaluating" and prior.get("name")==identity["name"] and now-prior.get("started_at",0)<120:
             raise store.InventoryConflict("Search already running")
         claim=dict(state="evaluating",name=identity["name"],token=token,started_at=now,
-                   search_id=str(uuid.uuid4()),queued_at=now)
+                   search_id=str(uuid.uuid4()),queued_at=now,attempts=1)
         # A new search invalidates the previous quote even for the same name.
         # A manually identified draft must not be overwritten by a stale reserve worker.
         conn.execute("""UPDATE auto_parts_valuation_queue SET status='needs_review',note=NULL,
@@ -289,7 +289,9 @@ def claim_async_search():
             key,payload=row
             # A crash consumes an attempt too. Never reclaim a fourth lease
             # after repeated worker interruptions; fence the expired token.
-            if payload.get("attempts",0)>=3:
+            # Older interrupted synchronous claims did not record their first attempt.
+            attempts=payload.get("attempts",1 if payload.get("state")=="evaluating" else 0)
+            if attempts>=3:
                 failed=dict(state="failed",name=payload["name"],
                     search_id=payload["search_id"],finished_at=now,
                     prices=[],candidates=[],notice="",
@@ -300,7 +302,7 @@ def claim_async_search():
             token=str(uuid.uuid4())
             payload.pop("retry_after",None)
             payload.update(state="evaluating",token=token,started_at=now,
-                           attempts=payload.get("attempts",0)+1)
+                           attempts=attempts+1)
             conn.execute("""UPDATE auto_parts_valuation_queue SET search_payload=%s::jsonb,
                 updated_at=now() WHERE id=%s""",(json.dumps(payload,ensure_ascii=False),key))
             return str(key),payload["name"],token
@@ -320,13 +322,18 @@ def process_async_search(lookup):
 def finish_search(key, token, status, result, retry_transient=False):
     from datetime import datetime, timezone
     key=request_id(key)
+    if not isinstance(token,str) or not token:
+        return False
     with store.connection() as conn:
         row=conn.execute("""SELECT status,rejected_at,search_payload FROM auto_parts_valuation_queue
             WHERE id=%s FOR UPDATE""",(key,)).fetchone()
         if not row or row[0]=="completed" or row[1] is not None:
             return False
         previous=row[2] or {}
-        if previous.get("token")!=token: return False
+        if previous.get("state")!="evaluating" or previous.get("token")!=token:
+            return False
+        if conn.execute("SELECT 1 FROM auto_parts_inventory WHERE id=%s",(key,)).fetchone():
+            return False
         # Retry only temporary upstream failures of durable background jobs.
         # Preserve the private search ID; remove the lease before rescheduling.
         # The worker may restart, so both attempt count and deadline are durable.
