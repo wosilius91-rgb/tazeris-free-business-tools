@@ -191,11 +191,12 @@ def edit_identity(key, name, description, review=_UNCHANGED, expected_revision=N
             conn.execute("""UPDATE auto_parts_valuation_queue SET
                 search_payload=CASE WHEN identity_payload->>'name'=%s THEN search_payload ELSE NULL END,
                 draft_payload=CASE WHEN draft_payload->>'name'=%s
+                    AND COALESCE(draft_payload->>'description','')=%s
                     AND NOT (%s AND COALESCE(draft_payload->>'reviewed_by_admin'='true',false))
                     THEN draft_payload ELSE NULL END,
                 status='needs_review',note=NULL,
                 identity_payload=%s::jsonb, edit_revision=edit_revision+1, updated_at=now() WHERE id=%s""",
-                (identity["name"],identity["name"],review is None,json.dumps(identity,ensure_ascii=False),key))
+                (identity["name"],identity["name"],identity["description"],review is None,json.dumps(identity,ensure_ascii=False),key))
     return dict(edit_revision=row[2]+1, **({"review_id":reviewed["review_id"]} if reviewed is not None else {}))
 
 def begin_search(key, name, description, expected_revision=None):
@@ -293,7 +294,7 @@ def claim_async_search():
             attempts=payload.get("attempts",1 if payload.get("state")=="evaluating" else 0)
             if attempts>=3:
                 failed=dict(state="failed",name=payload["name"],
-                    search_id=payload["search_id"],finished_at=now,
+                    search_id=payload["search_id"],finished_at=now,attempts=attempts,
                     prices=[],candidates=[],notice="",
                     error="Paieška nutrūko po 3 bandymų. Bandykite dar kartą.")
                 conn.execute("""UPDATE auto_parts_valuation_queue SET search_payload=%s::jsonb,
