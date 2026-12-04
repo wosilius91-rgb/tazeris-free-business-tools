@@ -6,6 +6,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     AUTO_PARTS_WEBSITE_PUBLIC=0
 
 WORKDIR /app
+# Native barcode decoding needs the C++ runtime in slim Python images.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libstdc++6 \
+    && rm -rf /var/lib/apt/lists/*
 COPY auto_parts_requirements.txt ./
 RUN python -m pip install --no-cache-dir -r auto_parts_requirements.txt \
     && groupadd --system autovalta \

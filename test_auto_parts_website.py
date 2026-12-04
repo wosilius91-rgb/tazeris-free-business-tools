@@ -320,7 +320,7 @@ class WebsiteTests(unittest.TestCase):
                 ("home-mobile", "390,844", "/svetaine"),
                 ("home-desktop", "1440,1000", "/svetaine"),
                 ("catalog-mobile", "390,1000", "/svetaine/dalys"),
-                ("contact-mobile", "390,1000", "/svetaine/kontaktai"),
+                ("contact-mobile", "390,2400", "/svetaine/kontaktai"),
             ):
                 with self.subTest(view=name), tempfile.TemporaryDirectory() as profile:
                     output = target / (name + ".png")

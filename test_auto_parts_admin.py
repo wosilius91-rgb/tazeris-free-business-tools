@@ -160,7 +160,10 @@ frame.addEventListener('load',async()=>{
   check($('settingsPhone').value===''&&$('settingsEmail').value===''&&$('settingsOperator').value==='','Logout clears private contact fields');
   check($('websiteReadiness').textContent===''&&$('customerPage').textContent==='','Logout clears readiness and pagination');
   check(!$('localArchive').open&&$('localArchive').hidden,'Logout closes local owner archive');
-  check(!d.body.textContent.includes('Testinis Jonas')&&!d.body.textContent.includes('Testinė Rasa'),'Late response cannot restore logged-out customer data');
+  // Inspect the entire owner UI, including hidden panels. body.textContent also
+  // includes our injected mock script, which necessarily contains fixture names.
+  const ownerText=$('shared').textContent;
+  check(!ownerText.includes('Testinis Jonas')&&!ownerText.includes('Testinė Rasa'),'Late response cannot restore logged-out customer data');
   check(w.__unexpected.length===0,'Only expected workspace API requests: '+w.__unexpected.join(';'));
   check(w.__errors.length===0,'No workspace JavaScript errors: '+w.__errors.join(';'));
   result.textContent='PASS '+checks+' owner browser assertions';

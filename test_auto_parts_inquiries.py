@@ -316,6 +316,132 @@ class InquiryPostgres(unittest.TestCase):
         self.assertEqual(inquiries.list_requests(q="' OR 1=1 --")["inquiries"], [])
         self.assertEqual(inquiries.list_requests(mode="public", q=marker)["inquiries"], [])
 
+    def test_real_handler_public_site_keeps_owner_data_and_photos_private(self):
+        # The real handler, auth, settings, storage, and origin validation run
+        # unchanged. HTTP stays on loopback; the configured application origin
+        # is HTTPS, as it is when deployed behind a TLS reverse proxy.
+        from PIL import Image
+        from psycopg import sql
+        import auto_parts_api as api
+        import auto_parts_auth as auth
+        import auto_parts_settings as settings
+        from auto_parts_server import Handler
+
+        schema = "website_fixture_" + uuid.uuid4().hex
+        database_url = os.environ["AUTO_PARTS_DATABASE_URL"]
+        origin = "https://autovalta-fixture.example"
+        with store.connection() as conn:
+            conn.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema)))
+        try:
+            separator = "&" if "?" in database_url else "?"
+            scoped = database_url + separator + "options=-csearch_path%3D" + schema
+            with patch.dict(os.environ, {"AUTO_PARTS_DATABASE_URL": scoped,
+                                         "AUTO_PARTS_PUBLIC_ORIGIN": origin,
+                                         "AUTO_PARTS_WEBSITE_PUBLIC": "1"}):
+                store.initialize()
+                settings.save(dict(configuration(), purchase_budget=1000, revision=0))
+                photos = []
+                for color in ("blue", "red"):
+                    raw = BytesIO()
+                    Image.new("RGB", (12, 12), color).save(raw, "PNG")
+                    image_bytes = raw.getvalue()
+                    photos.append(("/api/image/" + store.put_image(image_bytes, "image/png"), image_bytes))
+                item_id = str(uuid.uuid4())
+                stock = {"name": "TESTINĖ vieša detalė", "description": "Izoliuotas testinis skelbimas",
+                         "quick": 12, "market": 20, "purchase_cost_cents": 700,
+                         "sources": [{"private_fixture": True}], "status": "available", "kind": "part",
+                         "photo": photos[0][0], "photos": [photos[0][0]]}
+                with store.connection() as conn:
+                    conn.execute("INSERT INTO auto_parts_inventory (id,payload) VALUES (%s,%s::jsonb)",
+                                 (item_id, json.dumps(stock)))
+                token = auth.issue_session()
+                api.register_session(token)
+                owner_cookie = "auto_parts_session=" + token
+                server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+                thread = threading.Thread(target=server.serve_forever, daemon=True)
+                thread.start()
+                try:
+                    def call(path, data=None, *, owner=False, request_origin=origin, extra_headers=None):
+                        headers = {"Host": urlparse(origin).netloc, **(extra_headers or {})}
+                        if owner:
+                            headers["Cookie"] = owner_cookie
+                        if data is not None:
+                            headers["Content-Type"] = "application/json"
+                            if request_origin is not None:
+                                headers["Origin"] = request_origin
+                        client = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=10)
+                        try:
+                            client.request("POST" if data is not None else "GET", path,
+                                           body=json.dumps(data) if data is not None else None, headers=headers)
+                            response = client.getresponse()
+                            return response.status, response.read(), dict(response.getheaders())
+                        finally:
+                            client.close()
+
+                    status, page, headers = call("/")
+                    self.assertEqual(status, 200)
+                    self.assertIn(b'id="inquiry"', page)
+                    self.assertNotIn(b'id="sharedAdmin"', page)
+                    self.assertIn(('rel="canonical" href="' + origin + '/"').encode(), page)
+                    self.assertEqual(headers["X-Robots-Tag"], "index, follow")
+                    for path in ("/svetaine/dalys", "/svetaine/kontaktai"):
+                        self.assertEqual(call(path)[0], 200)
+                    status, raw, _ = call("/api/website/config")
+                    self.assertEqual(status, 200)
+                    config = json.loads(raw)
+                    self.assertEqual(config["mode"], "public")
+                    self.assertTrue(config["accepting_inquiries"])
+                    self.assertNotIn("purchase_budget_cents", config)
+                    status, raw, _ = call("/api/website/items")
+                    self.assertEqual(status, 200)
+                    catalogue = json.loads(raw)["items"]
+                    self.assertEqual(len(catalogue), 1)
+                    self.assertEqual((catalogue[0]["id"], catalogue[0]["quick"]), (item_id, 12))
+                    self.assertFalse({"market", "purchase_cost_cents", "sources"} & catalogue[0].keys())
+                    self.assertEqual(call(photos[0][0])[:2], (200, photos[0][1]))
+                    self.assertEqual(call(photos[1][0])[0], 404)
+                    self.assertEqual(call(photos[1][0], owner=True)[:2], (200, photos[1][1]))
+
+                    data = fixture(service="parts", item_id=item_id, phone="",
+                                   email=uuid.uuid4().hex + "@example.lt")
+                    for untrusted in ("https://untrusted.example", None):
+                        status, _, _ = call("/api/website/inquiries", data,
+                                            request_origin=untrusted,
+                                            extra_headers={"X-Forwarded-Host": urlparse(origin).netloc})
+                        self.assertEqual(status, 403)
+                    status, raw, _ = call("/api/website/inquiries", data)
+                    self.assertEqual(status, 201)
+                    receipt = json.loads(raw)
+                    self.assertEqual(receipt["mode"], "public")
+                    self.assertTrue(receipt["ok"])
+                    status, raw, _ = call("/api/website/inquiries", data)
+                    self.assertEqual(status, 200)
+                    self.assertTrue(json.loads(raw)["duplicate"])
+
+                    for path in ("/api/inquiries", "/api/backup"):
+                        self.assertEqual(call(path)[0], 401)
+                    status, raw, _ = call("/api/items")
+                    self.assertEqual(status, 200)
+                    self.assertEqual(json.loads(raw), {"items": []})
+                    self.assertEqual(call("/api/inquiries/" + receipt["id"],
+                                          {"status": "done", "revision": 1})[0], 401)
+                    status, raw, _ = call("/api/inquiries", owner=True)
+                    self.assertEqual(status, 200)
+                    rows = json.loads(raw)["inquiries"]
+                    self.assertEqual(len(rows), 1)
+                    self.assertEqual((rows[0]["id"], rows[0]["source"], rows[0]["email"]),
+                                     (receipt["id"], "public_customer", data["email"]))
+                    status, raw, _ = call("/api/items", owner=True)
+                    self.assertEqual(status, 200)
+                    self.assertEqual(json.loads(raw)["items"][0]["purchase_cost_cents"], 700)
+                finally:
+                    server.shutdown()
+                    server.server_close()
+                    thread.join(timeout=3)
+        finally:
+            with store.connection() as conn:
+                conn.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(schema)))
+
     def test_real_http_receipt_and_private_admin_readback(self):
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
