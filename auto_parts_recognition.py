@@ -402,7 +402,7 @@ def recognise(claim):
               "notice": "Atpažinimas nepakankamai patikimas, todėl kaina nespėjama. Patikslinkite daiktą arba pridėkite jo etiketės nuotrauką."}
     if identity["confidence"] != "low":
         try:
-            from auto_parts_market import estimate, validated_offer_evidence
+            from auto_parts_market import estimate, validated_local_offer_evidence
             from auto_parts_domain import money, quick_sale_cents
             candidate = estimate(identity)
             if (not isinstance(candidate, dict) or not isinstance(candidate.get("sources"), list)
@@ -410,7 +410,7 @@ def recognise(claim):
                     or not isinstance(candidate.get("notice", ""), str)):
                 raise ValueError("Invalid market result")
             prices = dict(candidate, market=None, quick=None, pricing_state="needs_price")
-            verified = [source for source in candidate["sources"] if validated_offer_evidence(source) is not None]
+            verified = [source for source in candidate["sources"] if validated_local_offer_evidence(source) is not None]
             sufficient = len(verified) >= 2 or (len(verified) == 1 and candidate.get("preliminary") is True
                                                and candidate.get("comparable_count") == 1)
             if candidate.get("pricing_state") in ("ready", "priced") and sufficient:

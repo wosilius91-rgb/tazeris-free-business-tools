@@ -54,20 +54,22 @@ class RecognitionRules(unittest.TestCase):
             with self.subTest(prices=prices), self.assertRaises(ValueError):
                 owner_prices(*prices)
 
-    def test_worldwide_original_offer_and_fx_evidence_survive_but_unverified_prices_do_not(self):
+    def test_foreign_original_offer_and_fx_evidence_cannot_price_local_draft(self):
         from auto_parts_market import ECB_URL
         source = dict(result()["sources"][0], url="https://radio-store.co.uk/products/scc3", price=100,
                       original_price=84, original_currency="GBP", exchange_rate="0.84",
                       exchange_rate_date=datetime.now(timezone.utc).date().isoformat(),
                       exchange_rate_source=ECB_URL, exchange_rate_basis="foreign_units_per_eur")
         draft = queue.recognition_draft(result(market=100, sources=[source]))
-        self.assertEqual((draft["market"], draft["quick"]), (100, 80))
-        self.assertTrue(draft["preliminary"])
-        self.assertEqual(draft["comparable_count"], 1)
-        self.assertIn("Preliminari", draft["notice"])
-        self.assertEqual(draft["sources"][0]["original_price"], 84)
-        self.assertEqual(draft["sources"][0]["original_currency"], "GBP")
-        self.assertEqual(draft["sources"][0]["exchange_rate_date"], source["exchange_rate_date"])
+        self.assertIsNone(draft["market"])
+        self.assertIsNone(draft["quick"])
+        self.assertEqual(draft["comparable_count"], 0)
+        self.assertNotIn("price", draft["sources"][0])
+        local = result()["sources"][0]
+        mixed = queue.recognition_draft(result(market=70, sources=[local, source]))
+        self.assertIsNone(mixed["market"])
+        valid = queue.recognition_draft(result(market=40, sources=[local, source]))
+        self.assertEqual((valid["market"], valid["quick"]), (40, 32))
         for changes in ({"verified": False}, {"source": "search_snippet"}, {"active": False},
                         {"currency": "GBP"}, {"exchange_rate": "0.5"}, {"identity_match": "guess"},
                         {"url": "https://127.0.0.1/private"}):

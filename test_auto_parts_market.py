@@ -316,11 +316,8 @@ class EstimateTests(unittest.TestCase):
     def test_large_original_currency_amount_is_bounded_after_eur_conversion(self):
         result = self.estimate_pages({URL1:page(product('1500000',priceCurrency='JPY'))},
                                      fx=ecb_xml(rates={'JPY':'150'}))
-        self.assertEqual((result['market'],result['quick']),(10000,8000))
-        source = result['sources'][0]
-        self.assertEqual((source['original_price'],source['original_currency']),(1500000,'JPY'))
-        self.assertEqual(source['exchange_rate'],'150')
-        self.assertEqual(market.validated_offer_evidence(source)['price'],10000)
+        self.assertIsNone(result['market'])
+        self.assertEqual(result['sources'], [])
 
     def test_search_prices_alone_never_count_and_failed_pages_preserve_missing_state(self):
         hits = [{"href": URL1, "title": IDENTITY["name"] + " 20 €", "price": 20},
@@ -362,7 +359,7 @@ class EstimateTests(unittest.TestCase):
         self.assertEqual(len(queries), 2)
         self.assertTrue(all("president teddy ii" in query.lower() for query in queries))
         self.assertFalse(any("autodetal" in query or "naudota detalė" in query for query in queries))
-        self.assertFalse(any("site:lt" in query or "site:skelbiu.lt" in query for query in queries))
+        self.assertTrue(all("site:.lt" in query for query in queries))
 
     def test_wide_spread_remains_review_only(self):
         result = self.estimate_pages({URL1: page(product("20")), URL2: page(product("200"))})
@@ -370,35 +367,31 @@ class EstimateTests(unittest.TestCase):
         self.assertEqual(len(result["sources"]), 2)
         self.assertIn("skiriasi", result["notice"])
 
-    def test_global_mixed_currencies_are_converted_with_dated_ecb_evidence(self):
-        urls = ["https://radio-store.com/products/teddy-ii", "https://radio-store.co.uk/products/teddy-ii"]
-        result = self.estimate_pages({urls[0]: page(product("125", priceCurrency="USD")),
-                                      urls[1]: page(product("84", priceCurrency="GBP"))})
-        self.assertEqual((result["market"], result["quick"]), (100, 80))
-        self.assertFalse(result["preliminary"])
-        self.assertEqual({source["original_currency"] for source in result["sources"]}, {"USD", "GBP"})
-        for source in result["sources"]:
-            self.assertEqual(source["price"], 100)
-            self.assertEqual(source["currency"], "EUR")
-            self.assertEqual(source["exchange_rate_source"], market.ECB_URL)
-            self.assertEqual(source["exchange_rate_basis"], "foreign_units_per_eur")
-            self.assertTrue(source["exchange_rate_date"])
-            self.assertIsNotNone(market.validated_offer_evidence(source))
-            self.assertIsNone(market.validated_offer_evidence({**source, "exchange_rate": "2"}))
+    def test_foreign_eur_and_non_eur_offers_cannot_contaminate_local_median(self):
+        result = self.estimate_pages({
+            URL1: page(product("80")), URL2: page(product("100")),
+            "https://radio-store.com/products/teddy-ii": page(product("1")),
+            "https://radio-store.co.uk/products/teddy-ii": page(product("200", priceCurrency="GBP")),
+            URL3: page(product("100", priceCurrency="USD")),
+        })
+        self.assertEqual((result["market"], result["quick"]), (90, 72))
+        self.assertEqual({source["url"] for source in result["sources"]}, {URL1, URL2})
 
-    def test_no_ecb_or_unknown_currency_does_not_invent_an_eur_price(self):
-        url = "https://radio-store.com/products/teddy-ii"
-        result = self.estimate_pages({url: page(product("125", priceCurrency="USD"))}, fx=False)
+    def test_foreign_only_results_do_not_create_local_price(self):
+        result = self.estimate_pages({"https://radio-store.com/products/teddy-ii": page(product("125"))})
         self.assertIsNone(result["market"])
-        self.assertIsNone(result["sources"][0]["price"])
-        self.assertEqual(result["sources"][0]["original_price"], 125)
-        self.assertEqual(result["sources"][0]["original_currency"], "USD")
-        result = self.estimate_pages({url: page(product("125", priceCurrency="ZZZ"))})
+        self.assertEqual(result["sources"], [])
+
+    def test_local_hit_redirecting_abroad_cannot_supply_price(self):
+        with patch.object(market, "_lookup", return_value=[{"href": URL1}]), \
+             patch.object(market, "_fetch_page", return_value=("https://foreign.com/radio", page())):
+            result = market.estimate(IDENTITY)
         self.assertIsNone(result["market"])
+        self.assertEqual(result["sources"], [])
 
     def test_one_exact_used_scc3_offer_is_explicitly_preliminary(self):
         identity = {**IDENTITY, "name": "Sepura SCC3 valdymo pultas", "search_query": "Sepura SCC3 valdymo pultas", "confidence": "medium"}
-        url = "https://radio-store.de/sepura-scc3"
+        url = "https://radio-store.lt/sepura-scc3"
         result = self.estimate_pages({url: page(product("110", title="Sepura SCC3 Bedienteil"))}, identity=identity)
         self.assertEqual((result["market"], result["quick"]), (110, 88))
         self.assertTrue(result["preliminary"])
@@ -416,8 +409,8 @@ class EstimateTests(unittest.TestCase):
     def test_ebay_locale_mirrors_are_one_offer(self):
         urls = ["https://www.ebay.com/itm/123456789012", "https://www.ebay.co.uk/itm/123456789012"]
         result = self.estimate_pages({url: page() for url in urls})
-        self.assertEqual(result["comparable_count"], 1)
-        self.assertTrue(result["preliminary"])
+        self.assertIsNone(result["market"])
+        self.assertEqual(result["sources"], [])
 
 
 class ExchangeRateTests(unittest.TestCase):

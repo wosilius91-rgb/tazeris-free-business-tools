@@ -125,7 +125,7 @@ def claim_recognition(target_id=None):
 
 def recognition_draft(result):
     """Keep identification even when actual comparable prices could not be found."""
-    from auto_parts_market import _url, validated_offer_evidence
+    from auto_parts_market import _url, validated_local_offer_evidence
     if not isinstance(result,dict): raise ValueError("Invalid recognition result")
     name=result.get("name")
     description=result.get("description")
@@ -141,16 +141,18 @@ def recognition_draft(result):
         try:
             url=_url(url)
             entry={"url":url,"title":str(source.get("title",""))[:300]}
-            evidence=validated_offer_evidence(source)
+            evidence=validated_local_offer_evidence(source)
             if evidence is not None: entry=evidence
             sources.append(entry)
         except (ValueError,TypeError): continue
     market=quick=None
-    has_price_evidence=any(source.get("price",0)>0 and source.get("verified") is True for source in sources)
-    if result.get("market") is not None and result.get("pricing_state")!="needs_price" and has_price_evidence:
+    local_prices=sorted(money(source["price"]) for source in sources if source.get("verified") is True)
+    if result.get("market") is not None and result.get("pricing_state")!="needs_price" and local_prices:
         if isinstance(result["market"],bool): raise ValueError("Invalid market price")
         cents=money(result["market"])
-        if cents>0:
+        n=len(local_prices)
+        local_median=(local_prices[(n-1)//2]+local_prices[n//2]+1)//2
+        if cents>0 and cents==local_median:
             market=cents/100
             quick=quick_sale_cents(cents)/100
     notice=result.get("notice","")

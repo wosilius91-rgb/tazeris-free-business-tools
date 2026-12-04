@@ -1,4 +1,4 @@
-"""Conservative, read-only worldwide offer comparison for private valuations.
+"""Conservative, read-only Lithuania-targeted offer comparison for private valuations.
 
 Search snippets locate pages; they never supply an accepted price. ``verified``
 means that the original product page was fetched and its own offer parsed. It
@@ -85,6 +85,19 @@ def _url(value):
     """Global public DNS names; resolution is separately checked and pinned."""
     from auto_parts_domain import safe_source_url
     return safe_source_url(value)
+
+
+def lithuanian_offer_url(url):
+    """Conservative market scope: Lithuanian-targeted public .lt URLs.
+
+    A country-code domain is not proof of the seller's physical location.
+    International sites and non-EUR offers are excluded from local estimates.
+    """
+    try:
+        host = urlsplit(_url(url)).hostname or ""
+        return host.endswith(".lt")
+    except (ValueError, TypeError, AttributeError):
+        return False
 
 
 def _key(url):
@@ -286,6 +299,14 @@ def validated_offer_evidence(source):
         return entry
     except (ValueError, TypeError, KeyError, InvalidOperation, AttributeError):
         return None
+
+
+def validated_local_offer_evidence(source):
+    """Only original EUR offers on Lithuanian-targeted sites may price a draft."""
+    entry = validated_offer_evidence(source)
+    if entry is None or not lithuanian_offer_url(entry["url"]) or entry["original_currency"] != "EUR":
+        return None
+    return entry
 
 
 class _Page(HTMLParser):
@@ -702,7 +723,7 @@ def _lookup(query, deadline):
         return []
     from ddgs import DDGS
     try:
-        return list(DDGS(timeout=min(6, max(1, deadline - time.monotonic()))).text(query, region="wt-wt", max_results=12))
+        return list(DDGS(timeout=min(6, max(1, deadline - time.monotonic()))).text(query, region="lt-lt", max_results=12))
     except Exception as exc:
         logging.warning("AUTOVALTA automatic price lookup unavailable: %s", type(exc).__name__)
         return []
@@ -726,7 +747,7 @@ def _run(tasks, deadline):
 def estimate(identity):
     """Return a reviewable median + 80% suggestion, or honest missing-price state."""
     result = {"market": None, "quick": None, "sources": [], "pricing_state": "needs_price",
-              "notice": "Pasaulio svetainėse nepavyko patikrinti tinkamo aktyvaus tos pačios prekės pasiūlymo. Kaina nespėjama; patikslinkite modelį arba kainą prieš tvirtindami."}
+              "notice": "Lietuvos rinkai skirtose .lt svetainėse nepavyko patikrinti tinkamo aktyvaus tos pačios prekės pasiūlymo eurais. Kaina nespėjama; patikslinkite modelį arba kainą prieš tvirtindami."}
     if not isinstance(identity, dict):
         return result
     query = identity.get("search_query") or identity.get("name", "")
@@ -744,13 +765,15 @@ def estimate(identity):
     for code in _codes(identity):
         if re.sub(r"[^a-z0-9]", "", _norm(code)) not in re.sub(r"[^a-z0-9]", "", _norm(query)):
             query += " " + code
-    # Keep one full query and one language-neutral model/code query worldwide.
-    # The latter can find an English/German original even when the owner uses LT.
+    # Query the Lithuanian market in two forms; filter actual URLs as well.
+    # Search-engine region/site hints alone cannot enforce market scope.
     generations = re.findall(r"\b(?:ii|iii|iv|vi|vii|viii|ix)\+?\b", _norm(query))
     model_terms = " ".join(dict.fromkeys(_specific_words(query) + generations + _codes(identity)))
     condition_term = "new" if condition == "new" else "used"
-    queries = [query + " price " + condition_term, model_terms + " " + condition_term + " for sale"]
-    # Keep time for original pages and a dated ECB rate after slower engines.
+    local_condition = "naujas" if condition == "new" else "naudotas"
+    queries = [query + " kaina " + condition_term + " site:.lt",
+               model_terms + " " + local_condition + " kaina " + condition_term + " site:.lt"]
+    # Keep time for original pages after slower engines.
     search_deadline = min(deadline - 15, time.monotonic() + SEARCH_SECONDS)
     batches = _run([(_lookup, (q, search_deadline)) for q in queries], search_deadline)
     urls, seen = [], set()
@@ -765,7 +788,7 @@ def estimate(identity):
                 key = _key(url)
             except (TypeError, ValueError):
                 continue
-            if key not in seen:
+            if lithuanian_offer_url(url) and key not in seen:
                 seen.add(key)
                 urls.append(url)
     pages = _run([(_fetch_page, (url, min(deadline, time.monotonic() + 8))) for url in urls[:MAX_PAGES]], deadline)
@@ -773,8 +796,12 @@ def estimate(identity):
     for page in pages:
         if not isinstance(page, tuple) or len(page) != 2:
             continue
+        # A local search hit can redirect abroad. Check the final URL and canonical
+        # offer again, and never convert foreign currencies into local prices.
+        if not lithuanian_offer_url(page[0]):
+            continue
         source = parse_product_page(page[0], page[1], identity)
-        if source and _key(source["url"]) not in seen:
+        if source and source["currency"] == "EUR" and lithuanian_offer_url(source["url"]) and _key(source["url"]) not in seen:
             seen.add(_key(source["url"]))
             sources.append(_eur_source(source, deadline))
     wanted = "new" if identity.get("condition") == "new" else "used"
@@ -782,7 +809,7 @@ def estimate(identity):
     result["sources"] = comparable if comparable else sources
     if not comparable or (len(comparable) == 1 and not _single_exact(identity)):
         if sources:
-            result["notice"] = "Rasti originalūs pasiūlymai, tačiau trūksta tikslaus modelio, tinkamos būklės arba patikimo valiutos kurso. Naujų ir naudotų prekių kainos nesumaišytos."
+            result["notice"] = "Rasti originalūs pasiūlymai eurais, tačiau trūksta tikslaus modelio arba tinkamos būklės. Naujų ir naudotų prekių kainos nesumaišytos."
         return result
     values = sorted(_cents(source["price"]) for source in comparable)
     if values[-1] > values[0] * Decimal("2.5"):
@@ -793,7 +820,7 @@ def estimate(identity):
     quick = max(1, (median * 80 + 50) // 100)
     notice = ("Preliminari kaina pagal vieną tikslų aktyvų tos pačios prekės ir būklės pasiūlymą. " if n == 1 else
               "Orientacinė kaina pagal patikrintų originalių pasiūlymų medianą. ")
-    notice += "Greito pardavimo pasiūlymas – 80 % jos. Tai prašomos, ne įvykusių pardavimų kainos; pristatymas ir importo mokesčiai neįskaičiuoti. Prieš įrašydami patvirtinkite būklę ir komplektaciją."
+    notice += "Greito pardavimo pasiūlymas – 80 % jos. Palygintos Lietuvos rinkai skirtos .lt svetainės; pardavėjo fizinė vieta nepatvirtinta. Tai prašomos, ne įvykusių pardavimų kainos; pristatymas neįskaičiuotas. Prieš įrašydami patvirtinkite būklę ir komplektaciją."
     result.update(market=median / 100, quick=quick / 100, pricing_state="ready",
                   preliminary=n == 1, comparable_count=n, notice=notice)
     return result

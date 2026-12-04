@@ -424,12 +424,12 @@ class ProviderPostgresTests(unittest.TestCase):
         self.assertNotIn("/api/image/", json.dumps(payload))
         self.assertNotIn(key, json.dumps(payload))
 
-    def test_one_exact_worldwide_offer_reaches_the_editable_draft_as_preliminary(self):
+    def test_one_exact_local_offer_reaches_the_editable_draft_as_preliminary(self):
         self.connect()
         key = self.upload()
         identity = {**IDENTITY, "name": "Sepura SCC3 valdymo pultas",
                     "search_query": "Sepura SCC3 control head", "confidence": "medium"}
-        url = "https://example.com/used/sepura-scc3-control-head"
+        url = "https://example.lt/used/sepura-scc3-control-head"
         offer = {"@type": "Product", "name": "Sepura SCC3 control head", "offers": {
             "@type": "Offer", "price": 110, "priceCurrency": "EUR",
             "availability": "https://schema.org/InStock", "itemCondition": "https://schema.org/UsedCondition"}}
