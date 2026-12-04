@@ -308,7 +308,7 @@ def handle(h):
                 else:
                     body(h)
                     found=queue.reject(key)
-                reply(h,200 if found else 404,{"ok":found} if found else {"error":"Not found"})
+                reply(h,200 if found else 404,dict(ok=True, **(found if isinstance(found,dict) else {})) if found else {"error":"Not found"})
             elif path=="/api/items":
                 from auto_parts_domain import validate_valuation
                 data=body(h)

@@ -95,7 +95,7 @@ def insert_item(payload, request_id=None, search_id=None):
             from auto_parts_valuation_queue import initialize as initialize_queue
             initialize_queue(conn)
             queued = conn.execute(
-                "SELECT photos,rejected_at,status,search_payload FROM auto_parts_valuation_queue WHERE id=%s FOR UPDATE",
+                "SELECT photos,rejected_at,status,search_payload,draft_payload FROM auto_parts_valuation_queue WHERE id=%s FOR UPDATE",
                 (key,)).fetchone()
             if queued is not None and queued[1] is not None:
                 raise InventoryConflict("Rejected valuation request")
@@ -112,7 +112,7 @@ def insert_item(payload, request_id=None, search_id=None):
             # from an older tab must not become stock after a newer search
             # finishes (or after a reviewed draft cancels that search).
             if queued is not None and queued[2] != "completed":
-                current_search = (queued[3] or {}).get("search_id")
+                current_search = (queued[3] or {}).get("search_id") or (queued[4] or {}).get("review_id")
                 if current_search != search_id:
                     raise InventoryConflict("Vertinimas pasikeitė. Atverkite naujausią juodraštį ir patikrinkite kainas.")
             if queued is None and search_id is not None:

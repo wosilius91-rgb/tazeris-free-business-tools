@@ -166,7 +166,8 @@ def edit_identity(key, name, description, review=_UNCHANGED):
         sources=[dict(url=s["url"],price=money(s["price"])/100,
                       title=str(s.get("title",""))[:300],admin_confirmed=True)
                  for s in review["sources"]]
-        reviewed=dict(identity,market=m/100,quick=q/100,sources=sources,reviewed_by_admin=True)
+        reviewed=dict(identity,market=m/100,quick=q/100,sources=sources,reviewed_by_admin=True,
+                      review_id=str(uuid.uuid4()))
     with store.connection() as conn:
         initialize(conn)
         row=conn.execute("""SELECT status,rejected_at FROM auto_parts_valuation_queue
@@ -191,7 +192,7 @@ def edit_identity(key, name, description, review=_UNCHANGED):
                 status='needs_review',note=NULL,
                 identity_payload=%s::jsonb, updated_at=now() WHERE id=%s""",
                 (identity["name"],identity["name"],review is None,json.dumps(identity,ensure_ascii=False),key))
-    return True
+    return {"review_id": reviewed["review_id"]} if reviewed is not None else True
 
 def begin_search(key, name, description):
     """Claim an immediate, private search. The claim expires after 120 seconds."""

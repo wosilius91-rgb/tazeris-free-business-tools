@@ -140,7 +140,7 @@ function openDraft(job, hint=''){
   if(job.status==='ready'&&job.draft?.reviewed_by_admin===true&&job.draft.name===el('sharedName').value.trim()){
     const d=job.draft,g=searchGeneration,session=sessionGeneration;
     const current=()=>admin&&g===searchGeneration&&session===sessionGeneration&&submissionId===job.id&&el('sharedName').value.trim()===d.name;
-    showComparableEvidence(d.name,d.sources||[],current,'Išsaugoti administratoriaus patikrinti skelbimai. Prieš įrašydami patikrinkite, ar kainos vis dar aktualios.',true);
+    showComparableEvidence(d.name,d.sources||[],current,'Išsaugoti administratoriaus patikrinti skelbimai. Prieš įrašydami patikrinkite, ar kainos vis dar aktualios.',true,d.review_id||null);
   }else if(job.search&&job.search.name===el('sharedName').value.trim()&&['needs_review','failed'].includes(job.search.state)){
     const d=job.search,g=searchGeneration,session=sessionGeneration;
     const current=()=>admin&&g===searchGeneration&&session===sessionGeneration&&submissionId===job.id&&el('sharedName').value.trim()===d.name;
@@ -452,8 +452,8 @@ function priceInput(value){
   return Number.isSafeInteger(cents)&&cents>0&&cents<=100000000?cents/100:NaN;
 }
 function showComparableEvidence(name,initial,current,note='',restoreConfirmed=false,searchId=null){
-  evidenceSearchId=searchId;
   if(!current())return;
+  evidenceSearchId=searchId;
   const evidence=el('sharedEvidence'),summary=document.createElement('p'),rows=document.createElement('div'),selected=new Map(),known=new Set();
   evidence.replaceChildren(summary,rows);
   const refreshQuote=()=>{
@@ -524,9 +524,9 @@ el('sharedDraftSave').onclick=async()=>{
   try{
     const quote=sharedQuote&&sharedQuote.name===name?sharedQuote:null;
     const review=quote?{market:quote.market,quick:quote.quick,sources:quote.sources}:null;
-    await api('valuation-requests/'+id+'/identity',{name,description,review});
+    const saved=await api('valuation-requests/'+id+'/identity',{name,description,review});
     if(submissionId===id&&g===searchGeneration){
-      if(review){activeSearch=null;evidenceSearchId=null;}
+      if(review){activeSearch=null;evidenceSearchId=saved.review_id||null;}
       el('sharedUploadStatus').textContent=review?'Privatus juodraštis su patikrintomis kainomis išsaugotas. Į sandėlį neįrašytas.':'Privatus juodraštis išsaugotas.';
     }
     await refreshRequests();
@@ -564,7 +564,7 @@ function approvalCostFields(kind,value,date){
 }
 el('sharedCommit').onclick=async()=>{
   const q=sharedQuote,description=el('sharedDescription').value.trim(),photo=el('sharedUploadStatus').dataset.photo;
-  if(!q||!description||!photo||commitBusy||q.name!==el('sharedName').value.trim())return;
+  if(!q||!description||!photo||commitBusy||el('sharedDraftSave').disabled||q.name!==el('sharedName').value.trim())return;
   let cost;
   try{cost=approvalCostFields(el('sharedKind').value,el('sharedPurchaseCost').value,el('sharedPurchasedOn').value)}catch(e){el('sharedUploadStatus').textContent=e.message;return}
   const b=el('sharedCommit');

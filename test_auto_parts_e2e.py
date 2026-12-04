@@ -409,6 +409,14 @@ class EndToEnd(unittest.TestCase):
                 post(review_path,review_data,200)
                 reviewed=next(j for j in get("/api/valuation-requests",200,True)["requests"] if j["id"]==review_key)
                 reviewed_approval=dict(reviewed["draft"],request_id=review_key,photo=other,photos=[other])
+                first_revision=reviewed["draft"]["review_id"]
+                second_revision=post(review_path,review_data,200)[0]["review_id"]
+                self.assertNotEqual(first_revision,second_revision)
+                post("/api/items",reviewed_approval,409)
+                post("/api/items",dict(reviewed_approval,search_id=first_revision),409)
+                self.assertFalse(any(i["id"]==review_key for i in get("/api/items",200,True)["items"]))
+                get("/api/items/"+review_key+"/publications",404,True)
+                reviewed_approval["search_id"]=second_revision
                 post("/api/items",reviewed_approval,201)
                 post("/api/items",reviewed_approval,201)
                 # Event-driven search is durable and never approves a draft.
