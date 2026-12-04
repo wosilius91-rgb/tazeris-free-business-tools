@@ -338,9 +338,15 @@ class DuplicateSearchSnippetTests(unittest.TestCase):
     def test_reconcile_duplicate_snippets(self):
         from auto_parts_server import accumulate_listing, summarize_listings
         cases = [
-            ([("Detalė",""),("Detalė","40 €")],40,False),
+            ([("Detalė",""),("Detalė","40 €")],None,False),
             ([("Detalė","40 €"),("Detalė","50 €")],None,True),
-            ([("Detalė","40 €"),("Detalė","40 EUR")],40,False),
+            ([("Detalė","40 €"),("Detalė","40 EUR")],None,False),
+            ([("Detalė 40 €",""),("Detalė","40 EUR")],40,False),
+            ([("Detalė","40 EUR"),("Detalė 40 €","")],40,False),
+            ([("Detalė 40 €",""),("Detalė","50 €")],None,True),
+            ([("Detalė","50 €"),("Detalė 40 €","")],None,True),
+            ([("Detalė","Susijusi prekė 90 €")],None,False),
+            ([("Detalė","Pristatymas: 5 €")],None,False),
             ([("Detalė",""),("Detalė","")],None,False),
             ([("Detalė 40 €","Susijusi 90 €")],40,False),
             ([("Detalė","40 € 50 €")],None,True),
@@ -360,6 +366,23 @@ class DuplicateSearchSnippetTests(unittest.TestCase):
                     self.assertEqual(len(prices),1)
                     self.assertEqual(prices[0]["price"],expected)
                     self.assertFalse(prices[0]["verified"])
+
+
+class BodyOnlyPriceTests(unittest.TestCase):
+    def test_related_body_price_is_never_prefilled(self):
+        from unittest.mock import patch
+        from auto_parts_server import price_results
+        with patch("auto_parts_server.DDGS") as client:
+            client.return_value.text.return_value = [{
+                "href": "https://rrr.lt/autodalis/abc123-radio",
+                "title": "Audi A6 radijas",
+                "body": "Susijusi prekė: generatorius 90 €"}]
+            status, result = price_results("Audi A6 radijas")
+        self.assertEqual(status, 200)
+        self.assertEqual(result["prices"], [])
+        self.assertEqual(len(result["candidates"]), 1)
+        self.assertIsNone(result["candidates"][0]["price"])
+        self.assertFalse(result["candidates"][0]["verified"])
 
 
 class ContradictoryListingStatusTests(unittest.TestCase):

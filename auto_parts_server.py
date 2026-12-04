@@ -330,17 +330,22 @@ def matching_listing(q,title,body,url):
 
 def accumulate_listing(groups,key,url,title,body):
  # Search engines may return the same listing with stale or incomplete snippets.
- vals=snippet_prices(title) or snippet_prices(body)
+ # The body can quote a related product, shipping, or a recommendation.
+ # Keep body-only amounts as ambiguity evidence, never as a prefilled price.
+ title_vals=snippet_prices(title)
+ vals=title_vals or snippet_prices(body)
  if key not in groups:
-  groups[key]={'url':url,'title':title,'values':set()}
+  groups[key]={'url':url,'title':title,'values':set(),'title_values':set()}
  groups[key]['values'].update(vals)
+ groups[key]['title_values'].update(title_vals)
  if not groups[key]['title'] and title:groups[key]['title']=title
 
 def summarize_listings(groups):
  prices=[];candidates=[]
  for item in groups.values():
   vals=item['values'];base=dict(url=item['url'],title=item['title'],verified=False)
-  if len(vals)==1:prices.append(dict(base,price=next(iter(vals)),source='search_snippet'))
+  if len(vals)==1 and item['title_values']==vals:
+   prices.append(dict(base,price=next(iter(vals)),source='search_snippet'))
   elif len(candidates)<40:candidates.append(dict(base,price=None,source='search_candidate',conflicting_prices=len(vals)>1))
  prices.sort(key=lambda x:x['price'])
  return prices,candidates
