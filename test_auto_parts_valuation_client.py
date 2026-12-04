@@ -10,6 +10,19 @@ NODE=shutil.which("node")
 
 @unittest.skipUnless(NODE,"Node unavailable")
 class ValuationClientTests(unittest.TestCase):
+    def test_legacy_archive_does_not_offer_unverified_valuation(self):
+        html=(ROOT/"auto_parts.html").read_text(encoding="utf-8")
+        archive=html.split('<details id="localArchive" hidden>',1)[1].split('</script>',1)[0]
+        self.assertIn('Vietinis istorinis archyvas',archive)
+        self.assertIn('<section id="inventory">',archive)
+        self.assertIn("localStorage.getItem('tazeris-parts-v1')",archive)
+        self.assertIn("localStorage.setItem('tazeris-parts-v1'",archive)
+        self.assertIn('id="exportInventory"',archive)
+        self.assertIn('id="importInventory"',archive)
+        for unsafe in ('data-page="estimate"','id="photo"','id="save"','vit-gpt2-image-captioning',"fetch('/prices?q="):
+            self.assertNotIn(unsafe,archive)
+        self.assertIn('id="sharedCommit"',html)
+
     def test_private_draft_refresh_and_source_keys(self):
         html=(ROOT/"auto_parts.html").read_text(encoding="utf-8")
         scripts=re.findall(r"<script(?:\s[^>]*)?>(.*?)</script>",html,re.S)
