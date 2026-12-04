@@ -208,7 +208,7 @@ async function refreshRequests(){
           if(commitBusy||el('sharedUpload').disabled||reject.disabled||!confirm('Atmesti šį privatų juodraštį? Į sandėlį jis nepateks.'))return;
           reject.disabled=true;
           try{
-            await api('valuation-requests/'+job.id+'/reject',{});
+            await api('valuation-requests/'+job.id+'/reject',{edit_revision:job.edit_revision});
             if(submissionId===job.id)resetUpload();
             await refreshRequests();
           }catch(e){msg(e.message)}finally{reject.disabled=false}

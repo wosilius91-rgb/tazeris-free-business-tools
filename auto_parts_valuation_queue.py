@@ -328,19 +328,20 @@ def finish_search(key, token, status, result):
             updated_at=now() WHERE id=%s""",(json.dumps(saved,ensure_ascii=False),key))
     return True
 
-def reject(key):
+def reject(key, expected_revision=None):
     key=request_id(key)
     with store.connection() as conn:
         initialize(conn)
-        row=conn.execute("""SELECT status,rejected_at FROM auto_parts_valuation_queue
+        row=conn.execute("""SELECT status,rejected_at,edit_revision FROM auto_parts_valuation_queue
             WHERE id=%s FOR UPDATE""",(key,)).fetchone()
         if not row: return False
         if row[0]=="completed" or conn.execute(
             "SELECT 1 FROM auto_parts_inventory WHERE id=%s",(key,)).fetchone():
             raise store.InventoryConflict("Approved item cannot be rejected")
         if row[1] is None:
+            check_edit_revision(expected_revision,row[2])
             conn.execute("""UPDATE auto_parts_valuation_queue SET status='needs_review',
-                rejected_at=now(),updated_at=now(),note=NULL WHERE id=%s""",(key,))
+                rejected_at=now(),updated_at=now(),note=NULL,edit_revision=edit_revision+1 WHERE id=%s""",(key,))
     return True
 
 def valuation(result):

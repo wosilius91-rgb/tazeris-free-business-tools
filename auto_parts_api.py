@@ -306,8 +306,8 @@ def handle(h):
                     review={"review":data["review"]} if "review" in data else {}
                     found=queue.edit_identity(key,data["name"],data.get("description",""),expected_revision=data.get("edit_revision"),**review)
                 else:
-                    body(h)
-                    found=queue.reject(key)
+                    data=body(h)
+                    found=queue.reject(key,data.get("edit_revision"))
                 reply(h,200 if found else 404,dict(ok=True, **(found if isinstance(found,dict) else {})) if found else {"error":"Not found"})
             elif path=="/api/items":
                 from auto_parts_domain import validate_valuation
