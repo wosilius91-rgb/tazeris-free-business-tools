@@ -200,6 +200,27 @@ class ListingSearchRegressionTests(unittest.TestCase):
             with self.subTest(query=query, title=title):
                 self.assertEqual(matching_listing(query, title, body, "https://rrr.lt/autodalis/" + slug), expected)
 
+    def test_numeric_and_roman_named_generations(self):
+        from auto_parts_server import matching_listing
+        cases = [
+            ("VW Golf 5 žibintas", "VW Golf 6 žibintas", "Golf 5", False),
+            ("VW Golf 5 žibintas", "Volkswagen Golf V žibintas", "", True),
+            ("VW Golf MK5 žibintas", "VW Golf 5 žibintas", "", True),
+            ("VW Golf VII", "VW Golf 7", "", True),
+            ("VW Golf 5 žibintas", "VW Golf žibintas", "Golf V", False),
+            ("VW Golf 5 žibintas", "VW Golf 5 Golf 6 žibintas", "", False),
+            ("Ford Focus II generatorius", "Ford Focus Mk2 generatorius", "", True),
+            ("Ford Focus 2 generatorius", "Ford Focus 3 generatorius", "", False),
+            ("Škoda Octavia III žibintas", "Skoda Octavia 3 žibintas", "", True),
+            ("VW Golf 2.0 TDI", "VW Golf 2.0 TDI", "", True),
+            ("VW Golf 2015 žibintas", "VW Golf 2015 žibintas", "", True),
+            ("VW Golf 5 1K0941005C žibintas", "VW Golf V 1K0941005F žibintas", "", False),
+        ]
+        for query,title,body,expected in cases:
+            with self.subTest(query=query,title=title):
+                self.assertEqual(matching_listing(query,title,body,
+                    "https://rrr.lt/autodalis/abc123-vw-golf-5-zibintas"),expected)
+
 class PriceSnippetRegressionTests(unittest.TestCase):
     def test_only_unambiguous_amounts(self):
         from auto_parts_server import snippet_prices

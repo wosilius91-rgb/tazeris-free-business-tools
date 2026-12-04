@@ -185,10 +185,38 @@ def compact_oem_labels(value):
                lambda m:re.sub(r'[ ._-]','',m.group()),value)
  return value
 
+# Some common model generations are written as Golf 5, Golf V or Golf Mk5.
+# Do not silently drop a short generation number as a generic search word.
+# Require the generation in the actual listing title, not a related snippet,
+# and do not confuse a decimal engine size (2.0) with a generation.
+_NAMED_GENERATION=re.compile(
+ r'\b(golf|focus|mondeo|octavia|fabia|superb|megane|clio|scenic|laguna|espace)'
+ r'[\s-]+(?:mk[\s-]*)?(10|[1-9]|viii|vii|iii|vi|iv|ix|ii|x|v|i)'
+ r'(?![a-z0-9]|[.,]\d)')
+_ROMAN_GENERATIONS={v:i for i,v in enumerate(('i','ii','iii','iv','v','vi','vii','viii','ix','x'),1)}
+
+def named_generations(text):
+ result={}
+ for model,raw in _NAMED_GENERATION.findall(search_text(text)):
+  result.setdefault(model,set()).add(int(raw) if raw.isdigit() else _ROMAN_GENERATIONS[raw])
+ return result
+
+def match_named_generation_query(query,title):
+ wanted=named_generations(query)
+ if not wanted:return query
+ found=named_generations(title)
+ if any(len(gens)!=1 or found.get(model)!=gens for model,gens in wanted.items()):
+  return None
+ # The paired generation is now verified as a single equivalent spelling.
+ # The remaining model/make/OEM/part checks still run normally.
+ return _NAMED_GENERATION.sub(lambda m:m.group(1),query)
+
 def matching_listing(q,title,body,url):
  formatted=formatted_oem_match(q,title)
  if formatted is not None:return formatted
  q=compact_oem_labels(q)
+ q=match_named_generation_query(q,title)
+ if q is None:return False
  title_normalized=compact_oem_labels(title)
  # A short number alone may be a price, year or listing ID rather than an OEM.
  # Standalone mixed codes must occur as complete tokens in the listing title.
