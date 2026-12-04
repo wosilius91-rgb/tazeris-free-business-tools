@@ -274,25 +274,36 @@ def claim_async_search():
     now=datetime.now(timezone.utc).timestamp()
     with store.connection() as conn:
         initialize(conn)
-        row=conn.execute("""SELECT id,search_payload FROM auto_parts_valuation_queue
-            WHERE status='needs_review' AND rejected_at IS NULL
-              AND search_payload ? 'search_id'
-              AND ((search_payload->>'state'='queued' AND
-                    COALESCE((search_payload->>'retry_after')::double precision,0) <= %s) OR
-                (search_payload->>'state'='evaluating' AND
-                 (search_payload->>'started_at')::double precision <= %s))
-              AND NOT EXISTS (SELECT 1 FROM auto_parts_inventory i WHERE i.id=auto_parts_valuation_queue.id)
-            ORDER BY (search_payload->>'queued_at')::double precision ASC,id
-            LIMIT 1 FOR UPDATE SKIP LOCKED""",(now,now-180)).fetchone()
-        if not row: return None
-        key,payload=row
-        token=str(uuid.uuid4())
-        payload.pop("retry_after",None)
-        payload.update(state="evaluating",token=token,started_at=now,
-                       attempts=payload.get("attempts",0)+1)
-        conn.execute("""UPDATE auto_parts_valuation_queue SET search_payload=%s::jsonb,
-            updated_at=now() WHERE id=%s""",(json.dumps(payload,ensure_ascii=False),key))
-        return str(key),payload["name"],token
+        while True:
+            row=conn.execute("""SELECT id,search_payload FROM auto_parts_valuation_queue
+                WHERE status='needs_review' AND rejected_at IS NULL
+                  AND search_payload ? 'search_id'
+                  AND ((search_payload->>'state'='queued' AND
+                        COALESCE((search_payload->>'retry_after')::double precision,0) <= %s) OR
+                    (search_payload->>'state'='evaluating' AND
+                     (search_payload->>'started_at')::double precision <= %s))
+                  AND NOT EXISTS (SELECT 1 FROM auto_parts_inventory i WHERE i.id=auto_parts_valuation_queue.id)
+                ORDER BY (search_payload->>'queued_at')::double precision ASC,id
+                LIMIT 1 FOR UPDATE SKIP LOCKED""",(now,now-180)).fetchone()
+            if not row: return None
+            key,payload=row
+            # A crash consumes an attempt too. Never reclaim a fourth lease
+            # after repeated worker interruptions; fence the expired token.
+            if payload.get("attempts",0)>=3:
+                failed=dict(state="failed",name=payload["name"],
+                    search_id=payload["search_id"],finished_at=now,
+                    prices=[],candidates=[],notice="",
+                    error="Paieška nutrūko po 3 bandymų. Bandykite dar kartą.")
+                conn.execute("""UPDATE auto_parts_valuation_queue SET search_payload=%s::jsonb,
+                    updated_at=now() WHERE id=%s""",(json.dumps(failed,ensure_ascii=False),key))
+                continue
+            token=str(uuid.uuid4())
+            payload.pop("retry_after",None)
+            payload.update(state="evaluating",token=token,started_at=now,
+                           attempts=payload.get("attempts",0)+1)
+            conn.execute("""UPDATE auto_parts_valuation_queue SET search_payload=%s::jsonb,
+                updated_at=now() WHERE id=%s""",(json.dumps(payload,ensure_ascii=False),key))
+            return str(key),payload["name"],token
 
 def process_async_search(lookup):
     job=claim_async_search()

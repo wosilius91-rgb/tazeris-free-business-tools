@@ -499,6 +499,28 @@ class EndToEnd(unittest.TestCase):
                     else:
                         self.assertEqual(current["search"]["state"],"failed")
                         self.assertIsNone(queue.claim_async_search())
+                # Three interrupted leases must also exhaust the retry budget.
+                interrupted=post(async_path,request,202)[0]
+                expired_tokens=[]
+                for attempt in (1,2,3):
+                    lease=queue.claim_async_search()
+                    self.assertEqual(lease[:2],(async_key,identity["name"]))
+                    self.assertNotIn(lease[2],expired_tokens)
+                    expired_tokens.append(lease[2])
+                    with store.connection() as conn:
+                        conn.execute("""UPDATE auto_parts_valuation_queue SET
+                            search_payload=jsonb_set(search_payload,'{started_at}','0'::jsonb)
+                            WHERE id=%s""",(async_key,))
+                self.assertIsNone(queue.claim_async_search())
+                current=next(j for j in get("/api/valuation-requests",200,True)["requests"] if j["id"]==async_key)
+                self.assertEqual(current["search"]["state"],"failed")
+                self.assertEqual(current["search"]["search_id"],interrupted["search_id"])
+                self.assertNotIn("token",current["search"])
+                self.assertEqual(current["search"]["prices"],[])
+                for expired in expired_tokens:
+                    self.assertFalse(queue.finish_search(async_key,expired,200,fixture))
+                self.assertFalse(any(i["id"]==async_key for i in get("/api/preview/items",200,True)["items"]))
+                self.assertEqual(call(other)[0],404)
                 # A later manual retry may succeed; the search is still private.
                 retry=post(async_path,request,202)[0]
                 self.assertTrue(queue.process_async_search(unavailable))
