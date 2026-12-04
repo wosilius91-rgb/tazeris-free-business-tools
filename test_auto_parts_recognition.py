@@ -391,6 +391,41 @@ class ProviderPostgresTests(unittest.TestCase):
         self.assertNotIn("/api/image/", json.dumps(payload))
         self.assertNotIn(key, json.dumps(payload))
 
+    def test_one_exact_worldwide_offer_reaches_the_editable_draft_as_preliminary(self):
+        self.connect()
+        key = self.upload()
+        identity = {**IDENTITY, "name": "Sepura SCC3 valdymo pultas",
+                    "search_query": "Sepura SCC3 control head", "confidence": "medium"}
+        url = "https://example.com/used/sepura-scc3-control-head"
+        offer = {"@type": "Product", "name": "Sepura SCC3 control head", "offers": {
+            "@type": "Offer", "price": 110, "priceCurrency": "EUR",
+            "availability": "https://schema.org/InStock", "itemCondition": "https://schema.org/UsedCondition"}}
+        page = '<h1>Sepura SCC3 control head</h1><script type="application/ld+json">' + json.dumps(offer) + "</script>"
+        with provider(identity), patch("ddgs.DDGS.text", return_value=[{"href": url}]), \
+             patch("auto_parts_market._fetch_page", return_value=(url, page)):
+            self.assertTrue(queue.process_recognition(recognition.recognise))
+        draft = self.job(key)["draft"]
+        self.assertEqual((draft["market"], draft["quick"]), (110, 88))
+        self.assertTrue(draft["preliminary"])
+        self.assertEqual(draft["comparable_count"], 1)
+        self.assertIn("Preliminari", draft["notice"])
+        self.assertEqual(draft["sources"][0]["url"], url)
+        self.assertEqual(store.list_items(), [])
+
+    def test_unverified_links_cannot_become_automatic_prices(self):
+        self.connect()
+        for sources in ([{"url": "https://example.com/item", "price": 110}],
+                        [{"url": "https://example.com/one", "price": 100},
+                         {"url": "https://example.net/two", "price": 120}]):
+            key = self.upload()
+            candidate = {"market": 110, "quick": 88, "sources": sources, "pricing_state": "ready",
+                         "preliminary": True, "comparable_count": 1}
+            with provider(IDENTITY), patch("auto_parts_market.estimate", return_value=candidate):
+                self.assertTrue(queue.process_recognition(recognition.recognise))
+            self.assertIsNone(self.job(key)["draft"]["market"])
+            self.assertIsNone(self.job(key)["draft"]["quick"])
+        self.assertEqual(store.list_items(), [])
+
     def test_invalid_preview_and_model_schema_fail_without_exposing_raw_response(self):
         self.connect()
         for previews in ([], [None], ["not-base64"], [base64.b64encode(b"\xff\xd8" + TOKEN.encode()).decode()]):

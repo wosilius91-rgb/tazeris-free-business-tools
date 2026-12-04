@@ -359,7 +359,7 @@ def recognise(claim):
               "notice": "Atpažinimas nepakankamai patikimas, todėl kaina nespėjama. Patikslinkite daiktą arba pridėkite jo etiketės nuotrauką."}
     if identity["confidence"] != "low":
         try:
-            from auto_parts_market import estimate
+            from auto_parts_market import estimate, validated_offer_evidence
             from auto_parts_domain import money, quick_sale_cents
             candidate = estimate(identity)
             if (not isinstance(candidate, dict) or not isinstance(candidate.get("sources"), list)
@@ -367,13 +367,16 @@ def recognise(claim):
                     or not isinstance(candidate.get("notice", ""), str)):
                 raise ValueError("Invalid market result")
             prices = dict(candidate, market=None, quick=None, pricing_state="needs_price")
-            if candidate.get("pricing_state") in ("ready", "priced") and len(candidate["sources"]) >= 2:
+            verified = [source for source in candidate["sources"] if validated_offer_evidence(source) is not None]
+            sufficient = len(verified) >= 2 or (len(verified) == 1 and candidate.get("preliminary") is True
+                                               and candidate.get("comparable_count") == 1)
+            if candidate.get("pricing_state") in ("ready", "priced") and sufficient:
                 market = candidate.get("market")
                 cents = money(market) if market is not None and not isinstance(market, bool) else 0
                 if cents > 0:
                     prices.update(market=cents / 100, quick=quick_sale_cents(cents) / 100, pricing_state="priced")
         except Exception:
-            prices = {"market": None, "quick": None, "sources": [], "pricing_state": "needs_price", "notice": "Atpažinimas parengtas, tačiau Lietuvos kainų šaltiniai dabar nepasiekiami. Aprašymas išsaugotas; kainą galite įvesti arba pakartoti paiešką."}
+            prices = {"market": None, "quick": None, "sources": [], "pricing_state": "needs_price", "notice": "Atpažinimas parengtas, tačiau rinkos kainų šaltiniai dabar nepasiekiami. Aprašymas išsaugotas; kainą galite įvesti arba pakartoti paiešką."}
     notices = identity["uncertainties"] + ([prices.get("notice", "")] if prices.get("notice") else [])
     return dict(identity, **{k: prices.get(k) for k in ("market", "quick", "sources", "pricing_state")},
                 confidence={"high": 0.9, "medium": 0.6, "low": 0.2}[identity["confidence"]],

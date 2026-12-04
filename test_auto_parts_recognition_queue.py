@@ -5,6 +5,7 @@ use a customer's photos, prices, contacts, inventory, or external listings.
 """
 import base64
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 import http.client
 import http.server
 from io import BytesIO
@@ -26,7 +27,10 @@ def result(**changes):
     value=dict(name="TESTINĖ nešiojama racija",description="Izoliuoto testo radijo ryšio įrenginys.",
                market=40,pricing_state="priced",kind="part",confidence=.9,
                sources=[{"url":"https://example.lt/sintetinis-skelbimas","price":40,
-                         "title":"Tik sintetinis palyginimas","verified_by":"not-trusted","admin_confirmed":True}])
+                         "title":"Tik sintetinis palyginimas","verified_by":"not-trusted","admin_confirmed":True,
+                         "currency":"EUR","condition":"used","active":True,"identity_match":"exact",
+                         "source":"product_page","evidence":"jsonld_offer","verified":True,
+                         "observed_at":datetime.now(timezone.utc).isoformat()}])
     value.update(changes)
     return value
 
@@ -49,6 +53,29 @@ class RecognitionRules(unittest.TestCase):
         for prices in ((0,0),(10,11),(True,1),(10,None)):
             with self.subTest(prices=prices), self.assertRaises(ValueError):
                 owner_prices(*prices)
+
+    def test_worldwide_original_offer_and_fx_evidence_survive_but_unverified_prices_do_not(self):
+        from auto_parts_market import ECB_URL
+        source = dict(result()["sources"][0], url="https://radio-store.co.uk/products/scc3", price=100,
+                      original_price=84, original_currency="GBP", exchange_rate="0.84",
+                      exchange_rate_date=datetime.now(timezone.utc).date().isoformat(),
+                      exchange_rate_source=ECB_URL, exchange_rate_basis="foreign_units_per_eur")
+        draft = queue.recognition_draft(result(market=100, sources=[source]))
+        self.assertEqual((draft["market"], draft["quick"]), (100, 80))
+        self.assertTrue(draft["preliminary"])
+        self.assertEqual(draft["comparable_count"], 1)
+        self.assertIn("Preliminari", draft["notice"])
+        self.assertEqual(draft["sources"][0]["original_price"], 84)
+        self.assertEqual(draft["sources"][0]["original_currency"], "GBP")
+        self.assertEqual(draft["sources"][0]["exchange_rate_date"], source["exchange_rate_date"])
+        for changes in ({"verified": False}, {"source": "search_snippet"}, {"active": False},
+                        {"currency": "GBP"}, {"exchange_rate": "0.5"}, {"identity_match": "guess"},
+                        {"url": "https://127.0.0.1/private"}):
+            with self.subTest(changes=changes):
+                rejected = queue.recognition_draft(result(market=100, sources=[dict(source, **changes)]))
+                self.assertIsNone(rejected["market"])
+                self.assertIsNone(rejected["quick"])
+                self.assertEqual(rejected["name"], result()["name"])
 
 
 @unittest.skipUnless(os.environ.get("AUTO_PARTS_TEST_DATABASE_URL"),"isolated test database not configured")

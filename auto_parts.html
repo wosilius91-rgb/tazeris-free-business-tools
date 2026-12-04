@@ -166,12 +166,29 @@ function recognitionMessage(job){
   if(job.draft)return 'Juodraštis parengtas. Peržiūrėkite aprašymą ir abi kainas, tada patvirtinkite.';
   return job.note||'Nuotraukos išsaugotos. Galite užpildyti juodraštį arba pakartoti atpažinimą.';
 }
+function safeSourceUrl(value){
+  if(typeof value!=='string'||value.length>2048||/[\x00-\x20\x7f]/.test(value))return null;
+  try{
+    const url=new URL(value),host=url.hostname.toLowerCase();
+    if(url.protocol!=='https:'||url.username||url.password||url.port||!host.includes('.')||url.pathname==='/'||
+       host==='localhost'||host.endsWith('.localhost')||host.endsWith('.local')||host.includes(':')||/^\d+(\.\d+){3}$/.test(host))return null;
+    return url;
+  }catch(e){return null}
+}
 function showProposalSources(sources){
   const target=el('sharedSources');target.replaceChildren();
-  const valid=(sources||[]).filter(s=>{try{comparableKey(s.url);return Number.isFinite(s.price)&&s.price>0}catch(e){return false}});
+  const valid=(Array.isArray(sources)?sources:[]).filter(s=>s&&safeSourceUrl(s.url)&&Number.isFinite(s.price)&&s.price>0);
   if(!valid.length)return;
   const details=document.createElement('details'),summary=document.createElement('summary');summary.textContent='Kainų šaltiniai ('+valid.length+')';details.append(summary);
-  for(const source of valid){const p=document.createElement('p'),a=document.createElement('a');a.href=source.url;a.target='_blank';a.rel='noopener noreferrer';a.textContent=euro(source.price)+' · '+(source.title||new URL(source.url).hostname);p.append(a);details.append(p)}
+  for(const source of valid){
+    const p=document.createElement('p'),a=document.createElement('a');a.href=source.url;a.target='_blank';a.rel='noopener noreferrer';
+    a.textContent=euro(source.price)+' · '+(source.title||safeSourceUrl(source.url).hostname);p.append(a);
+    if(source.original_currency&&source.original_currency!=='EUR'&&/^[A-Z]{3}$/.test(source.original_currency)&&Number.isFinite(source.original_price)&&source.original_price>0){
+      const note=document.createElement('small');note.textContent='Originalo kaina: '+source.original_price.toLocaleString('lt-LT',{maximumFractionDigits:2})+' '+source.original_currency+
+        (/^\d{4}-\d{2}-\d{2}$/.test(source.exchange_rate_date||'')?' · ECB kursas '+source.exchange_rate_date:'');p.append(document.createElement('br'),note);
+    }
+    details.append(p);
+  }
   target.append(details);
 }
 function readProposal(complete=false){

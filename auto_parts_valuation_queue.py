@@ -125,7 +125,7 @@ def claim_recognition(target_id=None):
 
 def recognition_draft(result):
     """Keep identification even when actual comparable prices could not be found."""
-    from urllib.parse import urlsplit
+    from auto_parts_market import _url, validated_offer_evidence
     if not isinstance(result,dict): raise ValueError("Invalid recognition result")
     name=result.get("name")
     description=result.get("description")
@@ -139,17 +139,14 @@ def recognition_draft(result):
         url=source.get("url","")
         if not isinstance(url,str) or len(url)>2048 or any(ord(c)<32 for c in url): continue
         try:
-            parsed=urlsplit(url)
-            if parsed.scheme!="https" or not parsed.hostname or parsed.username or parsed.password: continue
+            url=_url(url)
             entry={"url":url,"title":str(source.get("title",""))[:300]}
-            if source.get("price") is not None and not isinstance(source["price"],bool):
-                cents=money(source["price"])
-                if cents>0: entry["price"]=cents/100
+            evidence=validated_offer_evidence(source)
+            if evidence is not None: entry=evidence
             sources.append(entry)
         except (ValueError,TypeError): continue
     market=quick=None
-    has_price_evidence=any(source.get("price",0)>0 and (urlsplit(source["url"]).hostname or "").lower().endswith(".lt")
-                           for source in sources)
+    has_price_evidence=any(source.get("price",0)>0 and source.get("verified") is True for source in sources)
     if result.get("market") is not None and result.get("pricing_state")!="needs_price" and has_price_evidence:
         if isinstance(result["market"],bool): raise ValueError("Invalid market price")
         cents=money(result["market"])
@@ -160,8 +157,13 @@ def recognition_draft(result):
     if not isinstance(notice,str): notice=""
     confidence=result.get("confidence")
     if type(confidence) not in (int,float) or not 0<=confidence<=1: confidence=None
+    count=sum(source.get("verified") is True for source in sources)
+    preliminary=market is not None and count==1
+    if preliminary and "preliminar" not in notice.lower():
+        notice="Preliminari kaina pagal vieną tikslų aktyvų pasiūlymą. "+notice
     return dict(name=name.strip(),description=description.strip(),market=market,quick=quick,
                 pricing_state="priced" if market is not None else "needs_price",sources=sources,
+                preliminary=preliminary,comparable_count=count,
                 kind="car" if result.get("kind")=="car" else "part",confidence=confidence,
                 notice=notice[:1000],review_id=str(uuid.uuid4()),recognition_generated=True)
 

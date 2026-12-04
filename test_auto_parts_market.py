@@ -1,7 +1,8 @@
 """Original-page pricing, model matching and zero-spend network boundary tests."""
 
 import copy
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 import html
 import json
 import socket
@@ -39,6 +40,12 @@ def page(data=None, *, title=None, extra="", canonical=None):
     return '<html><head>' + link + '</head><body><h1>' + html.escape(title) + '</h1><script type="application/ld+json">' + json.dumps(data) + '</script>' + extra + '</body></html>'
 
 
+def ecb_xml(date=None, rates=None):
+    date = date or datetime.now(timezone.utc).date().isoformat()
+    rates = rates or {"USD": "1.25", "GBP": "0.84"}
+    return '<Envelope xmlns="http://www.gesmes.org/xml/2002-08-01" xmlns:fx="http://www.ecb.int/vocabulary/2002-08-01/eurofxref"><fx:Cube><fx:Cube time="' + date + '">' + ''.join('<fx:Cube currency="' + currency + '" rate="' + str(rate) + '"/>' for currency, rate in rates.items()) + '</fx:Cube></fx:Cube></Envelope>'
+
+
 class OriginalOfferTests(unittest.TestCase):
     def parse(self, data=None, *, identity=None, **options):
         return market.parse_product_page(URL1, page(data, **options), identity or IDENTITY, now=NOW)
@@ -55,9 +62,9 @@ class OriginalOfferTests(unittest.TestCase):
         self.assertNotIn("admin_confirmed", result)
         self.assertEqual(result["observed_at"], NOW.isoformat())
 
-    def test_active_offer_requires_eur_availability_condition_and_current_date(self):
+    def test_active_offer_requires_currency_availability_condition_and_current_date(self):
         variations = [
-            {"priceCurrency": "USD"}, {"availability": "https://schema.org/SoldOut"},
+            {"priceCurrency": "$"}, {"priceCurrency": ""}, {"availability": "https://schema.org/SoldOut"},
             {"availability": "https://schema.org/OutOfStock"}, {"availability": "https://schema.org/PreOrder"},
             {"availability": ""}, {"price": "nuo 70"}, {"price": "70–90"}, {"price": 0},
             {"price": float("nan")}, {"price": True}, {"priceValidUntil": "2026-12-03"},
@@ -69,10 +76,13 @@ class OriginalOfferTests(unittest.TestCase):
             with self.subTest(values=values):
                 self.assertIsNone(self.parse(product(**values)))
         self.assertIsNotNone(self.parse(product(priceValidUntil="2026-12-04")))
+        source = self.parse(product(priceCurrency="USD"))
+        self.assertEqual((source["price"], source["currency"]), (80, "USD"))
 
     def test_sold_page_marker_vetoes_stale_instock_jsonld(self):
         self.assertIsNone(self.parse(extra='<strong class="status">PARDUOTA</strong>'))
         self.assertIsNone(self.parse(product(title="Parduota President Teddy II CB radijo stotelė")))
+        self.assertIsNone(self.parse(extra='<p>This listing was ended by the seller because the item is no longer available.</p>'))
 
     def test_ranges_conflicting_offers_and_conflicting_metadata_are_rejected(self):
         data = product()
@@ -92,6 +102,13 @@ class OriginalOfferTests(unittest.TestCase):
         for title in wrong:
             with self.subTest(title=title):
                 self.assertIsNone(self.parse(product(title=title)))
+
+    def test_worldwide_damaged_condition_cannot_hide_behind_used_schema(self):
+        for description in ("Gebraucht, defekt", "Aansluitkabels zijn afgeknipt", "Equipo averiado para piezas", "Appareil en panne"):
+            data = product()
+            data["description"] = description
+            with self.subTest(description=description):
+                self.assertIsNone(self.parse(data))
 
     def test_model_in_url_or_recommendation_is_not_enough(self):
         self.assertIsNone(self.parse(product(title="President Harry CB radijo stotelė")))
@@ -150,11 +167,13 @@ class OriginalOfferTests(unittest.TestCase):
 
 
 class EstimateTests(unittest.TestCase):
-    def estimate_pages(self, pages, *, identity=None, hits=None):
+    def estimate_pages(self, pages, *, identity=None, hits=None, fx=None):
         hits = hits if hits is not None else [{"href": url, "title": "Search result", "body": "99 €"} for url in pages]
-        def fetch(url, deadline):
+        def fetch(url, deadline, **options):
+            if url == market.ECB_URL:
+                return (url, fx or ecb_xml()) if fx is not False else None
             return (url, pages[url]) if url in pages else None
-        with patch.object(market, "_lookup", return_value=hits), patch.object(market, "_fetch_page", side_effect=fetch):
+        with patch.object(market, "_lookup", return_value=hits), patch.object(market, "_fetch_page", side_effect=fetch), patch.object(market, "_FX_CACHE", None):
             return market.estimate(identity or IDENTITY)
 
     def test_two_original_used_offers_yield_median_and_eighty_percent(self):
@@ -203,8 +222,10 @@ class EstimateTests(unittest.TestCase):
     def test_canonical_duplicates_do_not_satisfy_two_comparables(self):
         duplicate = URL1.replace("president-teddy-ii-cb-radio", "tas-pats-president-teddy")
         result = self.estimate_pages({URL1: page(), duplicate: page(canonical=URL1)})
-        self.assertIsNone(result["market"])
+        self.assertEqual(result["market"], 80)
         self.assertEqual(len(result["sources"]), 1)
+        self.assertTrue(result["preliminary"])
+        self.assertEqual(result["comparable_count"], 1)
 
     def test_unidentified_sepura_head_is_not_priced_like_complete_radio(self):
         identity = {**IDENTITY, "name": "Sepura TETRA radijo valdymo pultas", "search_query": "Sepura TETRA radijo valdymo pultas"}
@@ -227,8 +248,9 @@ class EstimateTests(unittest.TestCase):
             market.estimate(IDENTITY)
         queries = [call.args[0] for call in lookup.call_args_list]
         self.assertEqual(len(queries), 2)
-        self.assertTrue(all("President Teddy II" in query for query in queries))
+        self.assertTrue(all("president teddy ii" in query.lower() for query in queries))
         self.assertFalse(any("autodetal" in query or "naudota detalė" in query for query in queries))
+        self.assertFalse(any("site:lt" in query or "site:skelbiu.lt" in query for query in queries))
 
     def test_wide_spread_remains_review_only(self):
         result = self.estimate_pages({URL1: page(product("20")), URL2: page(product("200"))})
@@ -236,11 +258,86 @@ class EstimateTests(unittest.TestCase):
         self.assertEqual(len(result["sources"]), 2)
         self.assertIn("skiriasi", result["notice"])
 
+    def test_global_mixed_currencies_are_converted_with_dated_ecb_evidence(self):
+        urls = ["https://radio-store.com/products/teddy-ii", "https://radio-store.co.uk/products/teddy-ii"]
+        result = self.estimate_pages({urls[0]: page(product("125", priceCurrency="USD")),
+                                      urls[1]: page(product("84", priceCurrency="GBP"))})
+        self.assertEqual((result["market"], result["quick"]), (100, 80))
+        self.assertFalse(result["preliminary"])
+        self.assertEqual({source["original_currency"] for source in result["sources"]}, {"USD", "GBP"})
+        for source in result["sources"]:
+            self.assertEqual(source["price"], 100)
+            self.assertEqual(source["currency"], "EUR")
+            self.assertEqual(source["exchange_rate_source"], market.ECB_URL)
+            self.assertEqual(source["exchange_rate_basis"], "foreign_units_per_eur")
+            self.assertTrue(source["exchange_rate_date"])
+            self.assertIsNotNone(market.validated_offer_evidence(source))
+            self.assertIsNone(market.validated_offer_evidence({**source, "exchange_rate": "2"}))
+
+    def test_no_ecb_or_unknown_currency_does_not_invent_an_eur_price(self):
+        url = "https://radio-store.com/products/teddy-ii"
+        result = self.estimate_pages({url: page(product("125", priceCurrency="USD"))}, fx=False)
+        self.assertIsNone(result["market"])
+        self.assertIsNone(result["sources"][0]["price"])
+        self.assertEqual(result["sources"][0]["original_price"], 125)
+        self.assertEqual(result["sources"][0]["original_currency"], "USD")
+        result = self.estimate_pages({url: page(product("125", priceCurrency="ZZZ"))})
+        self.assertIsNone(result["market"])
+
+    def test_one_exact_used_scc3_offer_is_explicitly_preliminary(self):
+        identity = {**IDENTITY, "name": "Sepura SCC3 valdymo pultas", "search_query": "Sepura SCC3 valdymo pultas", "confidence": "medium"}
+        url = "https://radio-store.de/sepura-scc3"
+        result = self.estimate_pages({url: page(product("110", title="Sepura SCC3 Bedienteil"))}, identity=identity)
+        self.assertEqual((result["market"], result["quick"]), (110, 88))
+        self.assertTrue(result["preliminary"])
+        self.assertEqual(result["comparable_count"], 1)
+        self.assertIn("vieną", result["notice"])
+        for title in ("Sepura SCC2 Bedienteil", "Sepura SCC3 complete radio", "Sepura SCC3 control head with microphone"):
+            with self.subTest(title=title):
+                self.assertIsNone(self.estimate_pages({url: page(product("50", title=title))}, identity=identity)["market"])
+
+    def test_one_generic_car_family_is_not_an_exact_part(self):
+        identity = {**IDENTITY, "name": "BMW F10 aušinimo žarna", "search_query": "BMW F10 aušinimo žarna"}
+        result = self.estimate_pages({URL1: page(product(title=identity["name"]))}, identity=identity)
+        self.assertIsNone(result["market"])
+
+    def test_ebay_locale_mirrors_are_one_offer(self):
+        urls = ["https://www.ebay.com/itm/123456789012", "https://www.ebay.co.uk/itm/123456789012"]
+        result = self.estimate_pages({url: page() for url in urls})
+        self.assertEqual(result["comparable_count"], 1)
+        self.assertTrue(result["preliminary"])
+
+
+class ExchangeRateTests(unittest.TestCase):
+    def test_ecb_schema_date_and_positive_rates_are_required(self):
+        value = market.parse_ecb_rates(ecb_xml())
+        self.assertEqual(value["rates"]["GBP"], Decimal("0.84"))
+        today = datetime.now(timezone.utc).date()
+        invalid = [ecb_xml((today - timedelta(days=8)).isoformat()),
+                   ecb_xml((today + timedelta(days=1)).isoformat()),
+                   ecb_xml(rates={"GBP": "0"}), ecb_xml(rates={"USD": "NaN"}),
+                   ecb_xml(rates={"EUR": "1"}), ecb_xml().replace("eurofxref", "untrusted"),
+                   '<!DOCTYPE x [<!ENTITY x "bad">]>' + ecb_xml()]
+        for raw in invalid:
+            with self.subTest(raw=raw), self.assertRaises((ValueError, market.ElementTree.ParseError)):
+                market.parse_ecb_rates(raw)
+
+    def test_ecb_cache_has_fixed_https_endpoint_and_disallows_redirects(self):
+        with patch.object(market, "_FX_CACHE", None), patch.object(market, "_fetch_page", return_value=(market.ECB_URL, ecb_xml())) as fetch:
+            first = market._exchange_rates(time.monotonic() + 1)
+            second = market._exchange_rates(time.monotonic() + 1)
+            self.assertIs(first, second)
+            fetch.assert_called_once()
+            self.assertEqual(fetch.call_args.args[0], market.ECB_URL)
+            self.assertFalse(fetch.call_args.kwargs["redirects"])
+            self.assertEqual(fetch.call_args.kwargs["max_bytes"], 64000)
+
 
 class SafeFetchTests(unittest.TestCase):
-    def test_only_exact_allowlisted_https_product_hosts(self):
+    def test_only_public_dns_https_product_urls(self):
         bad = [
-            "http://www.varle.lt/product", "https://varle.lt.evil.lt/product", "https://evil.varle.lt/product",
+            "http://www.varle.lt/product", "https://metadata.google.internal/product", "https://localhost/product",
+            "https://service.local/product", "https://1.1.1.1/product", "https://2130706433/product",
             "https://127.0.0.1/product", "https://[::1]/product", "https://varle.lt:444/product",
             "https://user:password@varle.lt/product", "https://www.varle.lt/search/?q=radio",
             "https://www.varle.lt/product?url=http://127.0.0.1/", "https://www.varle.lt/",
@@ -250,6 +347,8 @@ class SafeFetchTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     market._fetch_page(url, time.monotonic() + 1)
                 resolve.assert_not_called()
+        for url in ("https://shop.com/product", "https://shop.co.uk/product", "https://shop.de/product", "https://shop.nl/product"):
+            self.assertEqual(market._url(url), url)
 
     def test_private_or_mixed_dns_answers_are_rejected_before_connection(self):
         public = (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("1.1.1.1", 443))
@@ -271,6 +370,13 @@ class SafeFetchTests(unittest.TestCase):
                 market._fetch_page(URL2, time.monotonic() + 1)
             self.assertEqual(connection.call_count, 1)
             connection.return_value.close.assert_called_once()
+
+    def test_global_host_that_resolves_to_private_address_is_rejected(self):
+        private = (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("169.254.169.254", 443))
+        with patch.object(socket, "getaddrinfo", return_value=[private]), patch.object(market, "_PinnedHTTPS") as connection:
+            with self.assertRaises(ValueError):
+                market._fetch_page("https://arbitrary-product-store.com/product", time.monotonic() + 1)
+            connection.assert_not_called()
 
     def test_challenge_and_oversized_responses_are_not_retried_or_parsed(self):
         class Response:

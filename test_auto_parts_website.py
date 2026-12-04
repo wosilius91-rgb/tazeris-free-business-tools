@@ -31,6 +31,11 @@ window.__requests=0;window.__unexpected=0;window.__errors=[];window.__writes=[];
 window.__failNext=false;window.__delayNext=false;window.__resolveInquiry=null;
 window.__empty=false;window.__itemsFailure=false;
 const fixtureVariant=new URLSearchParams(location.search).get('fixture')||'private';
+window.__itemsFailure=fixtureVariant==='catalog-failure';
+window.__copyCalls=[];window.__shareCalls=[];window.__clipboardMode='success';window.__shareMode='success';window.__resolveCopy=null;window.__resolveShare=null;
+Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{window.__copyCalls.push(text);if(window.__clipboardMode==='failure')throw new DOMException('Fixture copy denied','NotAllowedError');if(window.__clipboardMode==='pending')await new Promise(resolve=>window.__resolveCopy=resolve)}}});
+Object.defineProperty(navigator,'share',{configurable:true,value:async data=>{window.__shareCalls.push(data);if(window.__shareMode==='cancel')throw new DOMException('Fixture share cancelled','AbortError');if(window.__shareMode==='failure')throw new DOMException('Fixture share denied','NotAllowedError');if(window.__shareMode==='pending')await new Promise(resolve=>window.__resolveShare=resolve)}});
+Object.defineProperty(navigator,'canShare',{configurable:true,value:()=>true});
 window.__config={name:'AUTOVALTA',phone:fixtureVariant==='configured'?'+37060000001':'',email:'',territory:'Testinė teritorija',transport_details:'Testinis tralo aprašymas',services:{buy:true,transport:false,parts:true},mode:fixtureVariant==='public'?'public':'private',accepting_inquiries:true,privacy_contact:'Testinis kontaktas',inquiry_photos:{max_count:3,max_bytes:1048576,max_dimension:1600}};
 window.addEventListener('error',e=>{if(e.message)window.__errors.push(e.message)});
 window.addEventListener('unhandledrejection',e=>window.__errors.push(String(e.reason)));
@@ -279,6 +284,113 @@ frame.addEventListener('load',async()=>{
 });
 </script>"""
 
+ITEM_LINK_PARENT = r"""<!doctype html><meta charset="utf-8"><title>Product links and sharing</title>
+<style>body{margin:0}iframe{display:block;width:390px;height:850px;border:0}</style>
+<div id="result">RUNNING</div><iframe id="site" src="/svetaine/dalys?preke=11111111-1111-4111-8111-111111111111"></iframe>
+<script>
+const frame=document.getElementById('site'),result=document.getElementById('result');
+const RADIO='11111111-1111-4111-8111-111111111111',SOLD='22222222-2222-4222-8222-222222222222',CAR='33333333-3333-4333-8333-333333333333';
+let started=false,checks=0,w,d;
+const $=id=>d.getElementById(id),wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+function check(ok,label){if(!ok)throw Error(label);checks++}
+async function until(fn,label){for(let i=0;i<100;i++){if(fn())return;await wait(30)}throw Error('Timed out: '+label+'; path='+w.location.pathname+w.location.search+'; modal='+$('modal')?.open+'; errors='+w.__errors?.join(';'))}
+function input(id,value){$(id).value=value;$(id).dispatchEvent(new w.Event('input',{bubbles:true}))}
+function route(query){w.history.pushState(null,'','/svetaine/dalys'+query);w.dispatchEvent(new w.PopStateEvent('popstate'))}
+async function navigate(path){check(w.__unexpected===0&&w.__errors.length===0,'Previous page has no unexpected requests or JS errors');const ready=new Promise(resolve=>frame.addEventListener('load',resolve,{once:true}));frame.src=path;await ready;w=frame.contentWindow;d=w.document;await until(()=>$('submitInquiry')&&!$('submitInquiry').matches(':disabled')&&!$('refresh').disabled,'new page ready')}
+frame.addEventListener('load',async()=>{
+ if(started)return;started=true;
+ try{
+  w=frame.contentWindow;d=w.document;
+  await until(()=>$('modal').open&&$('copyItemLink')&&!$('submitInquiry').matches(':disabled'),'fresh item link');
+  const expected=w.location.origin+'/svetaine/dalys?preke='+RADIO;
+  check(!d.querySelector('[data-page="parts"]').hidden,'Fresh link opens catalogue');
+  check($('modalTitle').textContent==='Dacia radijas'&&d.title==='Dacia radijas | AUTOVALTA','Fresh link opens exact product and title');
+  check($('modalBody').querySelector('.gallery img').getAttribute('src')==='/api/image/'+'a'.repeat(64),'Fresh link uses exact inventory photo');
+  check($('modalBody').querySelector('.detailprice').textContent.includes('34,56')&&$('modalBody').querySelector('.detailstatus').textContent.includes('PARDUODAMA'),'Exact price and availability');
+  check($('shareItem').hidden&&$('copyItemLink').textContent==='Kopijuoti nuorodą','Private mode only offers copying despite native sharing capability');
+  check(!$('itemAccessNote').hidden&&$('itemAccessNote').textContent.includes('prisijungus'),'Private link explains required access');
+  check(w.__copyCalls.length===0&&w.__shareCalls.length===0&&w.__writes.length===0,'Opening product triggers no sharing, clipboard write or inquiry');
+  const initialReads=w.__requests;
+  w.__clipboardMode='pending';$('copyItemLink').click();
+  await until(()=>!!w.__resolveCopy,'pending clipboard');
+  check($('copyItemLink').disabled&&!$('itemLinkStatus').textContent.includes('nukopijuota'),'No copy success before clipboard confirms');
+  $('copyItemLink').click();check(w.__copyCalls.length===1,'Pending copy prevents duplicate actions');
+  w.__resolveCopy();await until(()=>!$('copyItemLink').disabled,'clipboard completion');
+  check(w.__copyCalls[0]===expected&&$('itemLinkStatus').textContent==='Nuoroda nukopijuota.','Confirmed copy contains canonical same-origin product URL');
+  w.__clipboardMode='failure';$('copyItemLink').click();await until(()=>!$('copyItemLink').disabled&&!$('itemLinkFallback').hidden,'manual copy fallback');
+  check($('itemLinkUrl').readOnly&&$('itemLinkUrl').value===expected,'Failed clipboard exposes exact readonly URL');
+  check(d.activeElement===$('itemLinkUrl')&&$('itemLinkUrl').selectionEnd===$('itemLinkUrl').value.length,'Manual copy URL selected');
+  check($('itemLinkStatus').classList.contains('error')&&!$('itemLinkStatus').textContent.includes('nukopijuota.'),'Failed clipboard never claims success');
+  for(const size of [320,390]){frame.style.width=size+'px';await wait(30);check(d.documentElement.scrollWidth<=d.documentElement.clientWidth+2&&$('modal').scrollWidth<=$('modal').clientWidth+2,'Product and copy fallback fit '+size)}
+  $('close').click();await until(()=>!$('modal').open&&!new URLSearchParams(w.location.search).has('preke'),'close fresh link');
+  check(w.location.pathname==='/svetaine/dalys'&&!d.querySelector('[data-page="parts"]').hidden,'Closing fresh link stays in catalogue');
+  input('search','automobilis');$('kind').value='car';$('kind').dispatchEvent(new w.Event('change'));$('sort').value='low';$('sort').dispatchEvent(new w.Event('change'));
+  route('?preke='+RADIO.toUpperCase());
+  check($('modalTitle').textContent==='Dacia radijas'&&$('modal').open,'Valid UUID opens exact product even when current filters exclude it');
+  check($('search').value==='automobilis'&&$('kind').value==='car'&&$('sort').value==='low'&&$('cards').children.length===1,'Opening link preserves all catalogue filters');
+  $('close').click();await until(()=>!$('modal').open,'close unowned link');
+  $('cards').querySelector('.cardbody button').click();
+  check(new URLSearchParams(w.location.search).get('preke')===CAR&&$('modalTitle').textContent==='Testinis automobilis','Opening card creates exact product URL');
+  w.history.back();await until(()=>!$('modal').open&&!w.location.search,'Back closes product');
+  check($('search').value==='automobilis'&&$('cards').children.length===1,'Back retains filtered catalogue');
+  w.history.forward();await until(()=>$('modal').open&&$('modalTitle').textContent==='Testinis automobilis','Forward restores product');
+  check(new URLSearchParams(w.location.search).get('preke')===CAR,'Forward restores matching URL');
+  $('close').click();await until(()=>!$('modal').open&&!w.location.search,'Close returns to preceding catalogue history entry');
+  check(w.__requests===initialReads,'Product navigation and sharing never refetch stock or owner state');
+  route('?preke='+RADIO);$('modalBody').querySelector('.photo-open').click();
+  check($('lightbox').open,'Direct-link photo enlarges');
+  w.history.back();await until(()=>!$('modal').open&&!$('lightbox').open,'Back closes product and enlarged photo');
+  route('?preke='+RADIO);$('itemInquiry').click();
+  check(w.location.pathname==='/svetaine/kontaktai'&&!w.location.search&&!$('modal').open,'Product inquiry has clean contact URL');
+  check($('service').value==='parts'&&$('vehicle').value==='Dacia radijas','Direct-link inquiry prefilled for exact part');
+  input('customerName','Testinė prekės užklausa');input('customerPhone','+37060000002');input('place','Klaipėda');$('consent').checked=true;$('inquiry').requestSubmit();
+  await until(()=>w.__writes.length===1&&!$('submitInquiry').matches(':disabled'),'direct-link inquiry save');
+  check(w.__writes[0].item_id===RADIO&&w.__writes[0].vehicle==='Dacia radijas','Submitted inquiry binds exact linked inventory id');
+  check($('formresult').textContent.includes('AV-TEST-0001'),'Direct-link inquiry receives real save confirmation');
+  await navigate('/svetaine/dalys?preke='+encodeURIComponent('<img src=x onerror=window.__injected=true>'));
+  check($('modal').open&&$('modalTitle').textContent==='Prekės nuoroda neteisinga.','Malformed fresh UUID gives clear message');
+  check(!$('modalBody').querySelector('img')&&!w.__injected&&!$('modalBody').textContent.includes('<img'),'Malformed URL never becomes markup or echoed unsafe text');
+  check(!$('copyItemLink')&&!$('itemInquiry'),'Invalid link cannot share or create falsely linked inquiry');
+  route('?preke='+RADIO+'&preke='+CAR);
+  check($('modalTitle').textContent==='Prekės nuoroda neteisinga.','Ambiguous duplicate product parameters rejected');
+  await navigate('/svetaine/dalys?preke=99999999-9999-4999-8999-999999999999');
+  check($('modalTitle').textContent==='Prekė nepasiekiama.'&&$('itemLinkError').textContent.includes('kataloge nėra'),'Unknown fresh UUID has honest unavailable state');
+  check(!$('modalBody').querySelector('.detailprice')&&!$('itemInquiry'),'Missing product never displays invented stock or inquiry binding');
+  $('modalBody').querySelector('button').click();check(!$('modal').open&&!w.location.search,'Unavailable-product return clears URL');
+  await navigate('/svetaine/dalys?fixture=catalog-failure&preke='+RADIO);
+  check($('modalTitle').textContent==='Nepavyko įkelti prekės.','Catalogue failure distinguished from missing product');
+  w.__itemsFailure=false;$('modalBody').querySelector('button').click();await until(()=>$('modalTitle').textContent==='Dacia radijas'&&!!$('copyItemLink'),'retry exact product');
+  check(new URLSearchParams(w.location.search).get('preke')===RADIO&&w.__requests===2,'Retry retains product and requests real stock once');
+  await navigate('/svetaine/dalys?fixture=public&preke='+SOLD);
+  check($('modalBody').querySelector('.detailstatus').textContent==='PARDUOTA'&&!$('itemInquiry'),'Sold fresh link shows sold status and no item inquiry');
+  check($('modalBody').querySelector('.detailprice').textContent.includes('27'),'Sold link retains real recorded price');
+  await navigate('/svetaine/dalys?fixture=public&preke='+RADIO);
+  check(!$('shareItem').hidden&&$('itemAccessNote').hidden,'Public mode offers native share without private-access notice');
+  check(w.__shareCalls.length===0&&w.__copyCalls.length===0,'Public link never shares automatically');
+  w.__shareMode='cancel';$('shareItem').click();await until(()=>!$('shareItem').disabled,'cancelled share');
+  check(w.__shareCalls.length===1&&$('itemLinkStatus').hidden&&w.__copyCalls.length===0,'User cancellation is quiet and never copies automatically');
+  w.__shareMode='failure';$('shareItem').click();await until(()=>!$('shareItem').disabled,'failed share');
+  check($('itemLinkStatus').classList.contains('error')&&$('itemLinkStatus').textContent.includes('Kopijuoti nuorodą'),'Native failure provides copy action without claiming delivery');
+  w.__shareMode='pending';$('shareItem').click();await until(()=>!!w.__resolveShare,'pending native share');
+  $('shareItem').click();check(w.__shareCalls.length===3&&$('shareItem').disabled,'Only one native share window at a time');
+  check(w.__shareCalls[2].url===expected&&w.__shareCalls[2].title==='Dacia radijas | AUTOVALTA','Native share receives exact product title and clean canonical URL');
+  w.__resolveShare();await until(()=>!$('shareItem').disabled,'native share completion');
+  check($('itemLinkStatus').textContent==='Dalinimosi langas uždarytas.'&&w.__copyCalls.length===0,'Native completion never claims copied link or delivery to recipient');
+  Object.defineProperty(w.navigator,'share',{configurable:true,value:undefined});w.applyConfig(w.__config);
+  check($('shareItem').hidden&&!$('copyItemLink').hidden,'Browser without native share retains copy control');
+  $('copyItemLink').click();await until(()=>!$('copyItemLink').disabled,'public copy');
+  check(w.__copyCalls[0]===expected&&$('itemLinkStatus').textContent==='Nuoroda nukopijuota.','Public copy works without native share');
+  Object.defineProperty(w.navigator,'clipboard',{configurable:true,value:undefined});$('copyItemLink').click();await until(()=>!$('copyItemLink').disabled,'missing clipboard fallback');
+  check(!$('itemLinkFallback').hidden&&$('itemLinkUrl').value===expected&&!$('itemLinkStatus').textContent.includes('nukopijuota.'),'Missing Clipboard API retains accurate manual fallback');
+  for(const size of [320,390]){frame.style.width=size+'px';await wait(30);check(d.documentElement.scrollWidth<=d.documentElement.clientWidth+2&&$('modal').scrollWidth<=$('modal').clientWidth+2,'Public detail and link field fit '+size)}
+  w.__config.mode='private';w.applyConfig(w.__config);
+  check($('shareItem').hidden&&!$('itemAccessNote').hidden&&$('modalTitle').textContent==='Dacia radijas','Mode update preserves product and immediately explains private access');
+  check(w.__writes.length===0&&w.__unexpected===0&&w.__errors.length===0,'Sharing performed no external requests, inquiry writes or JS errors');
+  result.textContent='PASS '+checks+' browser assertions';
+ }catch(e){result.textContent='FAIL '+checks+' '+e.message;console.error(e)}
+});
+</script>"""
+
 
 @contextmanager
 def fixture_server():
@@ -296,6 +408,8 @@ def fixture_server():
                 data, kind = PARENT.encode(), "text/html; charset=utf-8"
             elif self.path == "/test-configured":
                 data, kind = CONFIGURED_PARENT.encode(), "text/html; charset=utf-8"
+            elif self.path == "/test-item-links":
+                data, kind = ITEM_LINK_PARENT.encode(), "text/html; charset=utf-8"
             elif self.path.startswith("/svetaine"):
                 data, kind = page, "text/html; charset=utf-8"
             elif self.path == "/autovalta-logo.png":
@@ -334,7 +448,7 @@ class WebsiteTests(unittest.TestCase):
                     path.write_text(script, encoding="utf-8")
                     run = subprocess.run([NODE, "--check", str(path)], capture_output=True, text=True, timeout=10)
                     self.assertEqual(run.returncode, 0, run.stderr)
-        for name, source in (("mock", MOCK), ("test", PARENT), ("contacts", CONFIGURED_PARENT)):
+        for name, source in (("mock", MOCK), ("test", PARENT), ("contacts", CONFIGURED_PARENT), ("item-links", ITEM_LINK_PARENT)):
             with self.subTest(page=name), tempfile.TemporaryDirectory() as tmp:
                 path = pathlib.Path(tmp) / "fixture.js"
                 path.write_text(re.search(r"<script>(.*?)</script>", source, re.S).group(1), encoding="utf-8")
@@ -366,6 +480,11 @@ class WebsiteTests(unittest.TestCase):
         with fixture_server() as base:
             self.run_browser(base + "/test-configured", 10)
 
+    @unittest.skipUnless(CHROME, "Chromium unavailable")
+    def test_product_links_and_sharing(self):
+        with fixture_server() as base:
+            self.run_browser(base + "/test-item-links", 50)
+
     @unittest.skipUnless(CHROME and os.getenv("AUTOVALTA_SCREENSHOT_DIR"), "Screenshots requested separately")
     def test_capture_fixture_screenshots(self):
         """Optional review artifacts with fixture data only; never screenshots of customer records."""
@@ -377,6 +496,7 @@ class WebsiteTests(unittest.TestCase):
                 ("home-desktop", "1440,1000", "/svetaine"),
                 ("catalog-mobile", "390,1000", "/svetaine/dalys"),
                 ("contact-mobile", "390,2400", "/svetaine/kontaktai"),
+                ("product-link-mobile", "390,1050", "/svetaine/dalys?fixture=public&preke=" + RADIO),
             ):
                 with self.subTest(view=name), tempfile.TemporaryDirectory() as profile:
                     output = target / (name + ".png")

@@ -30,13 +30,13 @@ Esamos vertinimo eilės ar darbuotojų paslaptys gali likti dabartinėje hosting
 
 ## Nuotrauka, vertinimas ir patvirtinimas
 
-Savininko skiltyje „Vertinimas“ įkeliama iki 6 prekės nuotraukų. Fone veikiantis darbuotojas parengia lietuvišką pavadinimą, aprašymą ir palyginamų Lietuvos pasiūlymų kainas. Juodraštis išsaugomas PostgreSQL, todėl jį galima atverti vėliau ar kitame telefone. Prekė į sandėlį įrašoma tik savininkui paspaudus „Patvirtinti ir įrašyti į sandėlį“; prieš tai galima pakeisti pavadinimą, aprašymą ir abi kainas.
+Savininko skiltyje „Vertinimas“ įkeliama iki 6 prekės nuotraukų. Fone veikiantis darbuotojas parengia lietuvišką pavadinimą, aprašymą ir palyginamų pasaulio rinkos pasiūlymų kainas. Juodraštis išsaugomas PostgreSQL, todėl jį galima atverti vėliau ar kitame telefone. Prekė į sandėlį įrašoma tik savininkui paspaudus „Patvirtinti ir įrašyti į sandėlį“; prieš tai galima pakeisti pavadinimą, aprašymą ir abi kainas.
 
 Atpažinimui reikia atskiro savininko „Cloudflare Workers AI“ prijungimo. Jį galima įrašyti valdymo „Nustatymuose“, nesiunčiant rakto pokalbyje ir nededant jo į programos kodą. Prieš išsaugant atliekama tikra ryšio patikra. Duomenų bazėje raktas šifruojamas naudojant `AUTO_PARTS_SESSION_SECRET`; atsakymai naršyklei ir programos ZIP atsarginė kopija rakto negrąžina. Jei keičiamas šis session secret, reikia atpažinimą prijungti iš naujo. Pilnas `pg_dump` išsaugo šifruotą prijungimą tik kartu su tuo pačiu, saugiai perkeltu secret. Hostingo kintamieji, kai nustatyti, turi pirmenybę prieš valdymo nustatymus.
 
 Naudojamas modelis `@cf/google/gemma-4-26b-a4b-it`. Siunčiamos tik riboto dydžio prekės nuotraukų peržiūros ir savininko nurodytas prekės pavadinimas, o ne klientų ar finansų registrai. Programa leidžia iki 60 kreipinių per UTC dieną, įskaitant prijungimo patikras. Tai papildoma programos riba, ne paslaugos nemokamos kvotos dydis. Savininkas turi pasirinkti „Workers Free“; programa mokamo plano neįjungia. Paslaugos limitai ar ryšio sutrikimai parodomi juodraštyje, nuotraukos lieka išsaugotos.
 
-Kainų paieška naudoja originaliuose produktų puslapiuose pateiktus EUR pasiūlymus. Bent du skirtingi tinkami pasiūlymai leidžia skaičiuoti medianą, greito pardavimo pasiūlymas yra 80 % jos. Naujos ir naudotos prekės nemaišomos. Neįskaitomas modelis, nepatikimas atpažinimas ar palyginamų pasiūlymų trūkumas palieka kainas tuščias su paaiškinimu. Tokį aprašymą galima išsaugoti ir papildyti tikromis savininko kainomis. Matomas ekranas nėra įrodymas, kad visos prekės funkcijos veikia.
+Kainų paieška tikrina originalius produktų puslapius visame pasaulyje. Kitų valiutų pasiūlymai perskaičiuojami į eurus pagal ne senesnį kaip 7 dienų ECB kursą; išsaugoma originalo kaina, valiuta, kurso data ir šaltinis. Du ar daugiau skirtingų tinkamų pasiūlymų leidžia skaičiuoti medianą. Vienas tikslus aktyvus tokio pat modelio ir būklės pasiūlymas gali pateikti aiškiai pažymėtą preliminarią kainą. Greito pardavimo pasiūlymas yra 80 % rinkos orientyro. Naujos, naudotos ir pažeistos prekės, taip pat skirtingos komplektacijos nemaišomos. Tai prašomos skelbimų kainos, ne patvirtintų sandorių vertės; pristatymas ir importo mokesčiai nepridedami. Neįskaitomas modelis, nepatikimas atpažinimas ar palyginamų pasiūlymų trūkumas palieka kainas tuščias su paaiškinimu. Tokį aprašymą galima išsaugoti ir papildyti tikromis savininko kainomis. Matomas ekranas nėra įrodymas, kad visos prekės funkcijos veikia.
 
 Oficiali prijungimo dokumentacija: https://developers.cloudflare.com/workers-ai/get-started/rest-api/
 Nemokama kvota ir planai: https://developers.cloudflare.com/workers-ai/platform/pricing/
@@ -103,3 +103,7 @@ git diff --check
 ```
 
 PostgreSQL integraciniams testams reikalingas `AUTO_PARTS_TEST_DATABASE_URL`, nukreiptas tik į atskirą testinę bazę. Naršyklės patikrai reikalingas Chromium / Google Chrome ir Node. Nesant šių priklausomybių dalis testų gali būti praleista; praleistas testas nėra sėkmingos patikros įrodymas.
+
+## Tiesioginės prekių nuorodos
+
+Katalogo prekė turi adresą `/svetaine/dalys?preke=<uuid>`. Nuoroda atveria tos prekės nuotraukas, kainą, būseną ir susietą užklausos formą. Privačiame svetainės režime nuoroda neapeina prisijungimo. Viešame režime telefono dalinimosi langas atveriamas tik paspaudus „Dalintis“. Parduotoms prekėms nauja užklausa nesiūloma.

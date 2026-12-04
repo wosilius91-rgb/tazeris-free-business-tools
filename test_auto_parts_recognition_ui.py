@@ -28,7 +28,12 @@ DRAFT = {
     "review_id": "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
     "notice": "Testinis pasiūlymas. Prieš įrašydami patikrinkite būklę ir kainas.",
     "sources": [{"url": "https://example.lt/sintetinis-skelbimas", "price": 40,
-                 "title": "Tik sintetinis palyginimas"}],
+                 "title": "Tik sintetinis palyginimas"},
+                {"url": "https://example.co.uk/synthetic-listing", "price": 42,
+                 "title": "Synthetic international listing", "original_currency": "GBP", "original_price": 35,
+                 "exchange_rate_date": "2026-12-03"},
+                {"url": "javascript:alert(1)", "price": 99, "title": "Invalid link"},
+                {"url": "https://127.0.0.1/internal", "price": 99, "title": "Invalid local link"}],
 }
 
 MOCK = r"""<script>
@@ -145,6 +150,9 @@ frame.addEventListener('load',async()=>{
   check(Number($('sharedMarket').value.replace(',','.'))===40&&Number($('sharedQuick').value.replace(',','.'))===32,'Both proposed prices are displayed');
   check($('sharedRecognitionNote').textContent.includes('Testinis pasiūlymas'),'Price and condition qualification is visible');
   check($('sharedSources').querySelector('a[href="https://example.lt/sintetinis-skelbimas"]'),'Reference listing link is visible');
+  check($('sharedSources').querySelector('a[href="https://example.co.uk/synthetic-listing"]'),'Worldwide original listing link is visible');
+  check($('sharedSources').textContent.includes('35 GBP')&&$('sharedSources').textContent.includes('2026-12-03'),'Original foreign price and dated ECB conversion remain reviewable');
+  check($('sharedSources').querySelectorAll('a').length===2,'Unsafe and private links are not rendered');
   check(!$('sharedSources').querySelector('input[type="checkbox"]')&&!$('sharedCommit').disabled,'Approval does not require certifying a source checkbox');
   check(w.__approveWrites.length===0&&w.__items.length===0,'Ready recognition waits for an explicit approval click');
   for(const width of [320,390]){frame.style.width=width+'px';await wait(40);check(d.documentElement.scrollWidth<=d.documentElement.clientWidth+2,'Ready recognition fits '+width+'px: '+d.documentElement.scrollWidth+'/'+d.documentElement.clientWidth)}
