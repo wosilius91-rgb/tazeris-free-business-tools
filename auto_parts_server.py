@@ -272,7 +272,26 @@ def matching_equipment(query,title):
   if family is _LAMP_FAMILY and requested and found!=requested:return False
  return True
 
+# An exact OEM identifies a part, not its condition or availability.
+# Reject clear damaged/sold listings before any early identifier match.
+# Do not infer condition from related search snippets or URL slugs.
+_UNSUITABLE_CONDITION=re.compile(
+ r'\b(?:parduota|parduotas|parduoti\s+negalima|isparduota|is?parduotas|'
+ r'nebera\s+sandelyje|sold\s+out|out\s+of\s+stock|'
+ r'su\s+defekt\w*|defektuot\w*|suged\w*|suluz\w*|'
+ r'itruk\w*|neveik\w*|remontuotina\w*|'
+ r'not\s+working|for\s+spares|spares\s+or\s+repair|'
+ r'broken|damaged|cracked|faulty)\b')
+
+def unsuitable_comparison(value):
+ value=search_text(value)
+ if _UNSUITABLE_CONDITION.search(value):return True
+ # An OEM-only query must not bypass equipment-specific condition checks.
+ return ((_MIRROR_FAMILY.search(value) and ambiguous_equipment(value,_MIRROR_EQUIPMENT))
+         or (_LAMP_FAMILY.search(value) and ambiguous_equipment(value,_LAMP_TECHNOLOGY)))
+
 def matching_listing(q,title,body,url):
+ if unsuitable_comparison(q) or unsuitable_comparison(title):return False
  formatted=formatted_oem_match(q,title)
  if formatted is not None:return formatted
  q=compact_oem_labels(q)

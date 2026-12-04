@@ -274,6 +274,29 @@ class ListingSearchRegressionTests(unittest.TestCase):
                 self.assertEqual(matching_listing(query,title,"",
                     "https://rrr.lt/autodalis/abc123-led-sildomas-stiklas"),expected)
 
+    def test_oem_and_descriptive_queries_exclude_damaged_or_sold_items(self):
+        from auto_parts_server import matching_listing
+        cases = [
+            ("4G0941005F", "Audi žibintas 4G0941005F su defektu", False),
+            ("4G0 941 005 F", "Audi žibintas 4G0941005F parduotas", False),
+            ("4G0941005F", "Audi LED žibintas 4G0941005F be LED", False),
+            ("0281013294", "Valdymo blokas 0281013294 neveikiantis", False),
+            ("AB12", "Detalė AB12 sold out", False),
+            ("AB12", "Detalė AB12 cracked", False),
+            ("BMW 530e veidrodėlis", "BMW 530e veidrodėlis įtrūkęs", False),
+            ("Audi A6 žibintas", "Audi A6 žibintas su defektais", False),
+            ("Audi A6 žibintas", "Audi A6 žibintas sugedęs", False),
+            ("Audi A6 žibintas su defektu", "Audi A6 žibintas", False),
+            ("4G0941005F", "Audi žibintas 4G0941005F be defektų", True),
+            ("AB12", "Detalė AB12", True),
+            ("Audi A6 žibintas", "Audi A6 žibintas", True),
+        ]
+        for query,title,expected in cases:
+            with self.subTest(query=query,title=title):
+                self.assertEqual(matching_listing(query,title,"Susijusi prekė parduota",
+                    "https://rrr.lt/autodalis/abc123"),expected)
+
+
 class PriceSnippetRegressionTests(unittest.TestCase):
     def test_only_unambiguous_amounts(self):
         from auto_parts_server import snippet_prices
