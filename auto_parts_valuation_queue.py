@@ -170,7 +170,9 @@ def recognition_draft(result):
                      (wanted is None or any(source["condition"]!=wanted for source in verified)))
     excessive_spread=bool(local_prices and local_prices[-1]*2>local_prices[0]*5)
     market=quick=None
-    if (result.get("market") is not None and result.get("pricing_state")!="needs_price"
+    proposed_price=result.get("market") is not None
+    invalid_median=False
+    if (proposed_price and result.get("pricing_state") in ("ready","priced")
             and local_prices and not conflicting_keys and not mixed_conditions
             and not wrong_condition and not excessive_spread):
         if isinstance(result["market"],bool): raise ValueError("Invalid market price")
@@ -180,6 +182,8 @@ def recognition_draft(result):
         if cents>0 and cents==local_median:
             market=cents/100
             quick=quick_sale_cents(cents)/100
+        else:
+            invalid_median=True
     notice=result.get("notice","")
     if not isinstance(notice,str): notice=""
     if conflicting_keys:
@@ -190,6 +194,10 @@ def recognition_draft(result):
         notice="Pasiūlymų būklė neatitinka vertinamos prekės arba jos būklė nepatvirtinta. Kaina nepatvirtinta."
     elif excessive_spread:
         notice="Patikrintų pasiūlymų kainos labai skiriasi. Kaina nepatvirtinta; patikslinkite komplektaciją ir būklę."
+    elif invalid_median:
+        notice="Siūloma kaina neatitinka patikrintų pasiūlymų medianos. Kaina nepatvirtinta; pakartokite paiešką."
+    elif proposed_price and market is None:
+        notice="Nepakanka patikimų kainos įrodymų arba vertinimas nebaigtas. Kaina nepatvirtinta; patikrinkite pasiūlymus."
     confidence=result.get("confidence")
     if type(confidence) not in (int,float) or not 0<=confidence<=1: confidence=None
     count=sum(source.get("verified") is True for source in sources)
