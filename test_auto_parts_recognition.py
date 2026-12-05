@@ -154,6 +154,26 @@ class RecognitionDraftEvidenceTests(unittest.TestCase):
         second["price"] = 250
         self.assertEqual(self.draft([first, second], 175)["market"], 175)
 
+    def test_low_confidence_cannot_persist_a_stale_automatic_quote(self):
+        first=self.offer("https://www.skelbiu.lt/skelbimai/radija-12345678.html")
+        second=self.offer("https://www.skelbiu.lt/skelbimai/radija-87654321.html", 150)
+        for confidence in (0.2, 0.49, True, None, "high", float("nan")):
+            with self.subTest(confidence=confidence):
+                draft=queue.recognition_draft(dict(name=IDENTITY["name"],
+                    description=IDENTITY["description"], condition="used", confidence=confidence,
+                    sources=[first, second], market=125, pricing_state="ready", notice="Kaina patvirtinta."))
+                self.assertIsNone(draft["market"])
+                self.assertIsNone(draft["quick"])
+                self.assertEqual(draft["pricing_state"], "needs_price")
+                self.assertEqual(draft["comparable_count"], 2)
+                self.assertEqual(draft["name"], IDENTITY["name"])
+                self.assertIn("nepakankamai patikimas", draft["notice"])
+        for confidence in (0.6, 0.9):
+            draft=queue.recognition_draft(dict(name=IDENTITY["name"], description=IDENTITY["description"],
+                condition="used", confidence=confidence, sources=[first, second], market=125, pricing_state="ready"))
+            self.assertEqual(draft["market"], 125)
+            self.assertEqual(draft["quick"], 100)
+
     def test_verified_original_replaces_search_excerpt(self):
         url="https://www.skelbiu.lt/skelbimai/radija-12345678.html"
         draft=self.draft([dict(url=url, title="Search excerpt"), self.offer(url)], 100)
