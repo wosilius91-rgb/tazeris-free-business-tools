@@ -817,7 +817,8 @@ def estimate(identity):
                 seen.add(key)
                 urls.append(url)
     pages = _run([(_fetch_page, (url, min(deadline, time.monotonic() + 8))) for url in urls[:MAX_PAGES]], deadline)
-    sources, seen = [], set()
+    sources, observed = [], {}
+    conflicting = False
     for page in pages:
         if not isinstance(page, tuple) or len(page) != 2:
             continue
@@ -826,9 +827,23 @@ def estimate(identity):
         if not lithuanian_offer_url(page[0]):
             continue
         source = parse_product_page(page[0], page[1], identity)
-        if source and source["currency"] == "EUR" and lithuanian_offer_url(source["url"]) and _key(source["url"]) not in seen:
-            seen.add(_key(source["url"]))
-            sources.append(_eur_source(source, deadline))
+        if not source or source["currency"] != "EUR" or not lithuanian_offer_url(source["url"]):
+            continue
+        key = _key(source["url"])
+        snapshot = (_cents(source["price"]), source["condition"])
+        earlier = observed.setdefault(key, set())
+        if snapshot in earlier:
+            continue
+        # Distinct search hits can resolve to the same canonical listing.
+        # Do not let network completion order decide which price or condition wins.
+        if earlier:
+            conflicting = True
+        earlier.add(snapshot)
+        sources.append(_eur_source(source, deadline))
+    if conflicting:
+        result["sources"] = sources
+        result["notice"] = "To paties skelbimo kainos arba būklė prieštarauja viena kitai. Kaina nepatvirtinta; patikrinkite šaltinį."
+        return result
     wanted = "new" if identity.get("condition") == "new" else "used"
     comparable = [source for source in sources if source["condition"] == wanted and source.get("price") is not None]
     result["sources"] = comparable if comparable else sources
