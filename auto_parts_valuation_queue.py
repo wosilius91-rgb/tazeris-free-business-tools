@@ -162,9 +162,17 @@ def recognition_draft(result):
     verified=[source for source in sources if source.get("verified") is True]
     local_prices=sorted(money(source["price"]) for source in verified)
     mixed_conditions=len({source["condition"] for source in verified})>1
+    # Recheck the market module's safety constraints at the persistence boundary.
+    # An inconsistent intermediate result must not become a priced private draft.
+    target_condition=result.get("condition")
+    wanted={"new":"new","used":"used","used_unknown":"used"}.get(target_condition) if isinstance(target_condition,str) else None
+    wrong_condition=("condition" in result and
+                     (wanted is None or any(source["condition"]!=wanted for source in verified)))
+    excessive_spread=bool(local_prices and local_prices[-1]*2>local_prices[0]*5)
     market=quick=None
     if (result.get("market") is not None and result.get("pricing_state")!="needs_price"
-            and local_prices and not conflicting_keys and not mixed_conditions):
+            and local_prices and not conflicting_keys and not mixed_conditions
+            and not wrong_condition and not excessive_spread):
         if isinstance(result["market"],bool): raise ValueError("Invalid market price")
         cents=money(result["market"])
         n=len(local_prices)
@@ -178,6 +186,10 @@ def recognition_draft(result):
         notice="To paties skelbimo kainos arba būklė prieštarauja viena kitai. Kaina nepatvirtinta; patikrinkite šaltinį."
     elif mixed_conditions:
         notice="Palyginimuose sumaišytos skirtingos prekių būklės. Kaina nepatvirtinta; patikslinkite būklę."
+    elif wrong_condition and verified:
+        notice="Pasiūlymų būklė neatitinka vertinamos prekės arba jos būklė nepatvirtinta. Kaina nepatvirtinta."
+    elif excessive_spread:
+        notice="Patikrintų pasiūlymų kainos labai skiriasi. Kaina nepatvirtinta; patikslinkite komplektaciją ir būklę."
     confidence=result.get("confidence")
     if type(confidence) not in (int,float) or not 0<=confidence<=1: confidence=None
     count=sum(source.get("verified") is True for source in sources)
