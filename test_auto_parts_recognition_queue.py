@@ -175,6 +175,39 @@ class RecognitionPostgres(unittest.TestCase):
         self.assertEqual(job["edit_revision"],initial["edit_revision"])
         self.assertEqual(store.list_items(),[])
 
+    def test_legacy_leased_recognition_cannot_replace_manual_search(self):
+        key=str(uuid.uuid4())
+        initial=queue.enqueue_details(key,[self.photo],"Testinis OEM 789")
+        legacy=queue.new_recognition("Testinis OEM 789")
+        legacy.update(state="running",attempts=1,token="old-lease",started_at=0,
+                      edit_revision=initial["edit_revision"])
+        with store.connection() as conn:
+            conn.execute("UPDATE auto_parts_valuation_queue SET recognition_payload=%s::jsonb WHERE id=%s",
+                         (json.dumps(legacy),key))
+        self.assertFalse(queue.finish_recognition(key,"old-lease",result()))
+        self.assertFalse(queue.finish_recognition(key,"old-lease",error="late failure"))
+        self.assertEqual(self.job(key)["search"]["search_id"],initial["search"]["search_id"])
+        self.assertIsNone(queue.claim_recognition(key))
+        job=self.job(key)
+        self.assertIsNone(job["recognition"])
+        self.assertIsNone(job["draft"])
+        self.assertEqual(job["edit_revision"],initial["edit_revision"])
+        self.assertEqual(store.list_items(),[])
+
+    def test_explicit_recognition_replaces_legacy_duplicate_not_reuses_it(self):
+        key=str(uuid.uuid4())
+        initial=queue.enqueue_details(key,[self.photo],"Testinis OEM 987")
+        legacy=queue.new_recognition("Testinis OEM 987")
+        with store.connection() as conn:
+            conn.execute("UPDATE auto_parts_valuation_queue SET recognition_payload=%s::jsonb WHERE id=%s",
+                         (json.dumps(legacy),key))
+        retry=queue.enqueue_recognition(key,initial["edit_revision"])
+        self.assertNotEqual(retry["recognition"]["job_id"],legacy["job_id"])
+        self.assertEqual(retry["edit_revision"],initial["edit_revision"]+1)
+        self.assertIsNone(self.job(key)["search"])
+        self.assertIsNotNone(queue.claim_recognition(key))
+        self.assertEqual(store.list_items(),[])
+
     def test_no_inventory_until_explicit_editable_approval_and_duplicate_race(self):
         key=self.upload()
         claim=queue.claim_recognition()
