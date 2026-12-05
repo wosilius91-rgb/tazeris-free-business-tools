@@ -1,0 +1,481 @@
+"""Disconnected radar rules and owner HTTP contracts on disposable PostgreSQL.
+
+No Facebook connection, external page, push delivery or production record is
+used. Database tests refuse non-local or non-test databases explicitly.
+"""
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
+import http.client
+import http.server
+import json
+import os
+import threading
+import unittest
+from unittest.mock import patch
+from urllib.parse import urlencode, urlparse
+import uuid
+
+import auto_parts_radar as radar
+import auto_parts_storage as store
+
+
+ORIGIN = "https://autovalta.example.lt"
+SECRET = "synthetic-radar-test-secret-not-production-0123456789"
+GROUP_URL = "https://www.facebook.com/groups/123456/"
+
+
+def listing(number=1, **overrides):
+    return {"url": GROUP_URL + "posts/" + str(number) + "/", "title": "CB racija",
+            "text": "Naudota, tvarkinga", "currency": "EUR", "price": 50,
+            "location": "Šiauliai", "published_at": "2026-01-02T10:00:00+02:00", **overrides}
+
+
+@contextmanager
+def http_server(token=""):
+    from auto_parts_server import Handler
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.daemon_threads = True
+    thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
+    with patch.object(Handler, "log_message", return_value=None):
+        thread.start()
+        def call(path, data=None, *, authorized=True, origin=ORIGIN, method=None, raw=None):
+            method = method or ("POST" if data is not None or raw is not None else "GET")
+            headers = {"Cookie": "auto_parts_session=" + token} if authorized and token else {}
+            if method == "POST":
+                headers["Content-Type"] = "application/json"
+                if origin is not None:
+                    headers["Origin"] = origin
+            encoded = json.dumps(data, ensure_ascii=False) if raw is None else raw
+            client = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=5)
+            try:
+                client.request(method, path, body=encoded.encode() if method == "POST" else None, headers=headers)
+                response = client.getresponse()
+                return response.status, json.loads(response.read()), dict(response.getheaders())
+            finally:
+                client.close()
+        try:
+            yield call
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(2)
+
+
+class RadarRulesTests(unittest.TestCase):
+    def test_phone_phrases_normalize_without_changing_labels_and_exclusions_win(self):
+        settings = radar.validate_settings({**radar.default_settings(), "include": ["  RACIJA  ", "racija", "Žibintas"],
+                                            "exclude": ["REMONTUI"], "locations": ["Siauliai", "Klaipeda"]})
+        self.assertEqual(settings["include"], ["RACIJA", "Žibintas"])
+        self.assertTrue(radar.matches(settings, radar._listing(listing(title="ŽIBINTAS", location="Klaipėda"))))
+        self.assertTrue(radar.matches(settings, radar._listing(listing(location="ŠIAULIAI"))))
+        self.assertFalse(radar.matches(settings, radar._listing(listing(text="Tik remontui"))))
+        self.assertFalse(radar.matches(settings, radar._listing(listing(title="Durys"))))
+        self.assertEqual(radar.normalize("  ĄČĘĖ ĮŠŲŪŽ \tA4\n "), "acee isuuz a4")
+        literal = {**radar.default_settings(), "include": ["100%_"]}
+        self.assertFalse(radar.matches(literal, radar._listing(listing(title="100ABC"))))
+        self.assertTrue(radar.matches(literal, radar._listing(listing(title="100%_ pažymėta"))))
+
+    def test_prices_and_unknown_fields_follow_explicit_policies_without_inference(self):
+        settings = {**radar.default_settings(), "min_price": 40, "max_price": 60,
+                    "locations": ["Siauliai"], "unknown_price": "exclude", "unknown_location": "exclude"}
+        for price, location, expected in ((40, "Šiauliai", True), (60, "Šiauliai", True), (39.99, "Šiauliai", False),
+                                          (60.01, "Šiauliai", False), (None, "Šiauliai", False), (50, "", False), (50, "Vilnius", False)):
+            with self.subTest(price=price, location=location):
+                self.assertIs(radar.matches(settings, radar._listing(listing(price=price, location=location))), expected)
+        unknown = radar._listing(listing(price=None, location="", text="Kaina 50 EUR, Šiauliai"))
+        self.assertIsNone(unknown["price"])
+        self.assertEqual(unknown["location"], "")
+        self.assertFalse(radar.matches(settings, unknown))
+        self.assertTrue(radar.matches({**settings, "unknown_price": "include", "unknown_location": "include"}, unknown))
+        self.assertEqual(radar._listing(listing(price=0))["price"], 0)
+        for bad in (-1, 0.001, 1000000.01, True, "50", float("nan"), float("inf")):
+            with self.subTest(bad=str(bad)), self.assertRaises(radar.RadarError):
+                radar._listing(listing(price=bad))
+
+    def test_group_and_original_post_urls_canonicalize_without_network_or_redirects(self):
+        with patch("urllib.request.urlopen", side_effect=AssertionError("No external requests")) as network:
+            self.assertEqual(radar.group_url("https://m.facebook.com/groups/00123456/?mibextid=discard#fragment"), GROUP_URL)
+            self.assertEqual(radar.group_url("https://facebook.com/groups/LT.Autodalys"), "https://www.facebook.com/groups/lt.autodalys/")
+            self.assertEqual(radar.post_url("https://mbasic.facebook.com/groups/123456/permalink/0001/?ref=share"), GROUP_URL + "posts/1/")
+            for value in ("http://www.facebook.com/groups/123456/", "https://www.facebook.com.evil.invalid/groups/123456/",
+                          "https://www.facebook.com:443/groups/123456/", "https://user@www.facebook.com/groups/123456/",
+                          "https://www.facebook.com/share/g/example/", "https://fb.com/groups/123456/",
+                          "https://www.facebook.com/groups/%31%32%33/", "https://www.facebook.com/groups/../",
+                          "https://www.facebook.com/groups/0/", "https://www.facebook.com/groups/123456/\n",
+                          "https://www.facebook.com\\evil.invalid/groups/123456/", "javascript:alert(1)"):
+                with self.subTest(value=value), self.assertRaises(radar.RadarError):
+                    radar.group_url(value)
+            for value in (GROUP_URL, GROUP_URL + "posts/0/", GROUP_URL + "posts/abc/", GROUP_URL + "posts/1/comments/2/",
+                          "https://www.facebook.com/story.php?story_fbid=1&id=123456"):
+                with self.subTest(value=value), self.assertRaises(radar.RadarError):
+                    radar.post_url(value)
+            network.assert_not_called()
+
+    def test_settings_and_text_payloads_are_strict_and_bounded(self):
+        baseline = radar.default_settings()
+        invalid = [{**baseline, "monitoring": True}, {**baseline, "connected": True}, {**baseline, "notifications": 1},
+                   {**baseline, "include": "racija"}, {**baseline, "include": ["a"] * 21}, {**baseline, "include": ["x" * 81]},
+                   {**baseline, "exclude": [""]}, {**baseline, "include": ["\u0301"]}, {**baseline, "locations": ["bad\x00text"]},
+                   {**baseline, "min_price": 60, "max_price": 50}, {**baseline, "unknown_price": True},
+                   {**baseline, "unknown_location": "guess"}]
+        for data in invalid:
+            with self.subTest(data=data), self.assertRaises(radar.RadarError):
+                radar.validate_settings(data)
+        for data in (listing(currency="USD"), listing(credentials="never"), listing(photos=[]), listing(title=""),
+                     listing(text="x" * 4001), listing(published_at="2026-01-02T10:00:00")):
+            with self.subTest(keys=list(data)), self.assertRaises(radar.RadarError):
+                radar._listing(data)
+        text = '<img src=x onerror="alert(1)">'
+        self.assertEqual(radar._listing(listing(title=text))["title"], text)
+        self.assertEqual(radar._listing(listing())["published_at"], "2026-01-02T08:00:00+00:00")
+        for query in ("status=unknown", "limit=500", "q=a&q=b", "cursor=x&cursor=y", "q=" + "x" * 201, "q=%00"):
+            with self.subTest(query=query), self.assertRaises(radar.RadarError):
+                radar.item_filters(query)
+
+
+class RadarAnonymousHttpTests(unittest.TestCase):
+    def test_real_handler_auth_and_strict_origin_gates_never_initialize_storage(self):
+        import auto_parts_api as api
+        with patch.dict(os.environ, {"AUTO_PARTS_PUBLIC_ORIGIN": ORIGIN}), \
+             patch.object(api, "admin", return_value=False) as admin, \
+             patch.object(radar, "initialize", side_effect=AssertionError("No schema for anonymous requests")) as initialize, \
+             patch.object(store, "connection", side_effect=AssertionError("No database for rejected requests")) as connection, http_server() as call:
+            for path, data in (("/api/radar/state", None), ("/api/radar/items?status=new", None),
+                               ("/api/radar/settings", {}), ("/api/radar/groups", {}),
+                               ("/api/radar/groups/" + str(uuid.uuid4()) + "/delete", {}),
+                               ("/api/radar/items/" + str(uuid.uuid4()), {}), ("/api/radar/monitoring", {"enabled": True})):
+                with self.subTest(path=path):
+                    code, response, headers = call(path, data)
+                    self.assertEqual(code, 401)
+                    self.assertEqual(set(response), {"error"})
+                    self.assertEqual(headers["Cache-Control"], "no-store")
+            for origin in (None, "null", ORIGIN + "/", "https://foreign.example", ORIGIN + ".evil.invalid"):
+                admin.reset_mock()
+                self.assertEqual(call("/api/radar/settings", {}, origin=origin)[0], 403)
+                admin.assert_not_called()
+            initialize.assert_not_called()
+            connection.assert_not_called()
+
+    def test_real_handler_has_no_connection_ingestion_or_activation_route(self):
+        import auto_parts_api as api
+        with patch.dict(os.environ, {"AUTO_PARTS_PUBLIC_ORIGIN": ORIGIN}), patch.object(api, "admin", return_value=True), \
+             patch.object(store, "connection", side_effect=AssertionError("No mutation is allowed")) as connection, http_server() as call:
+            self.assertEqual(call("/api/radar/monitoring", {"enabled": True})[0], 409)
+            for path in ("/api/radar/connect", "/api/radar/ingest", "/api/radar/credentials", "/api/radar/launch"):
+                self.assertEqual(call(path, {"token": "SYNTHETIC_SECRET"})[0], 404)
+            self.assertEqual(call("/api/radar/state", {})[0], 405)
+            self.assertEqual(call("/api/radar/settings", {"revision": 1, "settings": {**radar.default_settings(), "monitoring": True}})[0], 400)
+            self.assertEqual(call("/api/radar/monitoring", {"enabled": True, "connected": True})[0], 400)
+            self.assertEqual(call("/api/radar/monitoring", raw="{broken")[0], 400)
+            connection.assert_not_called()
+
+    def test_unavailable_storage_redacts_exception_text(self):
+        import auto_parts_api as api
+        with patch.dict(os.environ, {"AUTO_PARTS_PUBLIC_ORIGIN": ORIGIN}), patch.object(api, "admin", return_value=True), \
+             patch.object(store, "connection", side_effect=RuntimeError("SECRET_DATABASE_URL_AND_PASSWORD")), http_server() as call:
+            with self.assertLogs(level="WARNING") as logs:
+                code, payload, _ = call("/api/radar/state")
+            self.assertEqual(code, 503)
+            self.assertNotIn("SECRET_", json.dumps(payload) + " ".join(logs.output))
+
+
+@unittest.skipUnless(os.environ.get("AUTO_PARTS_TEST_DATABASE_URL"), "isolated PostgreSQL required")
+class RadarPostgresTests(unittest.TestCase):
+    def setUp(self):
+        from psycopg import sql
+        self.url = os.environ["AUTO_PARTS_TEST_DATABASE_URL"]
+        parsed = urlparse(self.url)
+        if parsed.hostname not in ("127.0.0.1", "localhost") or parsed.path != "/auto_parts_test":
+            raise RuntimeError("Refusing non-local test database")
+        self.base = patch.dict(os.environ, {"AUTO_PARTS_DATABASE_URL": self.url, "AUTO_PARTS_SESSION_SECRET": SECRET,
+                                          "AUTO_PARTS_PUBLIC_ORIGIN": ORIGIN, "AUTO_PARTS_WEBSITE_PUBLIC": "0"})
+        self.base.start()
+        self.schema = "radar_fixture_" + uuid.uuid4().hex
+        with store.connection() as conn:
+            conn.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(self.schema)))
+        self.scope = patch.dict(os.environ, {"AUTO_PARTS_DATABASE_URL": self.url + ("&" if "?" in self.url else "?") + "options=-csearch_path%3D" + self.schema})
+        self.scope.start()
+        store.initialize()
+        with store.connection() as conn:
+            radar.initialize(conn)
+
+    def tearDown(self):
+        from psycopg import sql
+        self.scope.stop()
+        try:
+            with store.connection() as conn:
+                conn.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(self.schema)))
+        finally:
+            self.base.stop()
+
+    @contextmanager
+    def http(self):
+        import auto_parts_api as api
+        import auto_parts_auth as auth
+        token = auth.issue_session()
+        api.register_session(token)
+        with http_server(token) as call:
+            yield call
+
+    def group(self, *, number=123456, enabled=True):
+        data = {"revision": radar.state()["revision"], "id": str(uuid.uuid4()), "name": "Sintetinė grupė",
+                "url": "https://www.facebook.com/groups/" + str(number) + "/", "enabled": enabled}
+        return radar.add_group(data), data
+
+    def settings(self, **values):
+        state = radar.state()
+        return radar.update_settings({"revision": state["revision"], "settings": {**state["settings"], **values}})
+
+    def seed(self, count=65):
+        state, data = self.group()
+        group = state["groups"][0]
+        start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        rows = []
+        for index in range(count):
+            raw = listing(index + 1, title="Žibintas 100%_" if index == 3 else "Racija " + str(index),
+                          location="Klaipėda" if index % 2 else "Šiauliai")
+            payload = radar._listing(raw)
+            payload["group"] = {key: group[key] for key in ("id", "name", "url")}
+            searchable = radar.normalize(" ".join((payload["title"], payload["text"], payload["location"], group["name"])))
+            rows.append((str(uuid.uuid4()), data["id"], payload["url"], json.dumps(payload, ensure_ascii=False), searchable,
+                         radar._hash(payload), radar.STATUSES[index % len(radar.STATUSES)], start + timedelta(microseconds=index)))
+        with store.connection() as conn:
+            radar._config(conn, write=True)
+            with conn.cursor() as cursor:
+                cursor.executemany("""INSERT INTO auto_parts_radar_items
+                    (id,group_id,source_key,payload,search_text,content_hash,status,first_seen_at)
+                    VALUES (%s,%s,%s,%s::jsonb,%s,%s,%s,%s)""", rows)
+            conn.execute("UPDATE auto_parts_radar_config SET feed_revision=feed_revision+1 WHERE id=1")
+        return group
+
+    def test_owner_http_preferences_persist_but_connection_monitoring_and_notifications_stay_off(self):
+        with self.http() as call:
+            code, state, _ = call("/api/radar/state")
+            self.assertEqual(code, 200)
+            self.assertEqual(state["revision"], 1)
+            self.assertEqual(state["groups"], [])
+            self.assertEqual(state["counts"], {"all": 0, "new": 0, "seen": 0, "contacted": 0, "dismissed": 0})
+            settings = {**state["settings"], "include": ["RACIJA"], "notifications": True}
+            code, saved, _ = call("/api/radar/settings", {"revision": state["revision"], "settings": settings})
+            self.assertEqual(code, 200)
+            self.assertEqual(saved["settings"], settings)
+            self.assertEqual(saved["revision"], 2)
+            self.assertEqual(call("/api/radar/settings", {"revision": 1, "settings": radar.default_settings()})[0], 409)
+            self.assertEqual(call("/api/radar/settings", {"revision": 2, "settings": settings}, origin=None)[0], 403)
+            self.assertEqual(call("/api/radar/monitoring", {"enabled": True})[0], 409)
+            code, disabled, _ = call("/api/radar/monitoring", {"enabled": False})
+            self.assertEqual(code, 200)
+            for observed in (saved, disabled, radar.state()):
+                self.assertEqual(observed["connection"], "disconnected")
+                self.assertIs(observed["monitoring"], False)
+                self.assertIs(observed["can_enable"], False)
+                self.assertIs(observed["notifications_active"], False)
+                self.assertIsNone(observed["last_checked_at"])
+            self.assertEqual(call("/api/radar/items")[1], {"items": [], "total": 0, "has_more": False, "next_cursor": None})
+            self.assertEqual(call("/api/radar/state", authorized=False)[0], 401)
+        with store.connection() as conn:
+            self.assertEqual(conn.execute("SELECT count(*) FROM auto_parts_inventory").fetchone()[0], 0)
+            self.assertIsNone(conn.execute("SELECT to_regclass('auto_parts_push_config')").fetchone()[0])
+            self.assertIsNone(conn.execute("SELECT to_regclass('auto_parts_push_outbox')").fetchone()[0])
+
+    def test_group_http_idempotency_edits_and_delete_cannot_resurrect_stale_data(self):
+        data = {"revision": 1, "id": str(uuid.uuid4()), "name": "Pradinė grupė", "url": "https://m.facebook.com/groups/123456/?ref=share", "enabled": True}
+        with self.http() as call:
+            code, added, _ = call("/api/radar/groups", data)
+            self.assertEqual(code, 200)
+            self.assertEqual(added["groups"][0]["url"], GROUP_URL)
+            self.assertIs(added["monitoring"], False)
+            self.assertEqual(call("/api/radar/groups", data)[1], added)
+            duplicate = {**data, "id": str(uuid.uuid4()), "revision": added["revision"], "url": GROUP_URL}
+            self.assertEqual(call("/api/radar/groups", duplicate)[0], 409)
+            changed = {"revision": added["revision"], "name": "Pakeista grupė", "url": GROUP_URL, "enabled": False}
+            code, edited, _ = call("/api/radar/groups/" + data["id"], changed)
+            self.assertEqual(code, 200)
+            self.assertEqual(edited["groups"][0]["revision"], 2)
+            self.assertEqual(call("/api/radar/groups/" + data["id"], changed)[0], 409)
+            self.assertEqual(call("/api/radar/groups", data)[1], edited)
+            self.assertEqual(call("/api/radar/groups", {**data, "name": "Kita"})[0], 409)
+            code, deleted, _ = call("/api/radar/groups/" + data["id"] + "/delete", {"revision": edited["revision"]})
+            self.assertEqual(code, 200)
+            self.assertEqual(deleted["groups"], [])
+            self.assertEqual(call("/api/radar/groups", data)[0], 409)
+            self.assertEqual(call("/api/radar/groups/" + data["id"] + "/delete", {"revision": deleted["revision"]})[0], 404)
+            fresh = {**data, "id": str(uuid.uuid4()), "revision": deleted["revision"]}
+            self.assertEqual(call("/api/radar/groups", fresh)[0], 200)
+
+    def test_group_limit_and_racing_configuration_writes_are_atomic(self):
+        revision = 1
+        for index in range(radar.MAX_GROUPS):
+            result = radar.add_group({"revision": revision, "id": str(uuid.uuid4()), "name": "Grupė " + str(index),
+                                      "url": "https://www.facebook.com/groups/" + str(index + 1) + "/", "enabled": False})
+            revision = result["revision"]
+        with self.assertRaises(radar.RadarError):
+            radar.add_group({"revision": revision, "id": str(uuid.uuid4()), "name": "Virš ribos", "url": GROUP_URL, "enabled": False})
+        self.assertEqual(len(radar.state()["groups"]), radar.MAX_GROUPS)
+        gate = threading.Barrier(2)
+        def save(word):
+            gate.wait(timeout=5)
+            try:
+                return radar.update_settings({"revision": revision, "settings": {**radar.default_settings(), "include": [word]}})["revision"]
+            except radar.RadarConflict:
+                return "conflict"
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(save, ("racija", "žibintas")))
+        self.assertEqual(results.count("conflict"), 1)
+        self.assertEqual(radar.state()["revision"], revision + 1)
+
+    def test_concurrent_create_retries_keep_one_group_and_cannot_reinterpret_id(self):
+        data = {"revision": 1, "id": str(uuid.uuid4()), "name": "Viena grupė", "url": GROUP_URL, "enabled": True}
+        gate = threading.Barrier(2)
+        def add(_):
+            gate.wait(timeout=5)
+            return radar.add_group(data)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(add, range(2)))
+        self.assertEqual(results[0], results[1])
+        self.assertEqual(len(radar.state()["groups"]), 1)
+        self.assertEqual(radar.state()["revision"], 2)
+        with self.assertRaises(radar.RadarConflict):
+            radar.add_group({**data, "url": "https://www.facebook.com/groups/654321/"})
+
+    def test_stored_filters_gate_future_ingestion_and_no_fields_are_inferred(self):
+        state, data = self.group(enabled=False)
+        self.assertEqual(radar.ingest(data["id"], listing())["reason"], "group_disabled")
+        radar.edit_group(data["id"], {"revision": state["revision"], "name": data["name"], "url": GROUP_URL, "enabled": True})
+        self.settings(include=["RACIJA", "Zibintas"], exclude=["remontui"], locations=["Siauliai", "Klaipeda"],
+                      min_price=40, max_price=60, unknown_price="exclude", unknown_location="exclude")
+        for index, values in enumerate(({"text": "remontui"}, {"title": "Durys"}, {"price": 61}, {"price": None}, {"location": ""}, {"location": "Vilnius"}), 1):
+            with self.subTest(values=values):
+                result = radar.ingest(data["id"], listing(index, **values))
+                self.assertFalse(result["accepted"])
+                self.assertEqual(result["reason"], "filtered")
+        accepted = radar.ingest(data["id"], listing(7, title="Žibintas", location="KLAIPĖDA"))
+        self.assertTrue(accepted["accepted"])
+        self.assertEqual(radar.items("q=klaipeda")["total"], 1)
+        self.assertEqual(radar.items("q=zibintas")["items"][0]["title"], "Žibintas")
+        self.settings(unknown_price="include", unknown_location="include")
+        unknown = radar.ingest(data["id"], listing(8, price=None, location="", text="Kaina 50, Šiauliai"))["item"]
+        self.assertIsNone(unknown["price"])
+        self.assertEqual(unknown["location"], "")
+        with self.assertRaises(radar.RadarError):
+            radar.ingest(data["id"], listing(9, url="https://www.facebook.com/groups/999/posts/9/"))
+        self.assertEqual(radar.state()["counts"]["all"], 2)
+
+    def test_exact_original_dedup_preserves_status_and_updates_readded_group_link(self):
+        _, group = self.group()
+        first = radar.ingest(group["id"], listing())["item"]
+        seen = radar.update_item(first["id"], {"revision": first["revision"], "status": "seen"})["item"]
+        duplicate = radar.ingest(group["id"], listing(url="https://m.facebook.com/groups/123456/permalink/1/?ref=share"))
+        self.assertTrue(duplicate["duplicate"])
+        self.assertEqual(duplicate["item"], seen)
+        changed = radar.ingest(group["id"], listing(price=45, text="Atnaujinta"))["item"]
+        self.assertEqual(changed["id"], first["id"])
+        self.assertEqual(changed["status"], "seen")
+        self.assertEqual(changed["revision"], seen["revision"] + 1)
+        second = radar.ingest(group["id"], listing(2, price=45, text="Atnaujinta"))["item"]
+        self.assertNotEqual(second["id"], first["id"])
+        radar.delete_group(group["id"], {"revision": radar.state()["revision"]})
+        with self.assertRaises(radar.RadarNotFound):
+            radar.ingest(group["id"], listing(3))
+        self.assertEqual(radar.items()["total"], 2)
+        self.assertEqual(radar.items()["items"][0]["group"]["url"], GROUP_URL)
+        _, replacement = self.group()
+        reopened = radar.ingest(replacement["id"], listing(price=45, text="Atnaujinta"))["item"]
+        self.assertEqual(reopened["id"], first["id"])
+        self.assertEqual(reopened["status"], "seen")
+        self.assertEqual(reopened["group"]["id"], replacement["id"])
+        with store.connection() as conn:
+            linked = conn.execute("SELECT group_id FROM auto_parts_radar_items WHERE id=%s", (first["id"],)).fetchone()[0]
+            self.assertEqual(str(linked), replacement["id"])
+
+    def test_concurrent_identical_observations_create_only_one_listing(self):
+        _, group = self.group()
+        gate = threading.Barrier(2)
+        def ingest(_):
+            gate.wait(timeout=5)
+            return radar.ingest(group["id"], listing())
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(ingest, range(2)))
+        self.assertEqual(sum(result["duplicate"] for result in results), 1)
+        self.assertEqual(results[0]["item"]["id"], results[1]["item"]["id"])
+        self.assertEqual(radar.items()["total"], 1)
+
+    def test_500_private_rows_page_uniquely_and_full_search_is_literal(self):
+        self.seed(500)
+        ids, cursor, pages = [], "", 0
+        while True:
+            page = radar.items(urlencode({"cursor": cursor}))
+            self.assertEqual(page["total"], 500)
+            self.assertLessEqual(len(page["items"]), 24)
+            ids.extend(item["id"] for item in page["items"])
+            pages += 1
+            if not page["has_more"]:
+                self.assertIsNone(page["next_cursor"])
+                break
+            self.assertIsInstance(page["next_cursor"], str)
+            cursor = page["next_cursor"]
+            self.assertLess(pages, 30)
+        self.assertEqual(pages, 21)
+        self.assertEqual(len(ids), 500)
+        self.assertEqual(len(set(ids)), 500)
+        beyond = radar.items(urlencode({"q": "ZIBINTAS 100%_"}))
+        self.assertEqual(beyond["total"], 1)
+        self.assertEqual(beyond["items"][0]["title"], "Žibintas 100%_")
+        self.assertEqual(radar.items("q=Klaipeda")["total"], 250)
+        self.assertEqual(radar.items("status=new")["total"], 125)
+        with self.http() as call:
+            code, first, headers = call("/api/radar/items?status=new&q=Siauliai")
+            self.assertEqual(code, 200)
+            self.assertEqual(first["total"], 125)
+            self.assertEqual(len(first["items"]), 24)
+            self.assertEqual(headers["Cache-Control"], "no-store")
+            self.assertEqual(call("/api/radar/items", authorized=False)[0], 401)
+        for item in beyond["items"]:
+            self.assertEqual(set(item), {*radar._ITEM_FIELDS, "id", "status", "revision", "first_seen_at", "updated_at"})
+            self.assertNotIn("search_text", item)
+            self.assertNotIn("content_hash", item)
+
+    def test_cursor_signature_query_binding_expiry_and_feed_changes_require_refresh(self):
+        self.seed()
+        first = radar.items()
+        cursor = first["next_cursor"]
+        for query in ("cursor=broken", urlencode({"cursor": cursor + "x"}), urlencode({"cursor": cursor, "q": "racija"}),
+                      urlencode({"cursor": cursor, "status": "new"}), "status=new&status=seen", "limit=1000"):
+            with self.subTest(query=query), self.assertRaises(radar.RadarError):
+                radar.items(query)
+        with patch.object(radar, "_now", return_value=radar._now() + timedelta(seconds=radar.CURSOR_TTL + 1)):
+            with self.assertRaises(radar.RadarError):
+                radar.items(urlencode({"cursor": cursor}))
+        item = first["items"][0]
+        radar.update_item(item["id"], {"revision": item["revision"], "status": "contacted" if item["status"] != "contacted" else "seen"})
+        with self.http() as call:
+            code, problem, _ = call("/api/radar/items?" + urlencode({"cursor": cursor}))
+            self.assertEqual(code, 400)
+            self.assertIn("Atnaujinkite", problem["error"])
+        self.assertEqual(radar.items()["total"], 65)
+
+    def test_owner_status_revision_counts_and_original_text_remain_private(self):
+        _, group = self.group()
+        text = '<script>alert("synthetic")</script>'
+        item = radar.ingest(group["id"], listing(title=text))["item"]
+        with self.http() as call:
+            for status in ("seen", "contacted", "dismissed", "new"):
+                before = item["revision"]
+                code, response, _ = call("/api/radar/items/" + item["id"], {"revision": before, "status": status})
+                self.assertEqual(code, 200)
+                item = response["item"]
+                self.assertEqual(item["status"], status)
+                self.assertEqual(item["revision"], before + 1)
+                self.assertEqual(item["title"], text)
+                self.assertEqual(call("/api/radar/state")[1]["counts"][status], 1)
+                self.assertEqual(call("/api/radar/items/" + item["id"], {"revision": before, "status": status})[0], 409)
+            self.assertEqual(call("/api/radar/items/" + item["id"], {"revision": item["revision"], "status": "sold"})[0], 400)
+            self.assertEqual(call("/api/radar/items/" + str(uuid.uuid4()), {"revision": 1, "status": "seen"})[0], 404)
+            self.assertEqual(call("/api/radar/items/" + item["id"], {"revision": item["revision"], "status": "seen"}, origin="https://foreign.example")[0], 403)
+        with store.connection() as conn:
+            self.assertEqual(conn.execute("SELECT count(*) FROM auto_parts_inventory").fetchone()[0], 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

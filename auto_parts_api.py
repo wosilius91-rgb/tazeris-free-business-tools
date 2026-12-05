@@ -114,6 +114,8 @@ def handle(h):
         if website.handle(h): return True
         import auto_parts_notifications as notifications
         if notifications.handle(h): return True
+        import auto_parts_radar as radar
+        if radar.handle(h): return True
         if h.command=="GET":
             if path=="/api/session": reply(h,200,{"admin":admin(h)})
             elif path=="/api/preview/config":

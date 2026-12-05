@@ -1,0 +1,316 @@
+"""Private disconnected radar UI: synthetic data only, no Facebook requests."""
+import http.server
+import os
+import pathlib
+import re
+import subprocess
+import tempfile
+import threading
+import unittest
+from contextlib import contextmanager
+from urllib.parse import urlparse
+
+from test_auto_parts_admin import CHROME, MOCK as OWNER_MOCK, NODE, ROOT
+from test_auto_parts_recognition_ui import browser_profile
+
+
+RADAR_MOCK = r'''<script>
+(()=>{
+ const fallback=window.fetch,clone=value=>JSON.parse(JSON.stringify(value));
+ const response=(value,status=200)=>new Response(JSON.stringify(value),{status,headers:{'Content-Type':'application/json'}});
+ window.__radarCalls=[];window.__radarWrites=[];window.__radarHolds=[];window.__radarPermissionCalls=0;window.__radarExternal=[];
+ window.__radarState={connection:'disconnected',monitoring:false,can_enable:false,notifications_active:false,revision:1,settings:{include:[],exclude:[],locations:[],min_price:null,max_price:null,unknown_price:'include',unknown_location:'include',notifications:false},groups:[],counts:{all:0,new:0,seen:0,contacted:0,dismissed:0},last_checked_at:null};
+ window.__radarItems=[];
+ if(window.Notification)Notification.requestPermission=async()=>{window.__radarPermissionCalls++;return 'denied'};
+ const nativeTimeout=window.setTimeout.bind(window);window.setTimeout=(fn,ms,...args)=>nativeTimeout(fn,window.__radarFastTimeout&&ms===20000?120:ms,...args);
+ function state(){const s=clone(window.__radarState);s.counts={all:window.__radarItems.length,new:0,seen:0,contacted:0,dismissed:0};for(const item of window.__radarItems)s.counts[item.status]++;return s}
+ window.__seedRadar=()=>{
+  const group={id:'11111111-1111-4111-8111-111111111111',name:'Testinė grupė <img src=x onerror=alert(1)>',url:'https://www.facebook.com/groups/synthetic/',enabled:true,revision:1};
+  window.__radarItems=Array.from({length:30},(_,index)=>({id:'22222222-2222-4222-8222-'+String(index+1).padStart(12,'0'),revision:1,status:'new',title:index===29?'Paskutinis testinis radijo skelbimas':'Testinis skelbimas '+(index+1),text:index===0?'Žinutė <img src=x onerror=alert(1)>':('Sintetinis tekstas. '.repeat(index===2?40:1)),url:index===0?'javascript:alert(1)':index===1?'https://facebook.com.invalid.example/groups/synthetic/posts/2/':'https://m.facebook.com/groups/synthetic/permalink/'+(index+1)+'/?tracking=private',group,price:index%2===0?null:12.50,location:index%2===0?'':'Testinė vietovė',currency:'EUR',published_at:null,first_seen_at:'2026-12-05T10:00:00+00:00',updated_at:'2026-12-05T10:00:00+00:00'}));
+ };
+ window.fetch=async (url,options={})=>{
+  const path=new URL(url,location.origin),method=options.method||'GET';
+  if(path.origin!==location.origin){window.__radarExternal.push(path.href);throw Error('External requests forbidden in radar fixture')}
+  if(path.pathname==='/api/login'&&method==='POST'){window.__session=true;return response({ok:true})}
+  if(!path.pathname.startsWith('/api/radar/'))return fallback(url,options);
+  const key=method+' '+path.pathname.slice('/api/radar/'.length),data=options.body?JSON.parse(options.body):null;
+  window.__radarCalls.push({url:path.href,key,data,signal:options.signal});if(method==='POST')window.__radarWrites.push({key,data:clone(data)});
+  if(!window.__session)return response({error:'Prisijunkite.'},401);
+  if(window.__radarFail===key){window.__radarFail=null;const code=window.__radarFailCode||503;if(code===401)window.__session=false;return response({error:code===409?'Duomenys pakeisti kitame lange.':'Testinis ryšio sutrikimas.'},code)}
+  let value,code=200;
+  if(key==='GET state')value=state();
+  else if(key==='GET items'){
+   const q=(path.searchParams.get('q')||'').toLocaleLowerCase('lt'),status=path.searchParams.get('status')||'all',cursor=path.searchParams.get('cursor');
+   const all=window.__radarItems.filter(item=>(status==='all'||item.status===status)&&(!q||[item.title,item.text,item.location,item.group.name].some(v=>v.toLocaleLowerCase('lt').includes(q))));
+   const offset=cursor?Number(cursor.replace('cursor-','')):0;if(!Number.isInteger(offset)||offset<0)return response({error:'Atnaujinkite sąrašą.'},400);
+   value={items:clone(all.slice(offset,offset+24)),total:all.length,has_more:all.length>offset+24,next_cursor:all.length>offset+24?'cursor-'+(offset+24):null};
+  }else if(key==='POST settings'){
+   if(data.revision!==window.__radarState.revision)return response({error:'Nustatymai pasikeitė.'},409);
+   window.__radarState.settings=clone(data.settings);window.__radarState.revision++;value=state();
+  }else if(key==='POST groups'){
+   const existing=window.__radarState.groups.find(group=>group.id===data.id);
+   if(existing){if(existing.name!==data.name||existing.url!==data.url||existing.enabled!==data.enabled)return response({error:'Šis veiksmas jau atliktas su kitais duomenimis.'},409);value=state()}
+   else{if(data.revision!==window.__radarState.revision)return response({error:'Grupės pasikeitė.'},409);window.__radarState.groups.push({id:data.id,name:data.name,url:data.url,enabled:data.enabled,revision:1});window.__radarState.revision++;value=state();code=201}
+  }else if(/^POST groups\/[a-f0-9-]{36}(\/delete)?$/.test(key)){
+   if(data.revision!==window.__radarState.revision)return response({error:'Grupės pasikeitė.'},409);
+   const id=path.pathname.split('/')[4],group=window.__radarState.groups.find(group=>group.id===id);if(!group)return response({error:'Grupė nerasta.'},404);
+   if(path.pathname.endsWith('/delete'))window.__radarState.groups=window.__radarState.groups.filter(group=>group.id!==id);
+   else{Object.assign(group,{name:data.name,url:data.url,enabled:data.enabled});group.revision++}
+   window.__radarState.revision++;value=state();
+  }else if(/^POST items\/[a-f0-9-]{36}$/.test(key)){
+   const item=window.__radarItems.find(item=>item.id===path.pathname.split('/').pop());if(!item)return response({error:'Skelbimas nerastas.'},404);
+   if(item.revision!==data.revision)return response({error:'Skelbimo būsena pasikeitė. Atnaujinkite sąrašą.'},409);
+   item.status=data.status;item.revision++;value={item:clone(item)};
+  }else{window.__unexpected.push(key);throw Error('Unexpected radar API '+key)}
+  value=clone(value);
+  if(window.__radarLostReply===key){window.__radarLostReply=null;return response({error:'Testinis prarastas atsakymas. Pakartokite veiksmą.'},503)}
+  if(window.__radarHold===key){window.__radarHold=null;await new Promise(resolve=>window.__radarHolds.push({resolve,signal:options.signal,key}))}
+  const reply=response(value,code);
+  if(window.__radarHoldBody===key){window.__radarHoldBody=null;reply.json=async()=>{await new Promise(resolve=>window.__radarHolds.push({resolve,signal:options.signal,key}));return value}}
+  return reply;
+ };
+ if(new URLSearchParams(location.search).get('fixture')==='prepared'){
+  window.__radarState.groups=[{id:'33333333-3333-4333-8333-333333333333',name:'Testinė automobilių grupė',url:'https://www.facebook.com/groups/synthetic/',enabled:true,revision:1}];
+  window.__radarState.settings.include=['Automobiliai','Dalys'];window.__radarState.settings.locations=['Testinė vietovė'];window.__radarState.settings.max_price=1000;
+ }
+})();
+</script>'''
+
+PARENT = r'''<!doctype html><meta charset="utf-8"><title>AUTOVALTA isolated disconnected radar</title>
+<style>body{margin:0}iframe{display:block;width:390px;height:1200px;border:0}</style>
+<div id="result">RUNNING</div><iframe id="workspace" src="/valdymas"></iframe>
+<script>
+const frame=document.getElementById('workspace'),result=document.getElementById('result');let started=false,checks=0;
+function check(ok,label){if(!ok)throw Error(label);checks++}
+function wait(ms){return new Promise(resolve=>setTimeout(resolve,ms))}
+async function until(fn,label='radar state'){for(let i=0;i<150;i++){if(fn())return;await wait(20)}throw Error('Timed out: '+label)}
+frame.addEventListener('load',async()=>{
+ if(started)return;started=true;
+ try{
+  let w=frame.contentWindow,d=w.document,$=id=>d.getElementById(id);
+  const field=(id,value,event='input')=>{$(id).value=value;$(id).dispatchEvent(new w.Event(event,{bubbles:true}))};
+  const tab=status=>d.querySelector('[data-radar-status="'+status+'"]').click();
+  const cards=()=>$('radarList').querySelectorAll('article');
+  const ready=()=>!$('radarSettingsFields').disabled&&!$('radarRefresh').disabled;
+  await until(()=>$('sharedAdmin')&&!$('sharedAdmin').hidden&&$('stockEmpty'),'owner initialization');
+  check(w.__radarCalls.length===0,'Other owner panels do not load radar');
+  d.querySelector('[data-admin-page="radar"]').click();
+  await until(()=>ready()&&$('radarList').textContent.includes('Gautų skelbimų dar nėra'),'empty radar');
+  check(!$('radarPanel').hidden&&d.querySelectorAll('[data-admin-panel]:not([hidden])').length===1,'Only radar panel shown');
+  check($('radarConnection').textContent==='Facebook neprijungtas'&&$('radarMonitoring').textContent==='Stebėjimas išjungtas','Truthful disconnected and off state');
+  check($('radarStart').disabled&&!$('radarNotifications').checked,'Monitoring disabled and future notification preference off');
+  check(cards().length===0&&$('radarGroups').textContent.includes('dar nepridėta'),'No invented listings or groups');
+  check($('radarPage').textContent==='Rodoma 0 iš 0'&&$('radarMore').hidden,'Real zero count and no false next page');
+  check(!d.querySelector('#radarPanel input[type=password]'),'No Facebook password collection');
+  check($('radarStartNote').textContent.includes('ryšys dar neparuoštas')&&$('radarLastChecked').textContent.includes('dar netikrintos'),'Disabled launch and no prior checks explained');
+  for(const size of [320,390]){frame.style.width=size+'px';await wait(30);check(d.documentElement.scrollWidth<=d.documentElement.clientWidth+2,'Empty radar fits '+size);for(const id of ['radarStart','radarSettingsSave','radarGroupSave'])check($(id).getBoundingClientRect().height>=44,'Tap target '+id+' '+size)}
+  frame.style.width='390px';
+  field('radarMinPrice','40');field('radarMaxPrice','20');$('radarSettingsForm').requestSubmit();
+  check(w.__radarWrites.length===0&&$('radarSettingsStatus').textContent.includes('negali būti didesnė'),'Invalid price interval blocked before API');
+  field('radarMinPrice','');field('radarMaxPrice','');field('radarInclude',Array(21).fill('testas').join('\n'));$('radarSettingsForm').requestSubmit();
+  check(w.__radarWrites.length===0&&$('radarSettingsStatus').textContent.includes('20 eilučių'),'Phrase list bound checked');
+  field('radarInclude','CB\nŠlanga');field('radarExclude','ieškau\nrezervuota');field('radarLocations','Klaipėda\nŠvėkšna');field('radarMinPrice','0');field('radarMaxPrice','100,50');field('radarUnknownPrice','exclude','change');field('radarUnknownLocation','include','change');$('radarNotifications').checked=true;$('radarSettingsForm').requestSubmit();
+  await until(()=>$('radarSettingsStatus').textContent.includes('Taisyklės išsaugotos'),'settings saved');
+  const saved=w.__radarWrites.at(-1).data;
+  check(saved.revision===1&&saved.settings.include.join('|')==='CB|Šlanga'&&saved.settings.locations.length===2,'All future rules saved using revision');
+  check(saved.settings.min_price===0&&saved.settings.max_price===100.5&&saved.settings.unknown_price==='exclude','Decimal EUR and unknown-price preference saved');
+  check(saved.settings.notifications===true&&w.__radarState.monitoring===false&&w.__radarPermissionCalls===0,'Saving notification preference neither activates nor prompts');
+  field('radarInclude','Neišsaugota frazė');
+  field('radarGroupName','Testinė <img src=x onerror=alert(1)> grupė');field('radarGroupUrl','https://facebook.com.invalid.example/groups/test/');$('radarGroupForm').requestSubmit();
+  check(w.__radarState.groups.length===0&&$('radarGroupStatus').textContent.includes('tiesioginę'),'Lookalike Facebook domain rejected');
+  field('radarGroupUrl','https://m.facebook.com/groups/synthetic/?tracking=private');$('radarGroupForm').requestSubmit();
+  await until(()=>w.__radarState.groups.length===1&&$('radarGroupStatus').textContent.includes('išsaugota'),'group add');
+  check(w.__radarState.groups[0].url==='https://www.facebook.com/groups/synthetic/','Group URL safely canonicalized without tracking');
+  check($('radarInclude').value==='Neišsaugota frazė','Group save preserves unsaved rule edits');
+  check(!$('radarGroups').querySelector('img')&&$('radarGroups').textContent.includes('<img src=x'),'Group name rendered as text');
+  const groupLink=$('radarGroups').querySelector('a');check(groupLink.rel==='noopener noreferrer'&&groupLink.target==='_blank','Group link opens safely');
+  $('radarGroups').querySelector('button').click();await wait(10);check($('radarGroupCancel').hidden===false&&$('radarGroupName').value.includes('Testinė'),'Group edit opens existing values');
+  field('radarGroupName','Pakeista testinė grupė');$('radarGroupEnabled').checked=false;$('radarGroupForm').requestSubmit();
+  await until(()=>w.__radarState.groups[0].name==='Pakeista testinė grupė'&&ready(),'group edit');
+  check(w.__radarState.groups[0].enabled===false&&$('radarGroups').textContent.includes('Neįtraukta'),'Group enable is saved future preference');
+  $('radarGroups').querySelectorAll('.radar-actions button')[1].click();check(!$('radarGroups').querySelector('.radar-confirm').hidden,'Group deletion requires explicit confirmation');
+  $('radarGroups').querySelector('.radar-confirm button:last-child').click();check(w.__radarState.groups.length===1,'Group deletion cancelled without write');
+  $('radarGroups').querySelectorAll('.radar-actions button')[1].click();$('radarGroups').querySelector('.radar-confirm button').click();
+  await until(()=>w.__radarState.groups.length===0&&ready(),'group remove');check($('radarGroups').textContent.includes('dar nepridėta'),'Confirmed group removal persisted');
+  field('radarGroupName','Vienkartinė grupė');field('radarGroupUrl','https://www.facebook.com/groups/another/');w.__radarLostReply='POST groups';$('radarGroupForm').requestSubmit();
+  await until(()=>$('radarGroupStatus').textContent.includes('prarastas')&&ready(),'lost group reply');
+  const unknown=w.__radarWrites.at(-1).data;$('radarGroupForm').requestSubmit();await until(()=>$('radarGroupStatus').textContent.includes('išsaugota')&&ready(),'group retry');
+  check(w.__radarState.groups.length===1&&w.__radarWrites.at(-1).data.id===unknown.id,'Uncertain group save retries same id without duplication');
+  field('radarGroupName','Dar viena testinė grupė');field('radarGroupUrl','https://www.facebook.com/groups/concurrent/');w.__radarLostReply='POST groups';$('radarGroupForm').requestSubmit();
+  await until(()=>$('radarGroupStatus').textContent.includes('prarastas')&&ready(),'lost group reply before cross-tab change');
+  w.__radarState.revision++;w.__radarState.settings.include=['Po kito lango pakeitimo'];$('radarGroupForm').requestSubmit();await until(()=>!$('radarConflict').hidden&&ready(),'idempotent retry with newer settings');
+  check(w.__radarState.groups.length===2&&$('radarInclude').value==='Neišsaugota frazė'&&$('radarSettingsSave').disabled,'Idempotent group retry cannot silently adopt external settings revision');
+  $('radarReload').click();await until(()=>ready()&&$('radarInclude').value==='Po kito lango pakeitimo','explicit reload after idempotent retry');field('radarInclude','Neišsaugota frazė');
+  w.__radarState.revision++;w.__radarState.settings.include=['Kito lango frazė'];$('radarSettingsForm').requestSubmit();
+  await until(()=>!$('radarConflict').hidden,'settings conflict');
+  check($('radarInclude').value==='Neišsaugota frazė'&&$('radarSettingsSave').disabled,'409 preserves entered rules and blocks stale save');
+  $('radarReload').click();await until(()=>ready()&&$('radarInclude').value==='Kito lango frazė','explicit latest reload');check($('radarConflict').hidden,'Explicit reload adopts new baseline');
+  w.__seedRadar();$('radarRefresh').click();await until(()=>cards().length===24&&ready(),'first page');
+  const first=cards()[0];check($('radarPage').textContent==='Rodoma 24 iš 30'&&!$('radarMore').hidden,'Only 24 of 30 rendered initially');
+  check(d.querySelector('[data-radar-status="all"]').textContent.includes('30'),'Manual refresh updates actual state counts');
+  check(first.textContent.includes('<img src=x')&&!first.querySelector('img'),'Listing and group text cannot create HTML');
+  check(!first.querySelector('a')&&!cards()[1].querySelector('a'),'Unsafe original links rejected');
+  const link=cards()[2].querySelector('a');check(link.href==='https://www.facebook.com/groups/synthetic/permalink/3/'&&link.rel==='noopener noreferrer','Allowed original opens safely without tracking');
+  check(first.textContent.includes('Kaina nenurodyta')&&first.textContent.includes('Vietovė nenurodyta'),'Unknown details remain truthful');
+  check(cards()[2].querySelector('details').textContent.includes('Visas skelbimo tekstas'),'Long original text can be expanded');
+  for(const size of [320,390]){frame.style.width=size+'px';await wait(30);check(d.documentElement.scrollWidth<=d.documentElement.clientWidth+2,'Populated radar fits '+size)}
+  w.__radarFail='GET items';w.__radarFailCode=503;$('radarMore').click();await until(()=>$('radarFeedStatus').textContent.includes('sutrikimas')&&!$('radarRefresh').disabled,'next page failure');
+  check(cards().length===24&&cards()[0]===first&&!$('radarFeedRetry').hidden,'Next page failure keeps existing cards');
+  $('radarFeedRetry').click();await until(()=>cards().length===30&&!$('radarRefresh').disabled,'next page retry');check(cards()[0]===first&&$('radarMore').hidden,'Append preserves original DOM and stops at end');
+  field('radarSearch','Paskutinis');await until(()=>cards().length===1&&!$('radarRefresh').disabled,'global search');
+  check(cards()[0].textContent.includes('Paskutinis testinis')&&new URL(w.__radarCalls.filter(x=>x.key==='GET items').at(-1).url).searchParams.get('q')==='Paskutinis','Search reaches beyond first page on server');
+  w.__radarHold='GET items';field('radarSearch','Testinis');await until(()=>w.__radarHolds.length===1,'held old search');
+  const staleSearch=w.__radarHolds.shift();field('radarSearch','Paskutinis');await until(()=>cards().length===1&&!$('radarRefresh').disabled,'newer search');staleSearch.resolve();await wait(50);
+  check(staleSearch.signal.aborted&&cards().length===1&&cards()[0].textContent.includes('Paskutinis'),'Late aborted search cannot replace newer query');
+  field('radarSearch','');await until(()=>cards().length===24&&ready(),'clear search');
+  const itemId=cards()[0].dataset.radarId,button=status=>cards()[0].querySelector('[data-radar-item-status="'+status+'"]');
+  button('seen').click();button('seen').click();await until(()=>w.__radarItems[0].status==='seen'&&ready(),'seen status');
+  check(w.__radarWrites.filter(x=>x.key==='POST items/'+itemId).length===1,'Repeated status clicks create one mutation');
+  check(d.querySelector('[data-radar-status="seen"]').textContent.includes('1'),'Status mutation updates counts');
+  tab('seen');await until(()=>cards().length===1&&ready(),'status filter');check(cards()[0].dataset.radarId===itemId,'Status filter uses server records');
+  button('contacted').click();await until(()=>w.__radarItems[0].status==='contacted'&&cards().length===0&&ready(),'contacted');check($('radarList').textContent.includes('pagal šiuos filtrus'),'Changed item leaves previous status filter');
+  tab('contacted');await until(()=>cards().length===1&&ready(),'contacted filter');button('dismissed').click();await until(()=>w.__radarItems[0].status==='dismissed'&&ready(),'dismissed');
+  tab('dismissed');await until(()=>cards().length===1&&ready(),'dismissed filter');button('new').click();await until(()=>w.__radarItems[0].status==='new'&&ready(),'restore new');check(cards().length===0,'Dismissed item can explicitly return to new');
+  tab('all');await until(()=>cards().length===24&&ready(),'all again');
+  w.__radarItems[0].revision++;button('seen').click();await until(()=>$('radarFeedStatus').textContent.includes('pasikeitė')&&ready(),'item conflict');
+  check($('radarConflict').hidden&&!$('radarFeedRetry').hidden,'Item409 offers feed refresh without discarding settings');$('radarFeedRetry').click();await until(()=>ready()&&cards().length===24,'item conflict refresh');
+  field('radarInclude','Mano neišsaugota');w.__radarState.revision++;w.__radarState.settings.include=['Dar naujesnė kito lango'];button('seen').click();
+  await until(()=>!$('radarConflict').hidden&&ready(),'background config change');
+  const writesBefore=w.__radarWrites.length;$('radarSettingsForm').dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));
+  check($('radarInclude').value==='Mano neišsaugota'&&$('radarSettingsSave').disabled&&w.__radarWrites.length===writesBefore,'Background counts refresh cannot advance dirty settings revision silently');
+  $('radarReload').click();await until(()=>ready()&&$('radarInclude').value==='Dar naujesnė kito lango','reload cross-tab baseline');
+  w.__radarFastTimeout=true;w.__radarHoldBody='POST settings';field('radarInclude','Išsaugota per lėtą ryšį');$('radarSettingsForm').requestSubmit();await until(()=>w.__radarHolds.length===1,'held JSON');
+  const timed=w.__radarHolds.shift();check($('radarSettingsFields').disabled&&$('radarGroupFields').disabled,'Pending mutation locks both shared revision forms');
+  await until(()=>$('radarSettingsStatus').textContent.includes('užtruko per ilgai')&&ready(),'bounded JSON timeout');check(timed.signal.aborted&&$('radarInclude').value==='Išsaugota per lėtą ryšį','Timeout unlocks controls and preserves edits');
+  w.__radarFastTimeout=false;timed.resolve();await wait(30);$('radarSettingsForm').requestSubmit();await until(()=>!$('radarConflict').hidden,'uncertain save revision safety');check($('radarInclude').value==='Išsaugota per lėtą ryšį','Uncertain settings write cannot silently overwrite later revision');
+  $('radarReload').click();await until(()=>ready()&&$('radarConflict').hidden,'post-timeout reload');
+  w.__radarHold='GET items';$('radarRefresh').click();await until(()=>w.__radarHolds.length===1,'old session read');const oldRead=w.__radarHolds.shift();
+  $('sharedLogout').click();await until(()=>$('sharedAdmin').hidden,'logout');
+  check(oldRead.signal.aborted&&cards().length===0&&$('radarInclude').value===''&&$('radarGroups').children.length===0,'Logout aborts and clears all private radar content');
+  $('sharedPassword').value='synthetic';$('sharedLogin').requestSubmit();await until(()=>!$('sharedAdmin').hidden,'new session');
+  w.__radarItems=[];w.__radarHold='GET state';d.querySelector('[data-admin-page="radar"]').click();await until(()=>w.__radarHolds.length===1,'new session load');const newRead=w.__radarHolds.shift();oldRead.resolve();await wait(30);
+  check($('radarSettingsFields').disabled&&cards().length===0,'Old request finally cannot unlock a new session load or restore listings');
+  newRead.resolve();await until(()=>ready(),'new session radar ready');
+  w.__radarHold='POST settings';field('radarInclude','Privatus testinis tekstas');$('radarSettingsForm').requestSubmit();await until(()=>w.__radarHolds.length===1,'old session save');const oldSave=w.__radarHolds.shift();
+  $('sharedLogout').click();await until(()=>$('sharedAdmin').hidden,'logout while saving');oldSave.resolve();await wait(30);
+  check(oldSave.signal.aborted&&$('radarInclude').value===''&&$('radarSettingsStatus').textContent==='','Late write never restores private settings after logout');
+  $('sharedPassword').value='synthetic';$('sharedLogin').requestSubmit();await until(()=>!$('sharedAdmin').hidden,'login for expiry');d.querySelector('[data-admin-page="radar"]').click();await until(()=>ready(),'radar before401');
+  w.__radarFail='GET items';w.__radarFailCode=401;$('radarRefresh').click();await until(()=>$('sharedAdmin').hidden,'expired session');
+  check(!$('loginPanel').hidden&&cards().length===0&&$('radarInclude').value===''&&$('radarGroups').children.length===0,'401 revokes radar access and clears private caches');
+  check(w.__radarExternal.length===0&&w.__radarPermissionCalls===0&&!w.__radarCalls.some(x=>x.key.includes('monitoring')),'No group network calls, permission prompts or monitoring activation');
+  check(w.__errors.length===0&&w.__unexpected.length===0,'No unexpected browser or API errors: '+w.__errors.join(';')+' '+w.__unexpected.join(';'));
+  frame.src='/valdymas?skiltis=radaras';await new Promise(resolve=>frame.addEventListener('load',resolve,{once:true}));w=frame.contentWindow;d=w.document;$=id=>d.getElementById(id);
+  await until(()=>$('radarPanel')&&!$('radarPanel').hidden&&!$('radarSettingsFields').disabled,'direct radar entry');check(d.querySelector('[data-admin-page="radar"]').getAttribute('aria-current')==='page','Direct /valdymas?skiltis=radaras selects private radar');
+  result.textContent='PASS '+checks+' radar browser assertions';
+ }catch(error){result.textContent='FAIL '+checks+' '+error.message;console.error(error)}
+ finally{await fetch('/test-result',{method:'POST',body:result.textContent})}
+});
+</script>'''
+
+
+@contextmanager
+def fixture_server(report=None):
+    source = (ROOT / 'auto_parts.html').read_text(encoding='utf-8')
+    page = source.replace('<script type="module">', OWNER_MOCK + RADAR_MOCK + '<script type="module">', 1).encode()
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_POST(self):
+            length = int(self.headers.get('Content-Length', '0'))
+            if self.path != '/test-result' or report is None or not 0 < length <= 8192:
+                self.send_error(404)
+                return
+            report['result'] = self.rfile.read(length).decode('utf-8', 'replace')
+            self.send_response(204)
+            self.end_headers()
+            report['event'].set()
+
+        def do_GET(self):
+            parsed = urlparse(self.path)
+            if parsed.path == '/test-radar':
+                content, kind = PARENT.encode(), 'text/html; charset=utf-8'
+            elif parsed.path == '/valdymas':
+                content, kind = page, 'text/html; charset=utf-8'
+            elif parsed.path == '/autovalta-logo.webp':
+                from auto_parts_image_delivery import logo_response
+                kind, content = logo_response(parsed.query)
+            elif parsed.path in ('/auto_parts_notifications.js', '/auto_parts_notifications_sw.js'):
+                content, kind = (ROOT / parsed.path[1:]).read_bytes(), 'application/javascript; charset=utf-8'
+            else:
+                self.send_error(404)
+                return
+            self.send_response(200)
+            self.send_header('Content-Type', kind)
+            self.send_header('Content-Length', str(len(content)))
+            self.end_headers()
+            self.wfile.write(content)
+
+    server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f'http://127.0.0.1:{server.server_port}'
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=3)
+
+
+class RadarUiTests(unittest.TestCase):
+    @unittest.skipUnless(NODE, 'Node unavailable')
+    def test_javascript_syntax(self):
+        source = (ROOT / 'auto_parts.html').read_text(encoding='utf-8')
+        scripts = re.findall(r'<script type="module">(.*?)</script>', source, re.S)
+        scripts += [re.search(r'<script>(.*?)</script>', text, re.S).group(1) for text in (RADAR_MOCK, PARENT)]
+        with tempfile.TemporaryDirectory() as temp:
+            for index, script in enumerate(scripts):
+                with self.subTest(script=index):
+                    path = pathlib.Path(temp) / f'radar-{index}.mjs'
+                    path.write_text(script)
+                    run = subprocess.run([NODE, '--check', str(path)], capture_output=True, text=True, timeout=10)
+                    self.assertEqual(run.returncode, 0, run.stderr)
+
+    @unittest.skipUnless(CHROME, 'Chromium unavailable')
+    def test_disconnected_owner_radar_in_browser(self):
+        report = {'event': threading.Event()}
+        with fixture_server(report) as base, browser_profile() as profile, tempfile.TemporaryFile() as logs:
+            browser = subprocess.Popen([
+                CHROME, '--headless=new', '--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu',
+                '--no-first-run', '--disable-background-networking', f'--user-data-dir={profile}',
+                '--window-size=1600,1300', base + '/test-radar',
+            ], stdout=logs, stderr=logs)
+            try:
+                finished = report['event'].wait(45)
+            finally:
+                browser.terminate()
+                try:
+                    browser.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    browser.kill()
+                    browser.wait(timeout=5)
+            logs.seek(0)
+            self.assertTrue(finished, logs.read()[-4000:].decode('utf-8', 'replace'))
+            self.assertRegex(report['result'], r'^PASS \d+ radar browser assertions$', report['result'])
+            self.assertGreaterEqual(int(report['result'].split()[1]), 60)
+            print(report['result'], flush=True)
+
+    @unittest.skipUnless(CHROME and os.getenv('AUTOVALTA_SCREENSHOT_DIR'), 'Screenshots requested separately')
+    def test_capture_disconnected_radar_mobile(self):
+        target = pathlib.Path(os.environ['AUTOVALTA_SCREENSHOT_DIR']).resolve()
+        target.mkdir(parents=True, exist_ok=True)
+        output = target / 'radar-mobile.png'
+        with fixture_server() as base, browser_profile() as profile:
+            run = subprocess.run([
+                CHROME, '--headless=new', '--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu',
+                '--no-first-run', '--disable-background-networking', f'--user-data-dir={profile}',
+                '--hide-scrollbars', '--window-size=390,3300', '--virtual-time-budget=4000',
+                '--screenshot=' + str(output), base + '/valdymas?skiltis=radaras&fixture=prepared',
+            ], capture_output=True, text=True, timeout=30)
+            self.assertEqual(run.returncode, 0, run.stderr[-2000:])
+            self.assertTrue(output.exists() and output.stat().st_size > 1000)
+
+
+if __name__ == '__main__':
+    unittest.main()

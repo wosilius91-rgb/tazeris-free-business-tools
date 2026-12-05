@@ -314,11 +314,21 @@ class EndToEnd(unittest.TestCase):
                 for period in ("7d","1m","3m","6m","12m"):
                     report=get("/api/report?period="+period,200,True)
                     self.assertGreaterEqual(report["revenue_cents"],7321)
+                # The dormant owner's radar is durable and included in a portable
+                # export without connecting a provider or activating monitoring.
+                radar_state=get("/api/radar/state",200,True)
+                self.assertEqual(radar_state["connection"],"disconnected")
+                self.assertFalse(radar_state["monitoring"])
                 status, backup, _=call("/api/backup",authenticated=True)
                 self.assertEqual(status,200)
                 with ZipFile(BytesIO(backup)) as z:
                     self.assertIsNone(z.testzip())
                     self.assertIn("auto_parts_valuation_queue.jsonl",z.namelist())
+                    manifest=json.loads(z.read("manifest.json"))
+                    for table in ("auto_parts_radar_config","auto_parts_radar_groups","auto_parts_radar_items"):
+                        self.assertIn(table+".jsonl",z.namelist())
+                        self.assertIsInstance(manifest["tables"][table],int)
+                    self.assertEqual(manifest["tables"]["auto_parts_radar_config"],1)
                     self.assertFalse(any("sessions" in n for n in z.namelist()))
                     self.assertEqual(z.read("images/"+photo.rsplit("/",1)[1]+".png"),raw)
                 # Private edits survive reload; rejection and approval cannot race into a publication.

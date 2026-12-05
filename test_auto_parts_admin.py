@@ -36,6 +36,8 @@ window.fetch=async (url,options={})=>{
  if(path.pathname==='/api/valuation-requests'&&method==='GET')return response({requests:[]});
  if(path.pathname==='/api/recognition/config'&&method==='GET')return response({configured:false,managed_by_host:false,attempts_today:0,daily_attempt_limit:60});
  if(path.pathname==='/api/notifications/config'&&method==='GET')return response({public_key:'synthetic-fixture-key',active_devices:0,max_devices:5,pending:0,failed:0,last_sent_at:null});
+ if(path.pathname==='/api/radar/state'&&method==='GET')return response({connection:'disconnected',monitoring:false,can_enable:false,notifications_active:false,revision:1,settings:{include:[],exclude:[],locations:[],min_price:null,max_price:null,unknown_price:'include',unknown_location:'include',notifications:false},groups:[],counts:{all:0,new:0,seen:0,contacted:0,dismissed:0},last_checked_at:null});
+ if(path.pathname==='/api/radar/items'&&method==='GET')return response({items:[],total:0,has_more:false,next_cursor:null});
  if(path.pathname==='/api/settings'&&method==='GET')return response(window.__settings);
  if(path.pathname==='/api/settings'&&method==='POST'){
   window.__settingsWrites.push(data);
@@ -93,7 +95,7 @@ frame.addEventListener('load',async()=>{
   nav('stock');check($('stockEmpty').textContent.includes('prekių nėra'),'Real empty stock message');
   for(const size of [320,390,1440]){
    frame.style.width=size+'px';await wait(40);
-   for(const name of ['valuation','stock','buy','transport','ads','clients','finance','settings']){
+   for(const name of ['valuation','stock','buy','transport','ads','radar','clients','finance','settings']){
     nav(name);await wait(35);
     check(shown(name),'Owner panel '+name+' '+size);
     check(d.querySelectorAll('[data-admin-panel]:not([hidden])').length===1,'One owner panel '+name+' '+size);

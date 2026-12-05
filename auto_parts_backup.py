@@ -8,7 +8,8 @@ from zipfile import ZipFile, ZIP_DEFLATED, ZIP_STORED
 import auto_parts_storage as store
 
 _BACKUP_SLOT = BoundedSemaphore(1)
-_TABLES = ("auto_parts_inventory", "auto_parts_external_listings", "auto_parts_listing_jobs", "auto_parts_valuation_queue", "auto_parts_cashbook", "auto_parts_cashbook_audit", "auto_parts_cost_audit", "auto_parts_business_settings", "auto_parts_inquiries")
+_TABLES = ("auto_parts_inventory", "auto_parts_external_listings", "auto_parts_listing_jobs", "auto_parts_valuation_queue", "auto_parts_cashbook", "auto_parts_cashbook_audit", "auto_parts_cost_audit", "auto_parts_business_settings", "auto_parts_inquiries",
+           "auto_parts_radar_config", "auto_parts_radar_groups", "auto_parts_radar_items")
 _MIME_EXT = {"image/jpeg":"jpg", "image/png":"png", "image/webp":"webp"}
 
 def write_archive(conn, target):
