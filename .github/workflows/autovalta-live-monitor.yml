@@ -1,0 +1,63 @@
+name: AUTOVALTA live monitoring
+
+on:
+  schedule:
+    - cron: '23 * * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/autovalta-live-monitor.yml'
+      - 'auto_parts_monitor.py'
+      - 'test_auto_parts_monitor.py'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: autovalta-live-monitor
+  cancel-in-progress: false
+
+jobs:
+  monitor:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Fetch the exact monitor revision
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init .
+          git remote add origin https://github.com/wosilius91-rgb/tazeris-free-business-tools.git
+          git fetch --depth=1 origin "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+
+      - name: Verify the monitor without external mutations
+        run: python -m unittest test_auto_parts_monitor -v
+
+      - name: Check the live website and private access gates
+        run: >-
+          python auto_parts_monitor.py
+          --origin https://tazeris-auto-parts.onrender.com
+          --expect-site private
+          > autovalta-monitor-result.json
+
+      - name: Record the read-only health result
+        if: always()
+        run: |
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          result_file = Path('autovalta-monitor-result.json')
+          try:
+              result = json.loads(result_file.read_text())
+          except (OSError, ValueError):
+              result = {'ok': False, 'checks': []}
+          print(json.dumps(result, ensure_ascii=False))
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as summary:
+              summary.write('## AUTOVALTA veikimo patikra\n\n')
+              summary.write('Rezultatas: **' + ('sėkminga' if result.get('ok') else 'nepavyko') + '**.\n\n')
+              summary.write('Tik anoniminės GET užklausos. Klientų duomenys, atsarginės kopijos ir prisijungimo raktai neskaitomi.\n\n')
+              for check in result.get('checks', []):
+                  summary.write('- ' + ('✓ ' if check.get('ok') else '✗ ') + check['check'] + '\n')
+          PY
