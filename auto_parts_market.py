@@ -624,10 +624,19 @@ def _offer(offer, product, title, now):
         quantity = part.get("referenceQuantity", {})
         if isinstance(quantity, dict) and (quantity.get("value", 1) != 1 or quantity.get("unitCode", "C62") not in ("C62", "H87", "EA")):
             return None
-    condition_value = _term(offer.get("itemCondition", product.get("itemCondition", "")))
-    if condition_value and condition_value not in _CONDITIONS:
+    # Product and Offer can each declare condition. Neither may override a
+    # contradictory (or explicitly unsupported) condition from the other.
+    conditions = set()
+    for node in (offer, product):
+        if "itemCondition" not in node:
+            continue
+        value = _term(node["itemCondition"])
+        if value not in _CONDITIONS:
+            return None
+        conditions.add(_CONDITIONS[value])
+    if len(conditions) > 1:
         return None
-    condition = _CONDITIONS.get(condition_value, "unknown")
+    condition = next(iter(conditions), "unknown")
     text = _norm(title + " " + str(product.get("description", "")))
     nearly_new = bool(re.search(r"\b(?:like new|practicamente nuevo|como nuevo|casi nuevo|zo goed als nieuw|wie neu|comme neuf)\b", text))
     never_used = bool(re.search(r"\b(?:never used|not used|unused|unbenutzt|ungebraucht)\b", text))
@@ -723,14 +732,24 @@ def parse_product_page(url, html, identity, *, now=None):
             if _norm(available) in ("in stock", "available"):
                 available = "InStock"
             offer = {"price": amounts[0], "priceCurrency": currencies[0], "availability": available,
-                     "itemCondition": next(iter(page.meta.get("product:condition", [])), "")}
-            if offer["itemCondition"] in ("used", "new", "refurbished"):
-                offer["itemCondition"] += "Condition"
+                     }
+            metadata_condition = next(iter(page.meta.get("product:condition", [])), None)
+            if metadata_condition is not None:
+                value = _term(metadata_condition)
+                offer["itemCondition"] = value + "condition" if value in ("used", "new", "refurbished") else value
             parsed = _offer(offer, {}, page_title, now)
             if not parsed:
                 return None
             candidates = [(page_title, *parsed, "product_meta")]
         title, cents, currency, condition, evidence = candidates[0]
+        # OpenGraph and JSON-LD often come from different plugins. A conflicting
+        # condition is not reliable evidence, even when the price agrees.
+        for value in page.meta.get("product:condition", []):
+            term = _term(value)
+            if term in ("used", "new", "refurbished"):
+                term += "condition"
+            if _CONDITIONS.get(term) != condition or term not in _CONDITIONS:
+                return None
         metadata_prices = {_cents(value) for value in page.meta.get("product:price:amount", [])}
         if metadata_prices and metadata_prices != {cents}:
             return None
