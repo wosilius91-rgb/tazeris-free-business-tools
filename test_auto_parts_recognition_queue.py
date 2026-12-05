@@ -36,6 +36,43 @@ def result(**changes):
 
 
 class RecognitionRules(unittest.TestCase):
+    def test_manual_search_runs_while_photo_provider_is_busy(self):
+        import auto_parts_server as server
+        stop=threading.Event()
+        started=threading.Event()
+        release=threading.Event()
+        submitted=threading.Event()
+        searched=threading.Event()
+        def recognition(_lookup):
+            if started.is_set():
+                return False
+            started.set()
+            release.wait(10)
+            return True
+        def search(_lookup):
+            if submitted.is_set():
+                searched.set()
+            return False
+        with patch.object(queue,"process_recognition",side_effect=recognition), \
+                patch.object(queue,"process_async_search",side_effect=search):
+            workers=[threading.Thread(target=target,args=(stop,),daemon=True)
+                     for target in (server.run_private_recognition_worker,server.run_private_search_worker)]
+            for worker in workers:
+                worker.start()
+            try:
+                self.assertTrue(started.wait(3))
+                submitted.set()
+                server.wake_private_workers()
+                self.assertTrue(searched.wait(3),"Manual search must not wait for image recognition")
+                self.assertFalse(release.is_set())
+            finally:
+                stop.set()
+                release.set()
+                server.wake_private_workers()
+                for worker in workers:
+                    worker.join(3)
+            self.assertTrue(all(not worker.is_alive() for worker in workers))
+
     def test_reserve_valuation_does_not_mix_foreign_market_prices(self):
         local = {"url":"https://example.lt/offer/1","price":80,"verified_by":"chatgpt_original_listing"}
         second = {"url":"https://example.lt/offer/2","price":120,"verified_by":"chatgpt_original_listing"}

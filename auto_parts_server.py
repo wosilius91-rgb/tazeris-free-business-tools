@@ -413,26 +413,37 @@ def price_results(q):
   logging.warning('AUTOVALTA price search processing failed: %s',type(exc).__name__)
   return 503,{'error':'Paieška laikinai nepasiekiama','prices':[],'candidates':[]}
 
-# Wake immediately on a submitted request; recover expired claims after restart.
+# Independent bounded workers: a slow AI provider must not delay an
+# administrator's explicit model/OEM search (and vice versa).
 from threading import Event
 _search_wake=Event()
-def run_private_search_worker(stop_event=None):
- import logging
- from auto_parts_valuation_queue import process_async_search,process_recognition
- from auto_parts_recognition import recognise
+_recognition_wake=Event()
+
+def wake_private_workers():
+ _search_wake.set()
+ _recognition_wake.set()
+
+def _run_private_queue(process,lookup,wake,stop_event=None):
  while stop_event is None or not stop_event.is_set():
-  # Clear before looking for work: an upload during either lookup must keep its
-  # wake-up signal. One job from each queue per pass prevents starvation.
-  _search_wake.clear()
+  # Clear before claiming work so an upload during lookup is not lost.
+  wake.clear()
   worked=False
-  for process,lookup in ((process_recognition,recognise),(process_async_search,price_results)):
-   try:
-    worked=process(lookup) or worked
-   except Exception as exc:
-    logging.warning("AUTOVALTA private search worker: %s",type(exc).__name__)
+  try:
+   worked=process(lookup)
+  except Exception as exc:
+   logging.warning("AUTOVALTA private search worker: %s",type(exc).__name__)
   if not worked and (stop_event is None or not stop_event.is_set()):
-   # Also retry due leases without a new upload; no busy polling when idle.
-   _search_wake.wait(5)
+   # Also retry due leases without a new upload.
+   wake.wait(5)
+
+def run_private_search_worker(stop_event=None):
+ from auto_parts_valuation_queue import process_async_search
+ _run_private_queue(process_async_search,price_results,_search_wake,stop_event)
+
+def run_private_recognition_worker(stop_event=None):
+ from auto_parts_valuation_queue import process_recognition
+ from auto_parts_recognition import recognise
+ _run_private_queue(process_recognition,recognise,_recognition_wake,stop_event)
 
 class Handler(BaseHTTPRequestHandler):
  def log_message(self,format,*args):
@@ -442,7 +453,7 @@ class Handler(BaseHTTPRequestHandler):
  def log_request(self,code='-',size='-'):
   import logging
   logging.info('AUTOVALTA HTTP method=%s status=%s',self.command,code)
- def wake_search_worker(self):_search_wake.set()
+ def wake_search_worker(self):wake_private_workers()
  def price_results(self,q):return price_results(q)
  def send(self,status,data,kind):
   self.send_response(status);self.send_header('Content-Type',kind);self.send_header('Cache-Control','no-store');self.send_header('X-Content-Type-Options','nosniff');self.send_header('Content-Length',str(len(data)));self.end_headers();self.wfile.write(data)
@@ -630,6 +641,7 @@ if __name__=='__main__':
  apply_worker_results()
  server=ThreadingHTTPServer(('0.0.0.0',int(os.getenv('PORT','10000'))),Handler)
  Thread(target=run_private_search_worker,daemon=True).start()
+ Thread(target=run_private_recognition_worker,daemon=True).start()
  Thread(target=run_notifications_worker,daemon=True).start()
  if os.getenv('RENDER')=='true':
   Thread(target=deployment_smoke_check,args=(server.server_port,),daemon=True).start()
