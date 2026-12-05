@@ -66,6 +66,62 @@ def provider(value=None, *, error=None, raw=None):
         yield calls
 
 
+class RecognitionDraftEvidenceTests(unittest.TestCase):
+    @staticmethod
+    def offer(url, price=100, condition="used"):
+        return dict(url=url, title=IDENTITY["name"], price=price, currency="EUR",
+                    condition=condition, source="product_page", evidence="jsonld_offer",
+                    verified=True, active=True, identity_match="exact",
+                    observed_at="2026-12-05T00:00:00+00:00")
+
+    def draft(self, sources, market):
+        return queue.recognition_draft(dict(name=IDENTITY["name"],
+            description=IDENTITY["description"], sources=sources,
+            market=market, pricing_state="ready"))
+
+    def test_listing_aliases_do_not_inflate_comparable_count(self):
+        first=self.offer("https://www.skelbiu.lt/skelbimai/radija-12345678.html")
+        alias=self.offer("https://skelbiu.lt/skelbimai/kita-antraste-12345678.html?utm_source=fixture")
+        draft=self.draft([first, alias], 100)
+        self.assertEqual(draft["comparable_count"], 1)
+        self.assertEqual(len(draft["sources"]), 1)
+        self.assertTrue(draft["preliminary"])
+        self.assertEqual(draft["market"], 100)
+        self.assertEqual(draft["quick"], 80)
+
+    def test_duplicate_cannot_bias_median(self):
+        first=self.offer("https://www.skelbiu.lt/skelbimai/radija-12345678.html")
+        other=self.offer("https://www.skelbiu.lt/skelbimai/radija-87654321.html", 150)
+        draft=self.draft([first, first, other], 100)
+        self.assertEqual(draft["comparable_count"], 2)
+        self.assertIsNone(draft["market"])
+        self.assertIsNone(draft["quick"])
+        self.assertEqual(draft["pricing_state"], "needs_price")
+        self.assertEqual(self.draft([first, first, other], 125)["market"], 125)
+
+    def test_conflicting_prices_and_mixed_conditions_require_review(self):
+        url="https://www.skelbiu.lt/skelbimai/radija-12345678.html"
+        first=self.offer(url)
+        different=self.offer(url, 150)
+        new=self.offer("https://www.skelbiu.lt/skelbimai/radija-87654321.html", 100, "new")
+        for sources in ([first, different], [first, new],
+                        [first, self.offer(url, 100, "new")]):
+            with self.subTest(sources=sources):
+                draft=self.draft(sources, 100)
+                self.assertIsNone(draft["market"])
+                self.assertIsNone(draft["quick"])
+                self.assertEqual(draft["pricing_state"], "needs_price")
+                self.assertIn("nepatvirtinta", draft["notice"])
+
+    def test_verified_original_replaces_search_excerpt(self):
+        url="https://www.skelbiu.lt/skelbimai/radija-12345678.html"
+        draft=self.draft([dict(url=url, title="Search excerpt"), self.offer(url)], 100)
+        self.assertEqual(draft["comparable_count"], 1)
+        self.assertEqual(len(draft["sources"]), 1)
+        self.assertTrue(draft["sources"][0]["verified"])
+        self.assertEqual(draft["market"], 100)
+
+
 class ProviderBoundaryTests(unittest.TestCase):
     def test_supported_response_envelopes_and_fixed_request(self):
         outputs = [
