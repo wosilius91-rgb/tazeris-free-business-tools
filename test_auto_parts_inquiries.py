@@ -163,6 +163,26 @@ class WebsiteLaunchGates(unittest.TestCase):
             self.assertFalse(ready["ready"])
             self.assertFalse(next(x for x in ready["checks"] if x["key"] == "database")["ready"])
 
+    def test_email_alone_cannot_enable_public_website(self):
+        raw = configuration(phone="", email="test@fixture.lt")
+        with patch.dict(os.environ, {"AUTO_PARTS_WEBSITE_PUBLIC": "1"}), \
+             patch.object(website.settings, "read", return_value=raw), \
+             patch.object(website, "_database_ready"):
+            self.assertFalse(website.public_enabled())
+            self.assertEqual(website.config()["mode"], "private")
+            self.assertFalse(website.readiness()["public_enabled"])
+            self.assertFalse(next(x for x in website.readiness()["checks"] if x["key"] == "contact")["ready"])
+
+    def test_inactive_transport_details_stay_private(self):
+        raw = configuration(transport_details="Testinis privatus tralo aprašymas")
+        with patch.object(website.settings, "read", return_value=raw), patch.object(website, "_database_ready"):
+            self.assertEqual(website.config()["transport_details"], raw["transport_details"])
+            with patch.dict(os.environ, {"AUTO_PARTS_WEBSITE_PUBLIC": "1"}):
+                result = website.config()
+                self.assertEqual(result["mode"], "public")
+                self.assertEqual(result["transport_details"], "")
+                self.assertFalse(result["services"]["transport"])
+
     def test_readiness_keeps_private_mode_separate(self):
         with patch.object(website.settings, "read", return_value=configuration()), patch.object(website, "_database_ready"):
             result = website.readiness()
