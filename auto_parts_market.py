@@ -587,9 +587,34 @@ def _offer(offer, product, title, now):
     amount = _cents(offer.get("price"), max_amount=1000000 if currency == "EUR" else 1000000000000)
     if amount is None:
         return None
+    # Availability can be stale while structured inventory is already zero.
+    # Schema.org QuantitativeValue accepts numeric strings as well as numbers.
+    # Unknown quantities are not invented; explicit contradictory or malformed
+    # quantities veto the offer instead of silently trusting InStock.
     stock = offer.get("inventoryLevel")
-    if isinstance(stock, dict) and isinstance(stock.get("value"), (int, float)) and stock["value"] <= 0:
-        return None
+    if stock is not None:
+        if not isinstance(stock, dict):
+            return None
+        quantities = {}
+        for field in ("value", "minValue", "maxValue"):
+            if field not in stock:
+                continue
+            raw = stock[field]
+            if isinstance(raw, bool) or not isinstance(raw, (str, int, float)):
+                return None
+            try:
+                quantity = Decimal(str(raw).strip())
+            except (InvalidOperation, ValueError):
+                return None
+            if not quantity.is_finite() or quantity <= 0:
+                return None
+            quantities[field] = quantity
+        lower, upper = quantities.get("minValue"), quantities.get("maxValue")
+        exact = quantities.get("value")
+        if ((lower is not None and upper is not None and lower > upper)
+                or (exact is not None and lower is not None and exact < lower)
+                or (exact is not None and upper is not None and exact > upper)):
+            return None
     spec = offer.get("priceSpecification", [])
     for part in spec if isinstance(spec, list) else [spec]:
         if not isinstance(part, dict):
