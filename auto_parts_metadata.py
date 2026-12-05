@@ -159,9 +159,9 @@ def render_public_page(template, path, query=""):
         if key:
             if not active:
                 return _unavailable(template, 404)
-            # catalog() performs the visibility filter and public-field projection.
-            # Do not substitute load_item(), which includes private owner fields.
-            item = next((entry for entry in website.catalog()["items"] if _item_id(entry.get("id")) == key), None)
+            # A direct visible-item lookup works beyond the first catalog page
+            # without loading the complete inventory or private owner fields.
+            item = website.catalog_item(key)
             if item is None or not _text(item.get("name"), 160):
                 return _unavailable(template, 404)
             name, detail = _text(item["name"], 160), _text(item.get("description"), 2500)

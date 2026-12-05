@@ -88,7 +88,7 @@ frame.addEventListener('load',async()=>{
   await until(()=>$('sharedAdmin')&&!$('sharedAdmin').hidden&&$('stockEmpty'));
   check(shown('valuation'),'Owner lands on valuation');
   check($('loginPanel').hidden,'Authenticated owner sees no login form');
-  check(d.querySelector('.workshop-banner img').getAttribute('src')==='/autovalta-logo.png','Owner original logo');
+  check(d.querySelector('.workshop-banner img').getAttribute('src')==='/autovalta-logo.webp?w=520'&&d.querySelector('.workshop-banner img').getAttribute('width')==='2172','Owner same-logo responsive delivery');
   check($('sharedRequests').querySelectorAll('article').length===0,'No invented valuation requests');
   nav('stock');check($('stockEmpty').textContent.includes('prekių nėra'),'Real empty stock message');
   for(const size of [320,390,1440]){
@@ -203,6 +203,9 @@ def fixture_server():
                 content, kind = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Zl1sAAAAASUVORK5CYII='), 'image/png'
             elif self.path == '/autovalta-logo.png':
                 content, kind = logo, 'image/png'
+            elif self.path.startswith('/autovalta-logo.webp?'):
+                from auto_parts_image_delivery import logo_response
+                kind, content = logo_response(self.path.partition('?')[2])
             elif self.path in ('/auto_parts_notifications.js', '/auto_parts_notifications_sw.js'):
                 content, kind = (ROOT / self.path[1:]).read_bytes(), 'application/javascript; charset=utf-8'
             else:

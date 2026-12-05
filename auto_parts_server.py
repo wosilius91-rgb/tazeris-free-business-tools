@@ -494,6 +494,15 @@ class Handler(BaseHTTPRequestHandler):
     self.send(200,f.read(),'application/javascript; charset=utf-8')
   elif p.path=='/autovalta-logo.png':
    with open(os.path.join(os.path.dirname(__file__),'autovalta-logo.png'),'rb') as f:self.send(200,f.read(),'image/png')
+  elif p.path=='/autovalta-logo.webp':
+   from auto_parts_image_delivery import logo_response
+   try:
+    mime,data=logo_response(p.query)
+   except ValueError:
+    self.send(400,b'Invalid image width','text/plain; charset=utf-8');return
+   except OSError:
+    self.send(503,b'Image temporarily unavailable','text/plain; charset=utf-8');return
+   self.send(200,data,mime)
   elif p.path=='/prices':
    # Price research is an administrator operation; do not expose costly searches publicly.
    if not auto_parts_api.admin(self):
@@ -558,9 +567,15 @@ def deployment_smoke_check(port):
    lambda v:isinstance(v,bytes) and b'notificationSettings' in v),
   ('notification_worker_asset','/auto_parts_notifications_sw.js','GET',origin,200,
    lambda v:isinstance(v,bytes) and b'notificationclick' in v),
+  ('responsive_logo','/autovalta-logo.webp?w=520','GET',origin,200,
+   lambda v:isinstance(v,bytes) and v[:4]==b'RIFF' and v[8:12]==b'WEBP'),
   ('anonymous_image','/api/image/'+'0'*64,'GET',origin,404,lambda v:True),
+  ('anonymous_image_preview','/api/image/'+'0'*64+'?w=480','GET',origin,404,lambda v:True),
   ('website_config','/api/website/config','GET',origin,200 if public else 401,lambda v:True),
   ('website_items','/api/website/items','GET',origin,200 if public else 401,lambda v:True),
+  ('website_catalogue_page','/api/website/items?kind=all&sort=default','GET',origin,200 if public else 401,
+   lambda v:not public or isinstance(v,dict) and isinstance(v.get('items'),list) and len(v['items'])<=24 and isinstance(v.get('has_more'),bool)),
+  ('website_product_access','/api/website/items/00000000-0000-4000-8000-000000000000','GET',origin,404 if public else 401,lambda v:True),
   ('private_inquiries','/api/inquiries','GET',origin,401,lambda v:True),
   ('private_inquiry_write','/api/website/inquiries','POST','https://invalid.example',403,lambda v:True),
   ('database_health','/health','GET',origin,200,lambda v:v=={'status':'ok'}),

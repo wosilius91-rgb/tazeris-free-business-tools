@@ -10,6 +10,10 @@ import subprocess
 import tempfile
 import threading
 import unittest
+from urllib.parse import urlparse
+from io import BytesIO
+
+from PIL import Image
 from contextlib import contextmanager
 
 from test_auto_parts_recognition_ui import browser_profile
@@ -31,9 +35,11 @@ FIXTURE = {"items": [
 MOCK = r"""<script>
 window.__requests=0;window.__unexpected=0;window.__errors=[];window.__writes=[];
 window.__failNext=false;window.__delayNext=false;window.__resolveInquiry=null;
-window.__empty=false;window.__itemsFailure=false;
+window.__empty=false;window.__itemsFailure=false;window.__pageReads=[];window.__detailReads=[];window.__heldPages=[];window.__heldDetails=[];window.__holdNextPage=false;window.__holdNextDetail=false;window.__pageFailureOnce=false;window.__badCursorOnce=false;window.__pageUnauthorized=false;window.__detailUnauthorized=false;window.__honorAbort=false;
 const fixtureVariant=new URLSearchParams(location.search).get('fixture')||'private';
 window.__itemsFailure=fixtureVariant==='catalog-failure';
+window.__stock=FIXTURE.items;
+if(fixtureVariant==='large')window.__stock=Array.from({length:500},(_,i)=>({id:(i+1).toString(16).padStart(8,'0')+'-0000-4000-8000-000000000000',name:i===499?'Retas testinis žibintas':'Testinė prekė '+String(i+1).padStart(3,'0'),description:'Tik sintetinė prekė '+(i+1),quick:500-i,status:'available',kind:i%5===0?'car':'part',photos:['/api/image/'+'a'.repeat(64),'/api/image/'+'b'.repeat(64)]}));
 window.__copyCalls=[];window.__shareCalls=[];window.__clipboardMode='success';window.__shareMode='success';window.__resolveCopy=null;window.__resolveShare=null;
 Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{window.__copyCalls.push(text);if(window.__clipboardMode==='failure')throw new DOMException('Fixture copy denied','NotAllowedError');if(window.__clipboardMode==='pending')await new Promise(resolve=>window.__resolveCopy=resolve)}}});
 Object.defineProperty(navigator,'share',{configurable:true,value:async data=>{window.__shareCalls.push(data);if(window.__shareMode==='cancel')throw new DOMException('Fixture share cancelled','AbortError');if(window.__shareMode==='failure')throw new DOMException('Fixture share denied','NotAllowedError');if(window.__shareMode==='pending')await new Promise(resolve=>window.__resolveShare=resolve)}});
@@ -42,12 +48,29 @@ window.__config={name:'AUTOVALTA',phone:fixtureVariant==='configured'?'+37060000
 window.addEventListener('error',e=>{if(e.message)window.__errors.push(e.message)});
 window.addEventListener('unhandledrejection',e=>window.__errors.push(String(e.reason)));
 window.fetch=async (url,options={})=>{
- const method=options.method||'GET';
+ const method=options.method||'GET',path=new URL(url,location.origin);
  const response=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{'Content-Type':'application/json'}});
- if(url==='/api/website/items'&&method==='GET'){
-  window.__requests++;
-  if(window.__itemsFailure)return response({error:'Testinis laikinas sutrikimas'},503);
-  return response(window.__empty?{items:[]}:FIXTURE);
+ if(path.pathname==='/api/website/items'&&method==='GET'){
+  window.__requests++;window.__pageReads.push({url,params:Object.fromEntries(path.searchParams),signal:options.signal});
+  if(window.__pageUnauthorized)return response({error:'Prisijunkite'},401);
+  if(window.__itemsFailure||window.__pageFailureOnce){window.__pageFailureOnce=false;return response({error:'Testinis laikinas sutrikimas'},503)}
+  if(window.__badCursorOnce&&path.searchParams.has('cursor')){window.__badCursorOnce=false;return response({error:'Kursorius nebegalioja'},400)}
+  const query=(path.searchParams.get('q')||'').trim().toLocaleLowerCase('lt'),kind=path.searchParams.get('kind')||'all',sort=path.searchParams.get('sort')||'default';
+  const rows=(window.__empty?[]:window.__stock).filter(item=>(kind==='all'||item.kind===kind)&&(!query||(item.name+' '+item.description).toLocaleLowerCase('lt').includes(query)));
+  if(sort==='low')rows.sort((a,b)=>a.quick-b.quick);if(sort==='high')rows.sort((a,b)=>b.quick-a.quick);
+  const offset=Number((path.searchParams.get('cursor')||'fixture:0').split(':')[1]),next=offset+24;
+  const page={items:rows.slice(offset,next),total:rows.length,has_more:next<rows.length,next_cursor:next<rows.length?'fixture:'+next:null};
+  if(!query&&kind==='all'&&sort==='default'&&!offset)page.featured=(window.__empty?[]:window.__stock).find(item=>item.status==='available')||null;
+  if(window.__holdNextPage){window.__holdNextPage=false;await new Promise((resolve,reject)=>{window.__heldPages.push({resolve,reject,params:Object.fromEntries(path.searchParams),signal:options.signal});if(window.__honorAbort)options.signal?.addEventListener('abort',()=>reject(new DOMException('Fixture timeout','AbortError')),{once:true})})}
+  return response(page);
+ }
+ if(/^\/api\/website\/items\/[0-9a-f-]{36}$/.test(path.pathname)&&method==='GET'){
+  window.__detailReads.push({url,signal:options.signal});
+  if(window.__detailUnauthorized)return response({error:'Prisijunkite'},401);
+  if(window.__itemsFailure)return response({error:'Testinis prekės sutrikimas'},503);
+  const id=path.pathname.split('/').pop(),item=window.__empty?null:window.__stock.find(item=>item.id===id);
+  if(window.__holdNextDetail){window.__holdNextDetail=false;await new Promise(resolve=>window.__heldDetails.push({resolve,id,signal:options.signal}))}
+  return item?response({item}):response({error:'Prekė nepasiekiama'},404);
  }
  if(url==='/api/website/config'&&method==='GET')return response(window.__config);
  if(url==='/api/website/inquiries'&&method==='POST'){
@@ -82,7 +105,7 @@ async function run(){
   check(d.title.includes('AUTOVALTA'),'Brand title');
   check(shown('home'),'Home shown');
   check(d.querySelectorAll('[data-page]:not([hidden])').length===1,'Only one page shown');
-  check(d.querySelector('.brand img').getAttribute('src')==='/autovalta-logo.png','Original logo');
+  check(d.querySelector('.brand img').getAttribute('src')==='/autovalta-logo.webp?w=260'&&d.querySelector('.brand img').getAttribute('srcset').includes('w=520'),'Responsive derivative of original logo');
   check(!d.querySelector('#sharedAdmin'),'Separate customer and administrator UI');
   check(!d.body.textContent.includes('+370 600 00000'),'No invented phone number');
   check(!d.querySelector('a[href^="tel:"]'),'No call link without configured phone');
@@ -108,10 +131,10 @@ async function run(){
   frame.style.width='390px';nav('parts');
   check(w.location.pathname==='/svetaine/dalys','Actual catalogue route');
   check($('cards').querySelectorAll('article').length===3,'Only actual fixture stock');
-  input('search','Dacia');
+  input('search','Dacia');await until(()=>!$('refresh').disabled&&$('cards').querySelectorAll('article').length===1,'global search');
   check($('cards').querySelectorAll('article').length===1,'Search filter');
   const card=$('cards').querySelector('article');
-  check(card.querySelector('img').getAttribute('src')==='/api/image/'+'a'.repeat(64),'Original inventory photo');
+  check(card.querySelector('img').getAttribute('src')==='/api/image/'+'a'.repeat(64)+'?w=480'&&card.querySelector('img').srcset.includes('?w=960 2x'),'Inventory preview uses responsive derivatives');
   check(card.querySelector('.price').textContent.includes('34,56'),'Fast-sale price');
   const hit=card.querySelector('.photo-open');
   check(!!hit&&!$('lightbox').open,'Photo enlargement available');
@@ -135,7 +158,7 @@ async function run(){
   check($('modal').open&&$('modalTitle').textContent==='Dacia radijas','Product details');
   const gallery=$('modalBody').querySelector('.gallery');
   gallery.querySelectorAll(':scope > button')[1].click();
-  check(gallery.querySelector('img').getAttribute('src')==='/api/image/'+'b'.repeat(64),'Product gallery next photo');
+  check(gallery.querySelector('img').getAttribute('src')==='/api/image/'+'b'.repeat(64)+'?w=480','Product gallery next preview');
   gallery.querySelector('.photo-open').click();
   check($('lightbox').open&&$('modal').open,'Enlargement from product gallery');
   $('lbClose').click();
@@ -220,19 +243,22 @@ async function run(){
   check($('businessIdentityBlock').hidden&&$('footerBusinessIdentity').hidden&&$('privacyContact').hidden,'No invented business identity when not configured');
   w.__config.territory=savedTerritory;w.__config.privacy_contact=savedIdentity;await w.loadPreviewConfig();
   nav('parts');input('search','');$('kind').value='car';$('kind').dispatchEvent(new w.Event('change'));
+  await until(()=>!$('refresh').disabled&&$('cards').querySelectorAll('article').length===1,'global car filter');
   check($('cards').querySelectorAll('article').length===1,'Car filter');
   $('kind').value='all';$('kind').dispatchEvent(new w.Event('change'));
   $('sort').value='low';$('sort').dispatchEvent(new w.Event('change'));
+  await until(()=>!$('refresh').disabled&&$('cards').firstElementChild?.dataset.itemId==='22222222-2222-4222-8222-222222222222','global ascending price');
   check($('cards').firstElementChild.dataset.itemId==='22222222-2222-4222-8222-222222222222','Ascending price');
   $('cards').firstElementChild.querySelector('.cardbody button').click();
   check($('modalBody').textContent.includes('parduota'),'Sold status');
   check(!$('modalBody').querySelector('button.btn:not(.secondary)'),'No sold-item inquiry');
   $('close').click();
   $('sort').value='high';$('sort').dispatchEvent(new w.Event('change'));
+  await until(()=>!$('refresh').disabled&&$('cards').firstElementChild?.dataset.itemId==='33333333-3333-4333-8333-333333333333','global descending price');
   check($('cards').firstElementChild.dataset.itemId==='33333333-3333-4333-8333-333333333333','Descending price');
-  input('search','NO SUCH PART');
+  input('search','NO SUCH PART');await until(()=>!$('refresh').disabled&&!!$('cards').querySelector('.empty'),'no matching server result');
   check($('cards').querySelector('.empty'),'No-results state');
-  $('cards').querySelector('.empty button').click();
+  $('cards').querySelector('.empty button').click();await until(()=>!$('refresh').disabled&&$('cards').querySelectorAll('article').length===3,'reset global search');
   check($('search').value===''&&$('kind').value==='all'&&$('cards').querySelectorAll('article').length===3,'Reset filters');
   const requests=w.__requests;$('refresh').click();
   await until(()=>!$('refresh').disabled&&w.__requests===requests+1);
@@ -321,7 +347,7 @@ function check(ok,label){if(!ok)throw Error(label);checks++}
 async function until(fn,label){for(let i=0;i<100;i++){if(fn())return;await wait(30)}throw Error('Timed out: '+label+'; path='+w.location.pathname+w.location.search+'; modal='+$('modal')?.open+'; errors='+w.__errors?.join(';'))}
 function input(id,value){$(id).value=value;$(id).dispatchEvent(new w.Event('input',{bubbles:true}))}
 function route(query){w.history.pushState(null,'','/svetaine/dalys'+query);w.dispatchEvent(new w.PopStateEvent('popstate'))}
-async function navigate(path){check(w.__unexpected===0&&w.__errors.length===0,'Previous page has no unexpected requests or JS errors');const ready=new Promise(resolve=>frame.addEventListener('load',resolve,{once:true}));frame.src=path;await ready;w=frame.contentWindow;d=w.document;await until(()=>$('submitInquiry')&&!$('submitInquiry').matches(':disabled')&&!$('refresh').disabled,'new page ready')}
+async function navigate(path){check(w.__unexpected===0&&w.__errors.length===0,'Previous page has no unexpected requests or JS errors');const ready=new Promise(resolve=>frame.addEventListener('load',resolve,{once:true}));frame.src=path;await ready;w=frame.contentWindow;d=w.document;await until(()=>$('submitInquiry')&&!$('submitInquiry').matches(':disabled')&&!$('refresh').disabled&&$('modalTitle').textContent!=='Kraunama prekė…','new page ready')}
 frame.addEventListener('load',async()=>{
  if(started)return;started=true;
  try{
@@ -330,7 +356,7 @@ frame.addEventListener('load',async()=>{
   const expected=w.location.origin+'/svetaine/dalys?preke='+RADIO;
   check(!d.querySelector('[data-page="parts"]').hidden,'Fresh link opens catalogue');
   check($('modalTitle').textContent==='Dacia radijas'&&d.title==='Dacia radijas | AUTOVALTA','Fresh link opens exact product and title');
-  check($('modalBody').querySelector('.gallery img').getAttribute('src')==='/api/image/'+'a'.repeat(64),'Fresh link uses exact inventory photo');
+  check($('modalBody').querySelector('.gallery img').getAttribute('src')==='/api/image/'+'a'.repeat(64)+'?w=480','Fresh link preview derives from exact inventory photo');
   check($('modalBody').querySelector('.detailprice').textContent.includes('34,56')&&$('modalBody').querySelector('.detailstatus').textContent.includes('PARDUODAMA'),'Exact price and availability');
   check($('shareItem').hidden&&$('copyItemLink').textContent==='Kopijuoti nuorodą','Private mode only offers copying despite native sharing capability');
   check(!$('itemAccessNote').hidden&&$('itemAccessNote').textContent.includes('prisijungus'),'Private link explains required access');
@@ -350,7 +376,8 @@ frame.addEventListener('load',async()=>{
   $('close').click();await until(()=>!$('modal').open&&!new URLSearchParams(w.location.search).has('preke'),'close fresh link');
   check(w.location.pathname==='/svetaine/dalys'&&!d.querySelector('[data-page="parts"]').hidden,'Closing fresh link stays in catalogue');
   input('search','automobilis');$('kind').value='car';$('kind').dispatchEvent(new w.Event('change'));$('sort').value='low';$('sort').dispatchEvent(new w.Event('change'));
-  route('?preke='+RADIO.toUpperCase());
+  await until(()=>!$('refresh').disabled&&$('cards').querySelectorAll('article').length===1,'filtered server catalogue');const filteredReads=w.__requests;
+  route('?preke='+RADIO.toUpperCase());await until(()=>$('modalTitle').textContent==='Dacia radijas'&&!!$('itemInquiry'),'detail outside current filter');
   check($('modalTitle').textContent==='Dacia radijas'&&$('modal').open,'Valid UUID opens exact product even when current filters exclude it');
   check($('search').value==='automobilis'&&$('kind').value==='car'&&$('sort').value==='low'&&$('cards').children.length===1,'Opening link preserves all catalogue filters');
   $('close').click();await until(()=>!$('modal').open,'close unowned link');
@@ -361,11 +388,11 @@ frame.addEventListener('load',async()=>{
   w.history.forward();await until(()=>$('modal').open&&$('modalTitle').textContent==='Testinis automobilis','Forward restores product');
   check(new URLSearchParams(w.location.search).get('preke')===CAR,'Forward restores matching URL');
   $('close').click();await until(()=>!$('modal').open&&!w.location.search,'Close returns to preceding catalogue history entry');
-  check(w.__requests===initialReads,'Product navigation and sharing never refetch stock or owner state');
-  route('?preke='+RADIO);$('modalBody').querySelector('.photo-open').click();
+  check(w.__requests===filteredReads,'Product navigation never refetches the catalogue after filters are applied');
+  route('?preke='+RADIO);await until(()=>!!$('modalBody').querySelector('.photo-open'),'filtered direct detail photo');$('modalBody').querySelector('.photo-open').click();
   check($('lightbox').open,'Direct-link photo enlarges');
   w.history.back();await until(()=>!$('modal').open&&!$('lightbox').open,'Back closes product and enlarged photo');
-  route('?preke='+RADIO);$('itemInquiry').click();
+  route('?preke='+RADIO);await until(()=>!!$('itemInquiry'),'filtered direct detail inquiry');$('itemInquiry').click();
   check(w.location.pathname==='/svetaine/kontaktai'&&!w.location.search&&!$('modal').open,'Product inquiry has clean contact URL');
   check($('service').value==='parts'&&$('vehicle').value==='Dacia radijas','Direct-link inquiry prefilled for exact part');
   input('customerName','Testinė prekės užklausa');input('customerPhone','+37060000002');input('place','Klaipėda');$('consent').checked=true;$('inquiry').requestSubmit();
@@ -383,9 +410,9 @@ frame.addEventListener('load',async()=>{
   check(!$('modalBody').querySelector('.detailprice')&&!$('itemInquiry'),'Missing product never displays invented stock or inquiry binding');
   $('modalBody').querySelector('button').click();check(!$('modal').open&&!w.location.search,'Unavailable-product return clears URL');
   await navigate('/svetaine/dalys?fixture=catalog-failure&preke='+RADIO);
-  check($('modalTitle').textContent==='Nepavyko įkelti prekės.','Catalogue failure distinguished from missing product');
+  check($('modalTitle').textContent==='Nepavyko įkelti prekės.','Product endpoint failure distinguished from missing product');
   w.__itemsFailure=false;$('modalBody').querySelector('button').click();await until(()=>$('modalTitle').textContent==='Dacia radijas'&&!!$('copyItemLink'),'retry exact product');
-  check(new URLSearchParams(w.location.search).get('preke')===RADIO&&w.__requests===2,'Retry retains product and requests real stock once');
+  check(new URLSearchParams(w.location.search).get('preke')===RADIO&&w.__detailReads.length===2&&w.__requests===1,'Retry retains exact product and only requests its detail endpoint');
   await navigate('/svetaine/dalys?fixture=public&preke='+SOLD);
   check($('modalBody').querySelector('.detailstatus').textContent==='PARDUOTA'&&!$('itemInquiry'),'Sold fresh link shows sold status and no item inquiry');
   check($('modalBody').querySelector('.detailprice').textContent.includes('27'),'Sold link retains real recorded price');
@@ -419,7 +446,7 @@ frame.addEventListener('load',async()=>{
 
 
 @contextmanager
-def fixture_server(report=None):
+def fixture_server(report=None, extra_pages=None):
     source = (ROOT / "auto_parts_preview.html").read_text(encoding="utf-8")
     page = source.replace("<script>", MOCK + "<script>", 1).encode()
     png = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAGUlEQVR4nGOMSilmIAUwkaR6VMOohiGlAQDX0gFREIN0cwAAAABJRU5ErkJggg==")
@@ -443,7 +470,9 @@ def fixture_server(report=None):
             report["event"].set()
 
         def do_GET(self):
-            if self.path == "/test":
+            if extra_pages and self.path in extra_pages:
+                data, kind = extra_pages[self.path].encode(), "text/html; charset=utf-8"
+            elif self.path == "/test":
                 data, kind = PARENT.encode(), "text/html; charset=utf-8"
             elif self.path == "/test-configured":
                 data, kind = CONFIGURED_PARENT.encode(), "text/html; charset=utf-8"
@@ -453,8 +482,17 @@ def fixture_server(report=None):
                 data, kind = page, "text/html; charset=utf-8"
             elif self.path == "/autovalta-logo.png":
                 data, kind = logo, "image/png"
-            elif self.path in (PHOTO, PHOTO2):
-                data, kind = png, "image/png"
+            elif urlparse(self.path).path == "/autovalta-logo.webp":
+                from auto_parts_image_delivery import logo_response
+                kind, data = logo_response(urlparse(self.path).query)
+            elif urlparse(self.path).path in (PHOTO, PHOTO2):
+                if urlparse(self.path).query:
+                    output = BytesIO()
+                    with Image.open(BytesIO(png)) as photo:
+                        photo.save(output, "WEBP", quality=82)
+                    data, kind = output.getvalue(), "image/webp"
+                else:
+                    data, kind = png, "image/png"
             else:
                 self.send_error(404)
                 return

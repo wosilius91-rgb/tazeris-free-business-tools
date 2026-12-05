@@ -360,6 +360,9 @@ def fixture_server(report=None):
                 content, kind = page, "text/html; charset=utf-8"
             elif self.path == "/autovalta-logo.png":
                 content, kind = logo, "image/png"
+            elif self.path.startswith('/autovalta-logo.webp?'):
+                from auto_parts_image_delivery import logo_response
+                kind, content = logo_response(self.path.partition('?')[2])
             elif self.path == PHOTO:
                 content, kind = photo, "image/png"
             else:

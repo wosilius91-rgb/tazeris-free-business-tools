@@ -84,6 +84,10 @@ class PublicMetadataTests(unittest.TestCase):
         self.context.enter_context(patch.object(website, "_database_ready"))
         self.context.enter_context(patch.object(store, "initialize"))
         self.rows = self.context.enter_context(patch.object(store, "list_items", return_value=[item()]))
+        # Metadata tests keep isolated storage fixtures while the catalog suite
+        # exercises the new direct SQL lookup against real PostgreSQL.
+        self.context.enter_context(patch.object(website, "catalog_item", side_effect=lambda key:
+            next((entry for entry in website.catalog()["items"] if entry["id"] == key), None)))
 
     def render(self, query=None, path=metadata.PARTS_PATH):
         return metadata.render_public_page(TEMPLATE, path, "preke=" + KEY if query is None else query)

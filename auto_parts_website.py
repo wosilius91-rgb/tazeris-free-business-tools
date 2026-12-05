@@ -7,6 +7,7 @@ from urllib.parse import parse_qs, urlparse
 import auto_parts_inquiries as inquiries
 import auto_parts_settings as settings
 import auto_parts_storage as store
+from auto_parts_catalog import CatalogQueryError
 
 
 def _contacts(raw):
@@ -171,6 +172,16 @@ def catalog():
     return {"items": [public_item(item) for item in store.list_items() if _visible(item, now)]}
 
 
+def catalog_page(query=""):
+    from auto_parts_catalog import page
+    return page(query)
+
+
+def catalog_item(key, *, require_renderable=False):
+    from auto_parts_catalog import detail
+    return detail(key, require_renderable=require_renderable)
+
+
 def public_image_allowed(path):
     if not isinstance(path, str) or not re.fullmatch(r"/api/image/[0-9a-f]{64}", path):
         return False
@@ -190,8 +201,9 @@ def public_image_allowed(path):
 def handle(h):
     path = urlparse(h.path).path
     update = re.fullmatch(r"/api/inquiries/([0-9a-fA-F-]{36})", path)
+    item_detail = re.fullmatch(r"/api/website/items/([^/]+)", path)
     website_paths = {"/api/website/config", "/api/website/items", "/api/website/inquiries"}
-    if path not in website_paths and path not in ("/api/inquiries", "/api/website/readiness") and update is None:
+    if path not in website_paths and path not in ("/api/inquiries", "/api/website/readiness") and update is None and item_detail is None:
         return False
     from auto_parts_api import admin, body, reply
     try:
@@ -233,7 +245,14 @@ def handle(h):
         if h.command == "GET" and path == "/api/website/config":
             reply(h, 200, current)
         elif h.command == "GET" and path == "/api/website/items":
-            reply(h, 200, catalog() if current["mode"] == "private" or current["services"]["parts"] else {"items": []})
+            from auto_parts_catalog import empty_page
+            query = urlparse(h.path).query
+            reply(h, 200, catalog_page(query) if current["mode"] == "private" or current["services"]["parts"] else empty_page(query))
+        elif h.command == "GET" and item_detail is not None:
+            if urlparse(h.path).query:
+                raise ValueError("Unexpected detail query")
+            item = catalog_item(item_detail.group(1), require_renderable=True) if current["mode"] == "private" or current["services"]["parts"] else None
+            reply(h, 200 if item is not None else 404, {"item": item} if item is not None else {"error": "Prekė nepasiekiama."})
         elif h.command == "POST" and path == "/api/website/inquiries":
             # An administrator using a public site creates a real customer
             # inquiry; private preparation stays distinctly marked internal.
@@ -245,6 +264,8 @@ def handle(h):
             reply(h, 200 if result["duplicate"] else 201, result)
         else:
             reply(h, 405, {"error": "Šis veiksmas neleidžiamas."})
+    except CatalogQueryError as exc:
+        reply(h, 400, {"error": str(exc)})
     except inquiries.InquiryError as exc:
         reply(h, exc.status, {"error": str(exc)})
     except (ValueError, TypeError, KeyError):

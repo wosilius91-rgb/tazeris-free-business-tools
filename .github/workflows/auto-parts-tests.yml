@@ -67,9 +67,14 @@ jobs:
             -e AUTO_PARTS_DATABASE_URL="$AUTO_PARTS_TEST_DATABASE_URL" \
             autovalta-hosting-check - <<'PY'
           import auto_parts_server, auto_parts_labels, auto_parts_notifications, auto_parts_metadata, auto_parts_recovery
+          import auto_parts_catalog, auto_parts_image_delivery
           from pathlib import Path
+          from PIL import features
           assert Path('auto_parts_notifications.js').is_file()
           assert Path('auto_parts_notifications_sw.js').is_file()
+          assert features.check('webp'), 'Hosting image needs WebP support'
+          mime, logo = auto_parts_image_delivery.logo_response('w=520')
+          assert mime == 'image/webp' and len(logo) < Path('autovalta-logo.png').stat().st_size
           from auto_parts_storage import connection
           with connection() as conn:
               assert conn.execute('SELECT 1').fetchone()[0] == 1
