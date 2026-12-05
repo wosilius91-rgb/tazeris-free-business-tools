@@ -88,6 +88,14 @@ window.fetch=async (url,options={})=>{
   job.search={state:'queued',name:data.name,search_id:crypto.randomUUID()};
   return response({search_id:job.search.search_id,edit_revision:job.edit_revision});
  }
+ const recognize=path.pathname.match(/^\/api\/valuation-requests\/([a-f0-9-]{36})\/recognize$/);
+ if(recognize&&method==='POST'){
+  const job=window.__jobs.find(x=>x.id===recognize[1]);
+  if(!job||data.edit_revision!==job.edit_revision)return response({error:'Pasenęs juodraštis'},409);
+  job.edit_revision++;job.status='pending';job.identity=job.draft?{name:job.draft.name,description:job.draft.description}:job.identity;
+  job.recognition={state:'pending',attempts:0};job.draft=null;job.search=null;
+  return response({recognition:job.recognition,edit_revision:job.edit_revision});
+ }
  const change=path.pathname.match(/^\/api\/valuation-requests\/([a-f0-9-]{36})\/(draft|approve)$/);
  if(change&&method==='POST'){
   const job=window.__jobs.find(x=>x.id===change[1]);
@@ -168,7 +176,10 @@ frame.addEventListener('load',async()=>{
   check(!$('sharedSources').querySelector('input[type="checkbox"]')&&!$('sharedCommit').disabled,'Approval does not require certifying a source checkbox');
   check(w.__approveWrites.length===0&&w.__items.length===0,'Ready recognition waits for an explicit approval click');
   for(const width of [320,390]){frame.style.width=width+'px';await wait(40);check(d.documentElement.scrollWidth<=d.documentElement.clientWidth+2,'Ready recognition fits '+width+'px: '+d.documentElement.scrollWidth+'/'+d.documentElement.clientWidth)}
-  field('sharedName','Savininko patikslinta TESTINĖ racija');field('sharedDescription','Savininko patikslintas testinis aprašymas.');field('sharedMarket','45,50');field('sharedQuick','33,25');
+  field('sharedName','Savininko patikslinta TESTINĖ racija');
+  check($('sharedMarket').value===''&&$('sharedQuick').value===''&&$('sharedCommit').disabled,'Changing identity invalidates the previous automatic quote');
+  check(!$('sharedSources').querySelector('a')&&$('sharedRecognitionNote').textContent.includes('nepatvirtinta'),'Changing identity removes unrelated price evidence');
+  field('sharedDescription','Savininko patikslintas testinis aprašymas.');field('sharedMarket','45,50');field('sharedQuick','33,25');
   await refreshRequests();
   check($('sharedName').value==='Savininko patikslinta TESTINĖ racija'&&$('sharedDescription').value==='Savininko patikslintas testinis aprašymas.','Polling cannot replace local identity edits');
   check($('sharedMarket').value==='45,50'&&$('sharedQuick').value==='33,25','Polling cannot replace locally edited prices');
@@ -253,9 +264,23 @@ frame.addEventListener('load',async()=>{
   openJob(conflictId);openJob(otherId);
   check($('sharedManualSearch').open&&$('sharedEvidence').querySelector('a[href="https://example.lt/fixture-listing"]'),'Reopening a completed private search restores its saved evidence');
   check($('sharedMarket').value===''&&$('sharedCommit').disabled,'Restored excerpts do not become sale prices');
+  // A calculated quote must disappear if one of its two supporting listings is withdrawn.
+  searched.search.prices.push({url:'https://example.lt/second-fixture-listing',title:'Kitas testinis skelbimas',price:101});
+  await refreshRequests();openJob(otherId);
+  const confirmed=[...$('sharedEvidence').querySelectorAll('input[type="checkbox"]')];
+  check(confirmed.length===2,'Two distinct synthetic comparables can be reviewed');
+  confirmed[0].click();confirmed[1].click();
+  check(Number($('sharedMarket').value)===100&&Number($('sharedQuick').value)===80&&!$('sharedCommit').disabled,'Two confirmed sources produce a manual quote');
+  confirmed[0].click();
+  check($('sharedMarket').value===''&&$('sharedQuick').value===''&&$('sharedCommit').disabled,'Withdrawing a source invalidates the now unsupported quote');
   searched.search={...searched.search,state:'failed',prices:[],candidates:[],error:'Testinė šaltinio klaida.'};
   await refreshRequests();openJob(otherId);
   check($('sharedEvidence').textContent.includes('Testinė šaltinio klaida.'),'Reopened failed search explains the saved failure');
+  openJob(conflictId);
+  check(Number($('sharedMarket').value)===70,'Existing price is visible before a recognition retry');
+  $('sharedRecognize').click();
+  await until(()=>w.__jobs.find(job=>job.id===conflictId).recognition?.state==='pending'&&!$('sharedRecognize').disabled,'recognition retry queued');
+  check($('sharedMarket').value===''&&$('sharedQuick').value===''&&$('sharedCommit').disabled,'Recognition retry invalidates previous prices while pending');
   check(w.__approveWrites.length===1&&w.__items.length===1,'Manual search and reopening never add stock');
   check(w.__unexpected.length===0,'Only supported same-origin APIs: '+w.__unexpected.join(';'));
   check(w.__errors.length===0,'No recognition JavaScript errors: '+w.__errors.join(';'));
