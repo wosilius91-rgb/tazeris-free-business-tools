@@ -58,7 +58,7 @@ button {background:#42a5f5;color:#071b2e} a{color:#8bcaff}
 <ol class="valuation-steps"><li>Įkelkite nuotrauką</li><li>Peržiūrėkite aprašymą ir kainas</li><li>Patvirtinkite į sandėlį</li></ol>
 <div id="recognitionBanner" class="valuation-notice" role="status"></div><button id="recognitionOpenSettings" type="button" class="secondary-button" hidden>Prijungti atpažinimą</button>
 <label for="sharedPhoto">Prekės nuotraukos (iki 6)</label><input id="sharedPhoto" type="file" multiple accept="image/jpeg,image/png,image/webp"><p class="panelNote">Pridėkite bendrą vaizdą ir aiškią modelio etiketę, jei ji yra. Daugiau vaizdų padeda tiksliau nustatyti prekę.</p>
-<label for="sharedHint">Pavadinimas ar modelis, jei žinote (neprivaloma)</label><input id="sharedHint" maxlength="200" placeholder="Pvz., Sepura racija"><button id="sharedUpload">Atpažinti ir paruošti aprašymą</button>
+<label for="sharedHint">Pavadinimas ar modelis, jei žinote (neprivaloma)</label><input id="sharedHint" maxlength="200" placeholder="Pvz., Sepura racija" aria-describedby="uploadActionNote"><div class="valuation-actions"><button id="sharedUpload" type="button">Atpažinti ir paruošti aprašymą</button><button id="sharedUploadSearch" class="secondary-button" type="button">Ieškoti kainų pagal pavadinimą</button></div><p id="uploadActionNote" class="panelNote">Atpažinimas ruošia aprašymą ir kainų pasiūlymą pagal rastus šaltinius. Paieška pagal pavadinimą arba OEM kodą pateikia skelbimus jūsų peržiūrai.</p>
 <p id="sharedUploadStatus" class="valuation-notice" role="status"></p><img id="sharedPreview" alt="Įkelta prekės nuotrauka" hidden><div id="sharedExtraPreview"></div>
 <div id="sharedValuation" hidden><h3>Prekės juodraštis</h3><p id="sharedRecognitionNote" class="panelNote" role="status"></p>
 <label for="sharedName">Prekės pavadinimas</label><input id="sharedName" maxlength="200" placeholder="Prekės pavadinimas ir tikslus modelis, jei žinomas">
@@ -142,10 +142,10 @@ async function usePasskey(registration){
 }
 el('sharedPasskeyLogin').onclick=()=>void usePasskey(false);
 el('sharedPasskeyRegister').onclick=()=>void usePasskey(true);
-function clearAdminView(invalidateCatalog=true){admin=false;sessionGeneration++;if(invalidateCatalog)catalogGeneration++;clearPrivateRequests();resetUpload();el('sharedPhoto').value='';el('sharedUploadStatus').textContent='';el('sharedReport').textContent='';clearFinance();clearSettings();clearRecognitionConfig();clearCustomers();el('sharedList').replaceChildren();el('sharedAdmin').hidden=true;el('localArchive').hidden=true;el('localArchive').open=false;el('loginPanel').hidden=false;}
+function clearAdminView(invalidateCatalog=true){admin=false;sessionGeneration++;cancelUploadOperation();if(invalidateCatalog)catalogGeneration++;clearPrivateRequests();resetUpload();el('sharedPhoto').value='';el('sharedUploadStatus').textContent='';el('sharedReport').textContent='';clearFinance();clearSettings();clearRecognitionConfig();clearCustomers();el('sharedList').replaceChildren();el('sharedAdmin').hidden=true;el('localArchive').hidden=true;el('localArchive').open=false;el('loginPanel').hidden=false;}
 el('sharedLogout').onclick=async()=>{try{await api('logout',{});clearAdminView();await refresh()}catch(e){msg(e.message)}};
 
-let sharedPhotos=[], sharedQuote=null, evidenceSearchId=null, draftRevision=null, autoDescription='', uploadGeneration=0, searchGeneration=0, commitBusy=false, submissionId=null, uploadAttemptId=null;
+let sharedPhotos=[], sharedQuote=null, evidenceSearchId=null, draftRevision=null, autoDescription='', uploadGeneration=0, searchGeneration=0, commitBusy=false, submissionId=null, uploadAttempt=null, uploadOperation=null;
 let proposalReviewId=null,proposalDirty=false,quickAuto=true,localCostEdits=new Set(),proposalConflict=false;
 let requestGeneration=0,requestPollTimer=null,pendingRequestIds=new Set(),knownRequestStates=null,activeSearch=null,waitingPhotoDraft=null;
 function catalogChanged(previous, requests) {
@@ -214,7 +214,7 @@ function readProposal(complete=false){
 }
 function updateApprovalState(){
   let reason='';try{readProposal(true)}catch(e){reason=e.message}
-  el('sharedCommit').disabled=!!reason||!submissionId||commitBusy||proposalConflict||el('sharedDraftSave').disabled;
+  el('sharedCommit').disabled=!!reason||!submissionId||commitBusy||!!uploadOperation||proposalConflict||el('sharedDraftSave').disabled;
   el('sharedApprovalNote').textContent=proposalConflict?'Pasirinkite, kurią juodraščio versiją išsaugoti.':reason||'Viskas paruošta jūsų patvirtinimui. Įrašius prekė bus matoma sandėlyje.';
 }
 function editProposal(){
@@ -350,7 +350,7 @@ function resetUpload(){
   sharedPhotos=[];
   submissionId=null;
   draftRevision=null;
-  uploadAttemptId=null;
+  uploadAttempt=null;
   el('sharedExtraPreview').replaceChildren();
   el('sharedLabelCodes').replaceChildren();
   el('sharedUploadStatus').dataset.photo='';
@@ -359,6 +359,7 @@ function resetUpload(){
   el('sharedPreview').removeAttribute('src');
 }
 el('sharedPhoto').onchange=()=>{
+  cancelUploadOperation();
   resetUpload();
   el('sharedUploadStatus').textContent=el('sharedPhoto').files.length?'Pasirinktos nuotraukos. Paspauskite „Atpažinti ir paruošti aprašymą“.':'';
 };
@@ -469,29 +470,75 @@ async function prepareUploadPhoto(file, decode=globalThis.createImageBitmap, can
     }finally{canvas.width=0;canvas.height=0;}
   }finally{if(bitmap)bitmap.close();}
 }
-el('sharedUpload').onclick=async()=>{
-  const files=Array.from(el('sharedPhoto').files),b=el('sharedUpload');
-  if(!files.length||b.disabled||commitBusy)return;
+const uploadControlIds=['sharedPhoto','sharedHint','sharedUpload','sharedUploadSearch'];
+function setUploadBusy(value){for(const id of uploadControlIds)el(id).disabled=value}
+function cancelUploadOperation(){const controller=uploadOperation?.controller;uploadOperation=null;controller?.abort();setUploadBusy(false)}
+async function uploadApi(path,data,token,timeoutMs){
+  const controller=new AbortController();token.controller=controller;
+  let timedOut=false,onAbort;
+  const cancelled=new Promise((resolve,reject)=>{onAbort=()=>reject(new DOMException('Aborted','AbortError'));controller.signal.addEventListener('abort',onAbort,{once:true})});
+  const timer=setTimeout(()=>{timedOut=true;controller.abort()},timeoutMs);
+  try{return await Promise.race([api(path,data,controller.signal),cancelled])}
+  catch(e){if(timedOut&&e.name==='AbortError')throw Error('Ryšys užtruko per ilgai. Patikrinkite internetą ir pakartokite veiksmą.');throw e}
+  finally{clearTimeout(timer);controller.signal.removeEventListener('abort',onAbort);if(token.controller===controller)delete token.controller}
+}
+function finishUploadOperation(token){
+  if(uploadOperation!==token)return;
+  uploadOperation=null;
+  if(!commitBusy&&!el('sharedDraftSave').disabled)setUploadBusy(false);
+  updateApprovalState();
+}
+async function recoverUploadAttempt(attempt){
+  const token={},session=sessionGeneration,g=uploadGeneration;
+  uploadOperation=token;setUploadBusy(true);
+  el('sharedUploadStatus').textContent='Tikrinama ankstesnio įkėlimo būsena…';
+  try{
+    const {requests}=await uploadApi('valuation-requests?focus='+encodeURIComponent(attempt.id),undefined,token,20000);
+    if(!admin||session!==sessionGeneration||g!==uploadGeneration||uploadOperation!==token)return;
+    const job=requests.find(value=>value.id===attempt.id);
+    if(job&&['pending','needs_review','ready'].includes(job.status)){
+      openDraft(job);el('sharedHint').value='';
+      el('sharedUploadStatus').textContent='Atvertas ankstesnis įkėlimas. '+recognitionMessage(job)+' Kitą veiksmą galite pasirinkti šiame juodraštyje.';
+      void refreshRequests();
+    }else if(job){
+      resetUpload();el('sharedPhoto').value='';el('sharedHint').value='';
+      el('sharedUploadStatus').textContent=job.status==='completed'?'Ankstesnė prekė jau įrašyta į sandėlį.':'Ankstesnis juodraštis atmestas. Naujam įkėlimui pasirinkite nuotraukas.';
+      void refresh();
+    }else{
+      el('sharedHint').value=attempt.hint;
+      const action=attempt.mode==='search'?'Ieškoti kainų pagal pavadinimą':'Atpažinti ir paruošti aprašymą';
+      el('sharedUploadStatus').textContent='Ankstesnio įkėlimo atsakymas dar nepatvirtintas. Atkurtas jo pavadinimas. Pakartokite „'+action+'“ — bus tikrinama ta pati pateiktis.';
+    }
+  }catch(e){if(admin&&session===sessionGeneration&&g===uploadGeneration&&uploadOperation===token)el('sharedUploadStatus').textContent='Ankstesnio įkėlimo būsenos patikrinti nepavyko. Naujas įkėlimas nepradėtas. '+e.message}
+  finally{finishUploadOperation(token)}
+}
+async function submitUpload(mode){
+  const files=Array.from(el('sharedPhoto').files);
+  if(!admin||!files.length||uploadOperation||commitBusy||el('sharedDraftSave').disabled)return;
   const hint=el('sharedHint').value.trim();
-  if(hint&&hint.length<3){el('sharedUploadStatus').textContent='Įrašykite bent 3 pavadinimo ar OEM simbolius arba palikite lauką tuščią.';return;}
-  const requestId=uploadAttemptId||crypto.randomUUID();
-  resetUpload();submissionId=requestId;uploadAttemptId=requestId;
-  const g=uploadGeneration;
-  b.disabled=true;
+  if(hint.length>200){el('sharedUploadStatus').textContent='Pavadinimas arba modelis gali būti iki 200 simbolių.';return;}
+  if(uploadAttempt?.queued&&(uploadAttempt.mode!==mode||uploadAttempt.hint!==hint)){await recoverUploadAttempt(uploadAttempt);return;}
+  if(mode==='search'&&hint.length<3){el('sharedUploadStatus').textContent='Kainų paieškai įrašykite bent 3 pavadinimo, modelio arba OEM kodo simbolius.';return;}
+  const previous=uploadAttempt,requestId=previous?.id||crypto.randomUUID();
+  resetUpload();submissionId=requestId;
+  const attempt={id:requestId,mode,hint,photos:previous?.photos||null,queued:!!previous?.queued};uploadAttempt=attempt;
+  const token={},g=uploadGeneration,session=sessionGeneration;
+  const current=()=>admin&&session===sessionGeneration&&g===uploadGeneration&&uploadOperation===token;
+  uploadOperation=token;setUploadBusy(true);
   el('sharedUploadStatus').textContent='Įkeliamos nuotraukos…';
   try{
     if(files.length>6)throw Error('Galima įkelti iki 6 nuotraukų.');
     if(files.some(f=>!f.size||f.size>50*1024*1024||!['image/jpeg','image/png','image/webp'].includes(f.type)))throw Error('Nuotraukos turi būti JPEG, PNG arba WebP, iki 50 MB kiekviena.');
-    const paths=[],scanFiles=[];
-    for(const f of files){
+    const paths=attempt.photos?[...attempt.photos]:[],scanFiles=[];
+    for(const f of attempt.photos?[]:files){
       el('sharedUploadStatus').textContent='Paruošiama nuotrauka '+(paths.length+1)+' iš '+files.length+'…';
       const prepared=await prepareUploadPhoto(f);
-      if(g!==uploadGeneration)return;
+      if(!current())return;
       scanFiles.push(prepared);
       const data=await new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result.split(',')[1]);r.onerror=()=>reject(Error('Nepavyko perskaityti nuotraukos.'));r.readAsDataURL(prepared)});
-      if(g!==uploadGeneration)return;
-      const result=await api('upload',{data,mime:prepared.type});
-      if(g!==uploadGeneration)return;
+      if(!current())return;
+      const result=await uploadApi('upload',{data,mime:prepared.type},token,90000);
+      if(!current())return;
       if(!/^\/api\/image\/[a-f0-9]{64}$/.test(result.photo))throw Error('Netinkamas nuotraukos adresas');
       if(!paths.includes(result.photo))paths.push(result.photo);
       el('sharedUploadStatus').textContent='Išsaugota '+paths.length+' nuotraukų…';
@@ -503,23 +550,27 @@ el('sharedUpload').onclick=async()=>{
     for(const path of paths.slice(1)){
       const im=document.createElement('img');im.src=path;im.alt='Papildoma detalės nuotrauka';im.style.maxWidth='100px';im.style.margin='4px';el('sharedExtraPreview').append(im);
     }
-    const queued=await api('valuation-requests',{request_id:requestId,photo:paths[0],photos:paths,hint});
-    if(g!==uploadGeneration)return;
+    attempt.photos=[...paths];attempt.queued=true;
+    const queued=await uploadApi('valuation-requests',{request_id:requestId,photo:paths[0],photos:paths,hint,mode},token,20000);
+    if(!current())return;
+    if(queued.mode!==mode)throw Error('Įkėlimo veiksmas nepatvirtintas. Pakartokite šį veiksmą arba atverkite išsaugotą juodraštį.');
     if(['pending','needs_review','ready'].includes(queued.status)){
       openDraft({...queued,id:requestId,photo:paths[0],photos:paths},hint);
       el('sharedHint').value='';
       el('sharedValuation').scrollIntoView({block:'start'});
       // A known model/OEM search is already saved server-side and will
       // complete even if the browser closes before receiving this response.
-      if(!hint&&!queued.identity&&(queued.labels?.codes?.length||0)<12)void offerLabelCodes(scanFiles,uploadGeneration,requestId,queued.labels?.codes||[]);
+      if(mode==='recognition'&&!hint&&!queued.identity&&scanFiles.length&&(queued.labels?.codes?.length||0)<12)void offerLabelCodes(scanFiles,uploadGeneration,requestId,queued.labels?.codes||[]);
     }else{
       resetUpload();el('sharedPhoto').value='';el('sharedHint').value='';
       el('sharedUploadStatus').textContent='Nuotraukos išsaugotos. Peržiūrėkite juodraščio būseną.';
     }
-    await refreshRequests();
-  }catch(e){if(g===uploadGeneration)el('sharedUploadStatus').textContent=e.message}
-  finally{b.disabled=false}
-};
+    void refreshRequests();
+  }catch(e){if(current()){if(attempt.queued&&e.status===409)await recoverUploadAttempt(attempt);else el('sharedUploadStatus').textContent=e.message}}
+  finally{finishUploadOperation(token)}
+}
+el('sharedUpload').onclick=()=>submitUpload('recognition');
+el('sharedUploadSearch').onclick=()=>submitUpload('search');
 el('sharedName').oninput=()=>{
   // A different identity cannot inherit a previous item's quote.
   clearQuote();proposalReviewId=null;el('sharedMarket').value='';el('sharedQuick').value='';quickAuto=true;
@@ -648,8 +699,8 @@ function showComparableEvidence(name,initial,current,note='',restoreConfirmed=fa
   manual.append(heading,url,price,add,error);evidence.append(manual);
   refreshQuote();
 }
-const proposalControlIds=['sharedPhoto','sharedName','sharedDescription','sharedMarket','sharedQuick','sharedKind','sharedPurchaseCost','sharedPurchasedOn','sharedUpload','sharedFind','sharedDraftSave','sharedRecognize','sharedLogout'];
-function lockProposal(value){for(const id of proposalControlIds)el(id).disabled=value;updateApprovalState()}
+const proposalControlIds=['sharedPhoto','sharedHint','sharedName','sharedDescription','sharedMarket','sharedQuick','sharedKind','sharedPurchaseCost','sharedPurchasedOn','sharedUpload','sharedUploadSearch','sharedFind','sharedDraftSave','sharedRecognize','sharedLogout'];
+function lockProposal(value){for(const id of proposalControlIds)el(id).disabled=value;if(uploadOperation)setUploadBusy(true);updateApprovalState()}
 async function saveProposal(){
   const values=readProposal(),id=submissionId,session=sessionGeneration;
   if(!id)throw Error('Pirmiausia įkelkite prekės nuotrauką.');

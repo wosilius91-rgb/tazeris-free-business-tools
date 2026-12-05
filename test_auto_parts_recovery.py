@@ -5,6 +5,8 @@ from io import BytesIO, StringIO
 import json
 import os
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -107,6 +109,11 @@ class RecoveryFiles(unittest.TestCase):
         last["created_at"] = (datetime.now(timezone.utc) - timedelta(hours=27)).isoformat()
         recovery._record(directory, last)
         self.assertEqual(recovery.status(directory)["state"], "stale")
+        # A partial/corrupt receipt must fail closed instead of escaping from
+        # the status interface or suggesting the destination is unconfigured.
+        del last["created_at"]
+        recovery._record(directory, last)
+        self.assertEqual(recovery.status(directory)["state"], "unverified")
         archive.unlink()
         self.assertEqual(recovery.status(directory)["state"], "unverified")
         with patch.dict(os.environ, {}, clear=True):
@@ -146,6 +153,79 @@ def _pg_tools_available():
 @unittest.skipUnless(os.environ.get("AUTO_PARTS_TEST_DATABASE_URL") and _pg_tools_available(),
                      "isolated PostgreSQL and matching pg_dump/pg_restore required")
 class RecoveryPostgres(unittest.TestCase):
+    def test_partial_restore_connection_cannot_validate_an_inherited_database(self):
+        import psycopg
+        from psycopg import sql
+        from psycopg.conninfo import conninfo_to_dict, make_conninfo
+        configured = os.environ["AUTO_PARTS_TEST_DATABASE_URL"]
+        parsed = urlparse(configured)
+        self.assertIn(parsed.hostname, ("localhost", "127.0.0.1"))
+        self.assertEqual(parsed.path, "/auto_parts_test")
+        parameters = conninfo_to_dict(configured)
+        suffix = uuid.uuid4().hex[:12]
+        source_name = "autovalta_env_source_" + suffix
+        target_name = "autovalta_env_target_" + suffix
+        # libpq's default database name is the role name. Give this temporary
+        # role its own nonempty default DB so the old bug cannot affect any
+        # unrelated database in the test cluster, even if it regresses.
+        role = "autovalta_env_default_" + suffix
+        password = uuid.uuid4().hex
+        source_url = make_conninfo(**{**parameters, "dbname": source_name})
+        restore_parameters = {**parameters, "user": role, "password": password}
+        restore_parameters.pop("dbname")
+        partial_url = make_conninfo(**restore_parameters)
+        target_url = make_conninfo(**restore_parameters, dbname=target_name)
+        default_url = make_conninfo(**restore_parameters, dbname=role)
+        created = []
+        with psycopg.connect(configured, autocommit=True) as administration:
+            administration.execute(sql.SQL("CREATE ROLE {} LOGIN PASSWORD {}").format(
+                sql.Identifier(role), sql.Literal(password)))
+            try:
+                for name in (source_name, target_name, role):
+                    administration.execute(sql.SQL("CREATE DATABASE {} OWNER {}").format(
+                        sql.Identifier(name), sql.Identifier(role)))
+                    created.append(name)
+                with psycopg.connect(source_url) as conn:
+                    conn.execute("CREATE TABLE synthetic_restored_payload (id integer PRIMARY KEY)")
+                    conn.execute("INSERT INTO synthetic_restored_payload VALUES (42)")
+                with psycopg.connect(default_url) as conn:
+                    conn.execute("CREATE TABLE synthetic_existing_guard (id integer PRIMARY KEY)")
+                    conn.execute("INSERT INTO synthetic_existing_guard VALUES (99)")
+                with tempfile.TemporaryDirectory(prefix="autovalta-recovery-env-test-") as temp:
+                    root = Path(temp)
+                    key_file = root / "keys" / "key"
+                    recovery.generate_key(key_file)
+                    saved = recovery.backup(root / "archives", key_file, source_url)
+                    archive = root / "archives" / saved["file"]
+                    with patch.dict(os.environ, {"PGDATABASE": target_name}):
+                        with self.assertRaisesRegex(recovery.RecoveryError, "nesutampa"):
+                            recovery.restore(archive, key_file, partial_url, target_name)
+                        with self.assertRaisesRegex(recovery.RecoveryError, "nėra tuščia"):
+                            recovery.restore(archive, key_file, partial_url, role)
+                    with psycopg.connect(default_url) as conn:
+                        self.assertEqual(conn.execute("SELECT id FROM synthetic_existing_guard").fetchall(), [(99,)])
+                        self.assertIsNone(conn.execute("SELECT to_regclass('synthetic_restored_payload')").fetchone()[0])
+                    with psycopg.connect(target_url) as conn:
+                        self.assertIsNone(conn.execute("SELECT to_regclass('synthetic_restored_payload')").fetchone()[0])
+                    # Explicit connection settings must also override hostile
+                    # inherited hostaddr/database defaults in the checker, just
+                    # as they do in the actual pg_restore subprocess.
+                    result = subprocess.run([sys.executable, str(Path(recovery.__file__).resolve()),
+                        "restore", str(archive), "--confirm-database", target_name], cwd=root,
+                        env={**os.environ, "PGDATABASE": role, "PGHOSTADDR": "127.0.0.2",
+                             "AUTO_PARTS_BACKUP_KEY_FILE": str(key_file),
+                             "AUTO_PARTS_RESTORE_DATABASE_URL": target_url},
+                        capture_output=True, text=True, timeout=30)
+                    self.assertEqual(result.returncode, 0, "Restore CLI must work outside its module directory")
+                    self.assertTrue(json.loads(result.stdout)["ok"])
+                    self.assertEqual(result.stderr, "")
+                    with psycopg.connect(target_url) as conn:
+                        self.assertEqual(conn.execute("SELECT id FROM synthetic_restored_payload").fetchall(), [(42,)])
+            finally:
+                for name in reversed(created):
+                    administration.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(sql.Identifier(name)))
+                administration.execute(sql.SQL("DROP ROLE {}").format(sql.Identifier(role)))
+
     def test_real_encrypted_backup_restore_retention_and_nonempty_guard(self):
         import psycopg
         from psycopg import sql

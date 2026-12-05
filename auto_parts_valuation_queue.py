@@ -9,7 +9,7 @@ from auto_parts_domain import money, comparable_listing_key, validate_valuation,
 _UNCHANGED = object()
 
 def initialize(conn):
-    columns = ("draft_payload", "rejected_at", "identity_payload", "search_payload", "label_payload", "edit_revision", "recognition_payload")
+    columns = ("draft_payload", "rejected_at", "identity_payload", "search_payload", "label_payload", "edit_revision", "recognition_payload", "upload_intent")
     def complete():
         return conn.execute("""SELECT count(*) FROM information_schema.columns
             WHERE table_schema=current_schema() AND table_name='auto_parts_valuation_queue'
@@ -31,7 +31,7 @@ def initialize(conn):
         conn.execute("ALTER TABLE auto_parts_valuation_queue ADD COLUMN IF NOT EXISTS draft_payload jsonb")
 
     # Rejection and manual identification are private, additive fields.
-    for column, kind in (("rejected_at", "timestamptz"), ("identity_payload", "jsonb"), ("search_payload", "jsonb"), ("label_payload", "jsonb"), ("edit_revision", "bigint NOT NULL DEFAULT 0"), ("recognition_payload", "jsonb")):
+    for column, kind in (("rejected_at", "timestamptz"), ("identity_payload", "jsonb"), ("search_payload", "jsonb"), ("label_payload", "jsonb"), ("edit_revision", "bigint NOT NULL DEFAULT 0"), ("recognition_payload", "jsonb"), ("upload_intent", "jsonb")):
         if not conn.execute("""SELECT 1 FROM information_schema.columns
             WHERE table_schema=current_schema() AND table_name='auto_parts_valuation_queue'
             AND column_name=%s""", (column,)).fetchone():
@@ -270,30 +270,41 @@ def process_recognition(recognise):
         finish_recognition(claim["id"],claim["token"],error=message,retryable=getattr(exc,"retryable",False) is True)
     return True
 
-def enqueue_details(key, photos, hint=""):
-    """Save photos and a known identity's search atomically, before HTTP acknowledgement.
-    The hint is supplied by the administrator, not inferred from the image.
-    Replaying the upload cannot restart or overwrite an existing draft.
+def enqueue_details(key, photos, hint="", *, mode=None):
+    """Atomically queue the owner's chosen recognition or manual search.
+
+    An explicit mode is independent of the optional recognition hint. Older
+    clients which omit mode retain their historical hint-to-search behavior.
+    Explicit retries bind the original mode and hint as well as photographs;
+    they cannot silently restart or reinterpret an existing draft.
     """
     key=request_id(key)
+    if mode not in (None,"recognition","search"):
+        raise ValueError("Invalid upload mode")
     if not isinstance(hint,str) or len(hint.strip())>200:
         raise ValueError("Invalid name")
     hint=hint.strip()
-    if hint and len(hint)<3:
-        raise ValueError("Search query too short")
+    manual=mode=="search" or (mode is None and bool(hint))
+    if manual and len(hint)<3:
+        raise ValueError("Manual search requires at least three name or model characters")
+    intent={"mode":mode,"hint":hint} if mode is not None else None
     identity={"name":hint,"description":""} if hint else None
     search=None
-    if identity:
+    if manual:
         from datetime import datetime, timezone
         search=dict(state="queued",name=hint,search_id=str(uuid.uuid4()),
                     queued_at=datetime.now(timezone.utc).timestamp())
     query="""SELECT photos,CASE WHEN rejected_at IS NOT NULL THEN 'rejected'
         WHEN status='needs_review' AND draft_payload IS NOT NULL THEN 'ready'
-        ELSE status END,identity_payload,search_payload - 'token',label_payload,draft_payload,edit_revision,recognition_payload - 'token'
+        ELSE status END,identity_payload,search_payload - 'token',label_payload,draft_payload,edit_revision,recognition_payload - 'token',upload_intent
         FROM auto_parts_valuation_queue WHERE id=%s"""
     def response(row):
         if row[0]!=photos: raise store.InventoryConflict("Different photos for same request")
+        if row[8]!=intent:
+            raise store.InventoryConflict("This upload already has a different action or hint")
         result=dict(status=row[1],edit_revision=row[6])
+        if intent is not None:
+            result["mode"]=intent["mode"]
         if row[1] not in ("completed","rejected"):
             if row[7] is not None: result["recognition"]=row[7]
             if row[2] is not None: result["identity"]=row[2]
@@ -326,15 +337,16 @@ def enqueue_details(key, photos, hint=""):
         initialize(conn)
         store.lock_image_references(conn, photos)
         conn.execute("""INSERT INTO auto_parts_valuation_queue
-            (id,photos,previews,status,identity_payload,search_payload,label_payload,recognition_payload)
-            VALUES (%s,%s::jsonb,%s::jsonb,%s,%s::jsonb,%s::jsonb,%s::jsonb,%s::jsonb)
+            (id,photos,previews,status,identity_payload,search_payload,label_payload,recognition_payload,upload_intent)
+            VALUES (%s,%s::jsonb,%s::jsonb,%s,%s::jsonb,%s::jsonb,%s::jsonb,%s::jsonb,%s::jsonb)
             ON CONFLICT(id) DO NOTHING""",
             (key,json.dumps(photos),json.dumps(previews),
-             "needs_review" if identity else "pending",
+             "needs_review" if manual else "pending",
              json.dumps(identity,ensure_ascii=False) if identity else None,
              json.dumps(search,ensure_ascii=False) if search else None,
              json.dumps(labels,ensure_ascii=False) if labels is not None else None,
-             json.dumps(new_recognition()) if not identity else None))
+             json.dumps(new_recognition(hint)) if not manual else None,
+             json.dumps(intent,ensure_ascii=False) if intent is not None else None))
         return response(conn.execute(query,(key,)).fetchone())
 
 def enqueue(key, photos):

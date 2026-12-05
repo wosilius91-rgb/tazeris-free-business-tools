@@ -226,7 +226,8 @@ def validate(data):
             raise InquiryError("Prekę galima susieti tik su autodalių užklausa.")
     payload = {
         "service": data["service"], "name": name, "phone": phone, "email": email,
-        "vehicle": text_field(data["vehicle"], 120, "Automobilis arba detalė", required=True),
+        # Match the inventory name limit so a linked product fits without truncation.
+        "vehicle": text_field(data["vehicle"], 200, "Automobilis arba detalė", required=True),
         "place": text_field(data["place"], 120, "Miestas arba maršrutas", required=True),
         "notes": text_field(data.get("notes", ""), 1000, "Papildoma informacija", multiline=True),
         "item_id": item_id, "consent": True,

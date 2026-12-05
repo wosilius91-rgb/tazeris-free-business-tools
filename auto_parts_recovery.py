@@ -314,14 +314,13 @@ def verify(archive, key_file):
     return {"ok": True, "action": "verify", **result}
 
 
-def _check_destination(url, confirm):
-    if not confirm:
-        raise RecoveryError("Atkūrimui būtina aiškiai patvirtinti tuščios paskirties bazės pavadinimą.")
+def _destination_check_result(confirm):
+    """Run only in the isolated checker process with the restore environment."""
     import psycopg
     try:
-        with psycopg.connect(url, connect_timeout=15) as conn:
+        with psycopg.connect("", connect_timeout=15) as conn:
             if conn.info.dbname != confirm:
-                raise RecoveryError("Patvirtintas pavadinimas nesutampa su atkūrimo duomenų baze.")
+                return 2
             occupied = conn.execute("""SELECT
                 EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
                     WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema') OR
@@ -332,11 +331,37 @@ def _check_destination(url, confirm):
                 EXISTS(SELECT 1 FROM pg_type t JOIN pg_namespace n ON n.oid=t.typnamespace
                     WHERE n.nspname='public')""").fetchone()[0]
             if occupied:
-                raise RecoveryError("Paskirties bazė nėra tuščia. Esami duomenys nekeičiami.")
-    except RecoveryError:
-        raise
+                return 3
     except Exception:
+        return 1
+    return 0
+
+
+def _check_destination(env, confirm):
+    if not isinstance(confirm, str) or not confirm:
+        raise RecoveryError("Atkūrimui būtina aiškiai patvirtinti tuščios paskirties bazės pavadinimą.")
+    # libpq reads PG* defaults from the process environment. Checking in this
+    # process could approve a different destination than pg_restore, whose
+    # environment deliberately excludes inherited connection settings. Use the
+    # same sanitized environment for both, without changing global os.environ
+    # or placing a database URL/password in argv. Only fixed exit codes return.
+    checker = ("import os,runpy; "
+               "check=runpy.run_path(os.environ.pop('AUTO_PARTS_RECOVERY_MODULE'))['_destination_check_result']; "
+               "raise SystemExit(check(os.environ.pop('AUTO_PARTS_RECOVERY_CONFIRM_DATABASE')))")
+    check_env = dict(env, AUTO_PARTS_RECOVERY_MODULE=str(Path(__file__).resolve()),
+                     AUTO_PARTS_RECOVERY_CONFIRM_DATABASE=confirm)
+    try:
+        result = subprocess.run([sys.executable, "-c", checker], env=check_env,
+                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL, timeout=20, check=False)
+    except (OSError, subprocess.TimeoutExpired):
         raise RecoveryError("Nepavyko patikrinti atkūrimo duomenų bazės.") from None
+    if result.returncode == 2:
+        raise RecoveryError("Patvirtintas pavadinimas nesutampa su atkūrimo duomenų baze.")
+    if result.returncode == 3:
+        raise RecoveryError("Paskirties bazė nėra tuščia. Esami duomenys nekeičiami.")
+    if result.returncode:
+        raise RecoveryError("Nepavyko patikrinti atkūrimo duomenų bazės.")
 
 
 def restore(archive, key_file, database_url, confirm_database, *, timeout=1800):
@@ -347,7 +372,7 @@ def restore(archive, key_file, database_url, confirm_database, *, timeout=1800):
     # write starts until the entire authentication tag has been validated.
     with _private_file(archive) as source, tempfile.TemporaryFile() as plain:
         _decrypt(source, key, plain)
-        _check_destination(database_url, confirm_database)
+        _check_destination(env, confirm_database)
         command = [binary, "--dbname=", "--single-transaction", "--exit-on-error",
                    "--no-owner", "--no-acl", "--no-password"]
         with _process(command, env, timeout=timeout, stdin=plain, stdout=subprocess.DEVNULL):
@@ -379,7 +404,7 @@ def status(directory=None, *, max_age_hours=26):
         return {"configured": True, "healthy": healthy,
                 "state": "recent" if healthy else "failed" if record.get("last_result") == "failed" else "stale",
                 "last_success_at": last["created_at"], "last_attempt_at": record.get("last_attempt")}
-    except (OSError, ValueError, TypeError, AttributeError, RecoveryError):
+    except (OSError, ValueError, TypeError, AttributeError, KeyError, RecoveryError):
         return {"configured": True, "healthy": False, "state": "unverified"}
 
 

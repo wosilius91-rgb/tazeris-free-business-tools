@@ -69,6 +69,16 @@ class InquiryValidation(unittest.TestCase):
         with self.assertRaises(inquiries.InquiryError):
             inquiries.validate(fixture(service="transport", item_id=key))
 
+    def test_complete_inventory_name_fits_linked_inquiry_without_truncation(self):
+        item_id = str(uuid.uuid4())
+        name = "Testinė detalė " + "Ž" * (200 - len("Testinė detalė "))
+        _, payload = inquiries.validate(fixture(service="parts", item_id=item_id, vehicle=name))
+        self.assertEqual(len(payload["vehicle"]), 200)
+        self.assertEqual(payload["vehicle"], name)
+        self.assertEqual(payload["item_id"], item_id)
+        with self.assertRaises(inquiries.InquiryError):
+            inquiries.validate(fixture(service="parts", item_id=item_id, vehicle=name + "X"))
+
     def test_attachment_count_byte_limits_and_encoded_format(self):
         photo = photo_fixture()
         self.assertEqual(len(inquiries.decode_photos([photo] * 3)), 3)

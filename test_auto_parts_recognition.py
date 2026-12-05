@@ -350,7 +350,7 @@ class ProviderPostgresTests(unittest.TestCase):
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
 
-        def call(data=None, *, authorized=True, origin=ORIGIN, raw=None):
+        def call(data=None, *, authorized=True, origin=ORIGIN, raw=None, path="/api/recognition/config"):
             headers = {"Cookie": "auto_parts_session=" + token} if authorized else {}
             method = "GET" if data is None and raw is None else "POST"
             body = json.dumps(data) if raw is None else raw
@@ -358,7 +358,7 @@ class ProviderPostgresTests(unittest.TestCase):
                 headers.update({"Content-Type": "application/json", "Origin": origin})
             client = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=5)
             try:
-                client.request(method, "/api/recognition/config", body if method == "POST" else None, headers)
+                client.request(method, path, body if method == "POST" else None, headers)
                 response = client.getresponse()
                 return response.status, json.loads(response.read())
             finally:
@@ -531,6 +531,111 @@ class ProviderPostgresTests(unittest.TestCase):
         self.assertTrue(images[0]["image_url"]["url"].startswith("data:image/jpeg;base64,"))
         self.assertNotIn("/api/image/", json.dumps(payload))
         self.assertNotIn(key, json.dumps(payload))
+
+    def test_explicit_recognition_with_short_hint_reaches_provider_pipeline_draft_and_owner_approval(self):
+        self.connect()
+        key = str(uuid.uuid4())
+        upload = {"request_id": key, "photo": self.photo, "photos": [self.photo],
+                  "hint": "CB", "mode": "recognition"}
+        url = "https://example.lt/used/president-teddy-ii"
+        offer = {"@type": "Product", "name": IDENTITY["name"], "offers": {
+            "@type": "Offer", "price": 110, "priceCurrency": "EUR",
+            "availability": "https://schema.org/InStock", "itemCondition": "https://schema.org/UsedCondition"}}
+        page = '<h1>' + IDENTITY["name"] + '</h1><script type="application/ld+json">' + json.dumps(offer) + '</script>'
+        with self.http() as call:
+            self.assertEqual(call(upload, path="/api/valuation-requests", authorized=False)[0], 401)
+            self.assertEqual(call(upload, path="/api/valuation-requests", origin="https://foreign.invalid")[0], 403)
+            status, queued = call(upload, path="/api/valuation-requests")
+            self.assertEqual(status, 202)
+            self.assertEqual((queued["mode"], queued["status"], queued["recognition"]["hint"]), ("recognition", "pending", "CB"))
+            self.assertNotIn("search", queued)
+            self.assertEqual(queued["identity"], {"name": "CB", "description": ""})
+            self.assertIsNone(self.job(key)["draft"])
+            self.assertFalse(queue.process_async_search(lambda _: self.fail("Recognition action started manual lookup")))
+            with provider(IDENTITY) as calls, patch("ddgs.ddgs.DDGS.text", return_value=[{"href": url}]), \
+                 patch("auto_parts_market._fetch_page", return_value=(url, page)):
+                self.assertTrue(queue.process_recognition(recognition.recognise))
+            self.assertEqual(len(calls), 1)
+            sent = json.loads(calls[0][1].data)
+            self.assertIn("CB", sent["messages"][1]["content"][0]["text"])
+            job = self.job(key)
+            draft = job["draft"]
+            self.assertEqual(draft["description"], IDENTITY["description"])
+            self.assertEqual((draft["market"], draft["quick"]), (110, 88))
+            self.assertTrue(draft["preliminary"])
+            self.assertEqual(store.list_items(), [])
+            approval = {field: draft[field] for field in ("review_id", "name", "description", "market", "quick")}
+            approval["edit_revision"] = job["edit_revision"]
+            endpoint = "/api/valuation-requests/" + key + "/approve"
+            self.assertEqual(call(approval, path=endpoint)[0], 201)
+            self.assertEqual(call(approval, path=endpoint)[0], 200)
+            self.assertEqual(len(store.list_items()), 1)
+            self.assertEqual(store.list_items()[0]["description"], IDENTITY["description"])
+            self.assertEqual((store.list_items()[0]["market"], store.list_items()[0]["quick"]), (110, 88))
+
+    def test_explicit_search_needs_name_and_invalid_modes_do_no_photo_processing(self):
+        from auto_parts_server import price_results
+        data = {"request_id": str(uuid.uuid4()), "photo": self.photo, "photos": [self.photo], "hint": "CB"}
+        with self.http() as call, patch.object(queue, "preview", wraps=queue.preview) as preview, provider(IDENTITY) as calls:
+            for mode in (None, True, 1, [], {}, "", "manual", "Recognition"):
+                self.assertEqual(call(dict(data, mode=mode), path="/api/valuation-requests")[0], 400)
+            for hint in ("", "A", "CB"):
+                self.assertEqual(call(dict(data, mode="search", hint=hint), path="/api/valuation-requests")[0], 400)
+            self.assertEqual(call(dict(data, mode="recognition", hint="a" * 201), path="/api/valuation-requests")[0], 400)
+            preview.assert_not_called()
+            self.assertEqual(queue.list_requests(), [])
+            status, queued = call(dict(data, mode="search", hint="President Teddy II"), path="/api/valuation-requests")
+            self.assertEqual(status, 202)
+            self.assertEqual((queued["mode"], queued["status"], queued["search"]["state"]), ("search", "needs_review", "queued"))
+            self.assertNotIn("recognition", queued)
+            self.assertFalse(queue.process_recognition(recognition.recognise))
+            with patch("ddgs.ddgs.DDGS.text", return_value=[]):
+                self.assertTrue(queue.process_async_search(price_results))
+            job = self.job(data["request_id"])
+            self.assertIsNone(job["recognition"])
+            self.assertIsNone(job["draft"])
+            self.assertEqual(job["identity"]["description"], "")
+            self.assertEqual(job["search"]["state"], "needs_review")
+            self.assertEqual(calls, [])
+            # Short orientation hints are valid for recognition, not manual
+            # model searches. The account remains unconfigured in this test.
+            for hint in ("A", "A4", "CB", ""):
+                upload = dict(data, request_id=str(uuid.uuid4()), mode="recognition", hint=hint)
+                status, queued = call(upload, path="/api/valuation-requests")
+                self.assertEqual(status, 202)
+                self.assertEqual(queued["recognition"]["hint"], hint)
+                self.assertNotIn("search", queued)
+        self.assertEqual(store.list_items(), [])
+
+    def test_explicit_upload_retry_binds_mode_hint_and_survives_later_owner_edits(self):
+        data = {"request_id": str(uuid.uuid4()), "photo": self.photo, "photos": [self.photo],
+                "hint": "CB", "mode": "recognition"}
+        with self.http() as call:
+            status, first = call(data, path="/api/valuation-requests")
+            self.assertEqual(status, 202)
+            status, retry = call(dict(data, hint="  CB  "), path="/api/valuation-requests")
+            self.assertEqual(status, 202)
+            self.assertEqual(retry["recognition"]["job_id"], first["recognition"]["job_id"])
+            for update in ({"hint": "Kitas modelis"}, {"mode": "search", "hint": "President"}):
+                self.assertEqual(call(dict(data, **update), path="/api/valuation-requests")[0], 409)
+            legacy_retry = {key: value for key, value in data.items() if key != "mode"}
+            legacy_retry["hint"] = "CB racija"  # An omitted-mode search still requires three characters.
+            self.assertEqual(call(legacy_retry, path="/api/valuation-requests")[0], 409)
+            proposal = {"name": "Savininko patikslinta prekė", "description": "Tikras savininko pataisymas.",
+                        "market": None, "quick": None, "edit_revision": 0}
+            endpoint = "/api/valuation-requests/" + data["request_id"] + "/draft"
+            self.assertEqual(call(proposal, path=endpoint)[0], 200)
+            status, retried_after_save = call(data, path="/api/valuation-requests")
+            self.assertEqual(status, 202)
+            self.assertEqual(retried_after_save["draft"]["name"], proposal["name"])
+            self.assertNotIn("recognition", retried_after_save)
+            self.assertNotIn("search", retried_after_save)
+            self.assertEqual(retried_after_save["mode"], "recognition")
+        with store.connection() as conn:
+            self.assertEqual(conn.execute("SELECT upload_intent FROM auto_parts_valuation_queue WHERE id=%s",
+                                          (data["request_id"],)).fetchone()[0], {"mode": "recognition", "hint": "CB"})
+        self.assertEqual(len(queue.list_requests()), 1)
+        self.assertEqual(store.list_items(), [])
 
     def test_one_exact_local_offer_reaches_the_editable_draft_as_preliminary(self):
         self.connect()

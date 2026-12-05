@@ -34,11 +34,12 @@ FIXTURE = {"items": [
 
 MOCK = r"""<script>
 window.__requests=0;window.__unexpected=0;window.__errors=[];window.__writes=[];
-window.__failNext=false;window.__delayNext=false;window.__resolveInquiry=null;
+window.__failNext=false;window.__delayNext=false;window.__resolveInquiry=null;window.__inquiryUnauthorized=false;
 window.__empty=false;window.__itemsFailure=false;window.__pageReads=[];window.__detailReads=[];window.__heldPages=[];window.__heldDetails=[];window.__holdNextPage=false;window.__holdNextDetail=false;window.__pageFailureOnce=false;window.__badCursorOnce=false;window.__pageUnauthorized=false;window.__detailUnauthorized=false;window.__honorAbort=false;
 const fixtureVariant=new URLSearchParams(location.search).get('fixture')||'private';
 window.__itemsFailure=fixtureVariant==='catalog-failure';
 window.__stock=FIXTURE.items;
+if(fixtureVariant==='long-name')window.__stock[0].name='Testinė detalė '+'Ž'.repeat(200-'Testinė detalė '.length);
 if(fixtureVariant==='large')window.__stock=Array.from({length:500},(_,i)=>({id:(i+1).toString(16).padStart(8,'0')+'-0000-4000-8000-000000000000',name:i===499?'Retas testinis žibintas':'Testinė prekė '+String(i+1).padStart(3,'0'),description:'Tik sintetinė prekė '+(i+1),quick:500-i,status:'available',kind:i%5===0?'car':'part',photos:['/api/image/'+'a'.repeat(64),'/api/image/'+'b'.repeat(64)]}));
 window.__copyCalls=[];window.__shareCalls=[];window.__clipboardMode='success';window.__shareMode='success';window.__resolveCopy=null;window.__resolveShare=null;
 Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{window.__copyCalls.push(text);if(window.__clipboardMode==='failure')throw new DOMException('Fixture copy denied','NotAllowedError');if(window.__clipboardMode==='pending')await new Promise(resolve=>window.__resolveCopy=resolve)}}});
@@ -77,6 +78,7 @@ window.fetch=async (url,options={})=>{
   const data=JSON.parse(options.body);window.__writes.push(data);
   if(window.__failNext){window.__failNext=false;return response({error:'Testinis išsaugojimo sutrikimas. Bandykite dar kartą.'},503)}
   if(window.__delayNext){window.__delayNext=false;await new Promise(resolve=>window.__resolveInquiry=resolve)}
+  if(window.__inquiryUnauthorized)return window.__inquiryUnauthorized==='plain'?new Response('Session expired',{status:401,headers:{'Content-Type':'text/plain'}}):response({error:'Prisijunkite'},401);
   return response({ok:true,id:'44444444-4444-4444-8444-444444444444',reference:'AV-TEST-0001',mode:window.__config.mode,duplicate:false});
  }
  window.__unexpected++;throw Error('Unexpected request '+method+' '+url);
@@ -449,6 +451,79 @@ frame.addEventListener('load',async()=>{
 </script>"""
 
 
+LONG_ITEM_PARENT = r"""<!doctype html><meta charset="utf-8"><title>Complete linked product name</title>
+<style>body{margin:0}iframe{display:block;width:390px;height:1100px;border:0}</style>
+<div id="result">RUNNING</div><iframe id="site" src="/svetaine/dalys?fixture=long-name"></iframe>
+<script>
+const frame=document.getElementById('site'),result=document.getElementById('result');let started=false,checks=0,w,d;
+const $=id=>d.getElementById(id),wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+function check(ok,label){if(!ok)throw Error(label);checks++}
+async function until(fn,label){for(let i=0;i<100;i++){if(fn())return;await wait(30)}throw Error('Timeout: '+label+'; result='+$('formresult')?.textContent)}
+function input(id,value){$(id).value=value;$(id).dispatchEvent(new w.Event('input',{bubbles:true}))}
+frame.addEventListener('load',async()=>{
+ if(started)return;started=true;
+ try{
+  w=frame.contentWindow;d=w.document;await until(()=>$('cards').querySelectorAll('article').length===3&&!$('submitInquiry').matches(':disabled'),'ready');
+  const name=w.__stock[0].name;check(name.length===200,'Fixture uses maximum valid inventory name');$('cards').querySelector('[data-item-id="11111111-1111-4111-8111-111111111111"] .cardbody button').click();
+  check($('modalTitle').textContent===name,'Product detail preserves full inventory name');$('itemInquiry').click();
+  check($('vehicle').maxLength===200&&$('vehicle').value===name,'Linked inquiry accepts full 200-character product name');
+  input('customerName','Testinis ilgo pavadinimo klientas');input('customerPhone','+37060000002');input('place','Testinė vieta');$('consent').checked=true;
+  check($('inquiry').checkValidity(),'Full linked name does not prevent native form submission');
+  for(const width of [320,390]){frame.style.width=width+'px';await wait(30);check(d.documentElement.scrollWidth<=d.documentElement.clientWidth+2,'Long linked name fits '+width+' px')}
+  $('inquiry').requestSubmit();await until(()=>w.__writes.length===1&&$('formresult').textContent.includes('AV-TEST-0001'),'saved full product inquiry');
+  check(w.__writes[0].vehicle===name&&w.__writes[0].item_id==='11111111-1111-4111-8111-111111111111','Submitted inquiry preserves complete product name and exact inventory binding');
+  check($('customerName').value===''&&$('vehicle').value==='','Confirmed inquiry resets normally');
+  input('customerName','Testinis limitas');input('customerPhone','+37060000002');input('place','Testinė vieta');input('vehicle',name+'X');$('consent').checked=true;$('inquiry').dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));await wait(30);
+  check(w.__writes.length===1&&$('formresult').textContent.includes('iki 200 simbolių'),'Over-limit programmatic value is rejected before network submission');
+  check(w.__unexpected===0&&w.__errors.length===0,'Long product flow has no unexpected API or JavaScript errors');
+  result.textContent='PASS '+checks+' browser assertions';
+ }catch(error){result.textContent='FAIL '+checks+' '+error.message;console.error(error)}
+ finally{await fetch('/test-result',{method:'POST',body:result.textContent})}
+});
+</script>"""
+
+
+INQUIRY_AUTH_PARENT = r"""<!doctype html><meta charset="utf-8"><title>Private inquiry session expiry</title>
+<style>body{margin:0}iframe{display:block;width:390px;height:1100px;border:0}</style>
+<div id="result">RUNNING</div><iframe id="site" src="/svetaine"></iframe>
+<script>
+const frame=document.getElementById('site'),result=document.getElementById('result');let started=false,checks=0,w,d;
+const $=id=>d.getElementById(id),wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+function check(ok,label){if(!ok)throw Error(label);checks++}
+async function until(fn,label){for(let i=0;i<100;i++){if(fn())return;await wait(30)}throw Error('Timeout: '+label+'; form='+$('formresult')?.textContent+'; errors='+w.__errors?.join(';'))}
+function input(id,value){$(id).value=value;$(id).dispatchEvent(new w.Event('input',{bubbles:true}))}
+async function scenario(responseType){
+ await until(()=>$('cards').querySelectorAll('article').length===3&&!$('submitInquiry').matches(':disabled'),'private fixture ready');
+ d.querySelector('[data-view="parts"]').click();$('cards').querySelector('[data-item-id="11111111-1111-4111-8111-111111111111"] .cardbody button').click();$('itemInquiry').click();
+ input('customerName','Testinis sesijos klientas');input('customerPhone','+37060000002');input('place','Testinė vieta');input('notes','Išsaugoti šį neužbaigtą tekstą');$('consent').checked=true;
+ const bytes=Uint8Array.from(w.atob('iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAGUlEQVR4nGOMSilmIAUwkaR6VMOohiGlAQDX0gFREIN0cwAAAABJRU5ErkJggg=='),value=>value.charCodeAt(0)),transfer=new w.DataTransfer();transfer.items.add(new w.File([bytes],'synthetic-draft.png',{type:'image/png'}));$('inquiryPhotos').files=transfer.files;$('inquiryPhotos').dispatchEvent(new w.Event('change',{bubbles:true}));
+ await until(()=>$('inquiryPhotoList').children.length===1&&!$('submitInquiry').matches(':disabled'),'draft image');const draftImage=$('inquiryPhotoList').querySelector('img').src;
+ w.__inquiryUnauthorized=responseType;w.__delayNext=true;$('inquiry').requestSubmit();await until(()=>!!w.__resolveInquiry&&w.__writes.length===1,'held inquiry post');
+ check($('inquiryFields').disabled,'In-flight form remains locked');
+ d.querySelector('[data-view="parts"]').click();$('cards').querySelector('[data-item-id="11111111-1111-4111-8111-111111111111"] .cardbody button').click();$('modalBody').querySelector('.photo-open').click();
+ check($('modal').open&&$('lightbox').open&&!!$('featured').querySelector('img'),'Private catalogue, detail and original image are open before expiry');
+ w.__resolveInquiry();await until(()=>$('formresult').textContent.includes('Sesija baigėsi')&&!$('lightbox').open,'inquiry 401 revokes access');await wait(30);
+ check($('cards').querySelectorAll('article').length===0&&!$('featured').querySelector('img'),'POST 401 clears cached private stock and featured photographs');
+ check(!$('modalBody').querySelector('img')&&!$('lbImage').hasAttribute('src')&&$('modalTitle').textContent.includes('Prisijunkite'),'POST 401 clears detail and original image and explains sign-in');
+ check($('inquiryFields').disabled&&Array.from(d.querySelectorAll('[data-service]')).every(node=>node.disabled),'Expired inquiry access does not re-enable form or service controls');
+ check($('customerName').value==='Testinis sesijos klientas'&&$('customerPhone').value==='+37060000002'&&$('vehicle').value==='Dacia radijas'&&$('notes').value==='Išsaugoti šį neužbaigtą tekstą'&&$('consent').checked,'Unsent draft fields remain intact after authentication failure');
+ check($('inquiryPhotoList').children.length===1&&$('inquiryPhotoList').querySelector('img').src===draftImage,'Only the visitor selected draft attachment remains for recovery');
+ check($('formUnavailable').querySelector('a[href="/valdymas"]')&&$('status').textContent.includes('Sesija baigėsi'),'Expired private session has a direct owner sign-in route');
+ $('inquiry').dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));await wait(30);check(w.__writes.length===1,'Another submission is blocked until access is checked again');
+ check(w.__unexpected===0&&w.__errors.length===0,'No unexpected requests or JS errors for '+responseType+' 401');
+}
+frame.addEventListener('load',async()=>{
+ if(started)return;started=true;
+ try{
+  w=frame.contentWindow;d=w.document;await scenario('json');
+  const ready=new Promise(resolve=>frame.addEventListener('load',resolve,{once:true}));frame.src='/svetaine?case=plain-401';await ready;w=frame.contentWindow;d=w.document;await scenario('plain');
+  result.textContent='PASS '+checks+' browser assertions';
+ }catch(error){result.textContent='FAIL '+checks+' '+error.message;console.error(error)}
+ finally{await fetch('/test-result',{method:'POST',body:result.textContent})}
+});
+</script>"""
+
+
 @contextmanager
 def fixture_server(report=None, extra_pages=None):
     source = (ROOT / "auto_parts_preview.html").read_text(encoding="utf-8")
@@ -482,6 +557,10 @@ def fixture_server(report=None, extra_pages=None):
                 data, kind = CONFIGURED_PARENT.encode(), "text/html; charset=utf-8"
             elif self.path == "/test-item-links":
                 data, kind = ITEM_LINK_PARENT.encode(), "text/html; charset=utf-8"
+            elif self.path == "/test-inquiry-auth":
+                data, kind = INQUIRY_AUTH_PARENT.encode(), "text/html; charset=utf-8"
+            elif self.path == "/test-long-item":
+                data, kind = LONG_ITEM_PARENT.encode(), "text/html; charset=utf-8"
             elif self.path.startswith("/svetaine"):
                 data, kind = page, "text/html; charset=utf-8"
             elif self.path == "/autovalta-logo.png":
@@ -530,7 +609,7 @@ class WebsiteTests(unittest.TestCase):
                     path.write_text(script, encoding="utf-8")
                     run = subprocess.run([NODE, "--check", str(path)], capture_output=True, text=True, timeout=10)
                     self.assertEqual(run.returncode, 0, run.stderr)
-        for name, source in (("mock", MOCK), ("test", PARENT), ("contacts", CONFIGURED_PARENT), ("item-links", ITEM_LINK_PARENT)):
+        for name, source in (("mock", MOCK), ("test", PARENT), ("contacts", CONFIGURED_PARENT), ("item-links", ITEM_LINK_PARENT), ("inquiry-auth", INQUIRY_AUTH_PARENT), ("long-item", LONG_ITEM_PARENT)):
             with self.subTest(page=name), tempfile.TemporaryDirectory() as tmp:
                 path = pathlib.Path(tmp) / "fixture.js"
                 path.write_text(re.search(r"<script>(.*?)</script>", source, re.S).group(1), encoding="utf-8")
@@ -576,6 +655,14 @@ class WebsiteTests(unittest.TestCase):
     @unittest.skipUnless(CHROME, "Chromium unavailable")
     def test_product_links_and_sharing(self):
         self.run_browser("/test-item-links", 50)
+
+    @unittest.skipUnless(CHROME, "Chromium unavailable")
+    def test_inquiry_401_revokes_private_preview_access(self):
+        self.run_browser("/test-inquiry-auth", 20)
+
+    @unittest.skipUnless(CHROME, "Chromium unavailable")
+    def test_complete_linked_inventory_name_in_inquiry(self):
+        self.run_browser("/test-long-item", 10)
 
     @unittest.skipUnless(CHROME and os.getenv("AUTOVALTA_SCREENSHOT_DIR"), "Screenshots requested separately")
     def test_capture_fixture_screenshots(self):

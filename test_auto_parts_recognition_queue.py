@@ -199,6 +199,44 @@ class RecognitionPostgres(unittest.TestCase):
         self.assertIsNone(self.job(key)["search"])
         self.assertIsNotNone(queue.claim_recognition(key))
 
+    def test_explicit_mode_migration_preserves_legacy_retries_without_reinterpreting_them(self):
+        key=str(uuid.uuid4())
+        original=queue.enqueue_details(key,[self.photo],"Testinis senas OEM")
+        with store.connection() as conn:
+            conn.execute("ALTER TABLE auto_parts_valuation_queue DROP COLUMN upload_intent")
+        repeated=queue.enqueue_details(key,[self.photo],"Kitas pavadinimas")
+        self.assertEqual(repeated["search"]["search_id"],original["search"]["search_id"])
+        self.assertEqual(repeated["identity"],original["identity"])
+        with store.connection() as conn:
+            self.assertIsNone(conn.execute("SELECT upload_intent FROM auto_parts_valuation_queue WHERE id=%s",(key,)).fetchone()[0])
+        with self.assertRaises(store.InventoryConflict):
+            queue.enqueue_details(key,[self.photo],"Testinis senas OEM",mode="recognition")
+        self.assertIsNone(self.job(key)["recognition"])
+        self.assertEqual(self.job(key)["search"]["search_id"],original["search"]["search_id"])
+
+    def test_racing_explicit_actions_keep_one_immutable_upload_intent(self):
+        key=str(uuid.uuid4())
+        start=threading.Barrier(2)
+        def submit(mode):
+            start.wait(timeout=5)
+            try:
+                queue.enqueue_details(key,[self.photo],"Testinis OEM",mode=mode)
+                return mode
+            except store.InventoryConflict:
+                return None
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results=list(pool.map(submit,("recognition","search")))
+        self.assertEqual(sum(mode is not None for mode in results),1)
+        mode=next(mode for mode in results if mode is not None)
+        job=self.job(key)
+        self.assertEqual(job["recognition"] is not None,mode=="recognition")
+        self.assertEqual(job["search"] is not None,mode=="search")
+        with store.connection() as conn:
+            self.assertEqual(conn.execute("SELECT upload_intent FROM auto_parts_valuation_queue WHERE id=%s",(key,)).fetchone()[0],
+                             {"mode":mode,"hint":"Testinis OEM"})
+        self.assertEqual(len(queue.list_requests()),1)
+        self.assertEqual(store.list_items(),[])
+
     def test_legacy_dual_queue_prefers_manual_search(self):
         key=str(uuid.uuid4())
         initial=queue.enqueue_details(key,[self.photo],"Testinis OEM 456")

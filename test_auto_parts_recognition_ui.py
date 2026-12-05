@@ -45,6 +45,7 @@ const fixturePhoto=PHOTO_VALUE,fixturePng=PNG_VALUE,fixtureDraft=DRAFT_VALUE;
 window.__errors=[];window.__unexpected=[];window.__uploads=[];window.__queueWrites=[];
 window.__draftWrites=[];window.__approveWrites=[];window.__jobs=[];window.__items=[];
 window.__requestReads=0;window.__recognitionReads=0;window.__deferApprove=false;window.__resolveApprove=null;
+window.__session=true;window.__queueFailOnce=false;window.__holdQueue=false;window.__heldQueues=[];window.__holdQueueBody=false;window.__heldQueueBodies=[];window.__holdUpload=false;window.__heldUploads=[];window.__holdFocus=false;window.__heldFocus=[];window.__focusReads=[];window.__hideFocus=false;window.__honorAbort=false;
 window.__settings={name:'AUTOVALTA',phone:'+37060000001',email:'kontaktas@example.test',operator_name:'Testinis vykdytojas',territory:'Testinė teritorija',transport_details:'',purchase_budget_cents:100000,services:{buy:true,transport:false,parts:true},revision:1,public_launch:false};
 const clone=value=>JSON.parse(JSON.stringify(value));
 window.__setRunning=id=>{const job=window.__jobs.find(x=>x.id===id);job.recognition={state:'running',attempts:1}};
@@ -59,25 +60,42 @@ window.fetch=async (url,options={})=>{
  const method=options.method||'GET',path=new URL(url,location.origin),data=options.body?JSON.parse(options.body):null;
  const response=(value,status=200)=>new Response(JSON.stringify(value),{status,headers:{'Content-Type':'application/json'}});
  if(path.origin!==location.origin){window.__unexpected.push('External request '+url);throw Error('Fixture must not contact external services')}
- if(path.pathname==='/api/session'&&method==='GET')return response({admin:true});
+ if(path.pathname==='/api/session'&&method==='GET')return response({admin:window.__session});
+ if(path.pathname==='/api/logout'&&method==='POST'){window.__session=false;return response({ok:true})}
+ if(path.pathname==='/api/login'&&method==='POST'){window.__session=true;return response({ok:true})}
  if(path.pathname==='/api/items'&&method==='GET')return response({items:clone(window.__items)});
  if(path.pathname==='/api/recognition/config'&&method==='GET'){
   window.__recognitionReads++;
   return response({configured:recognitionVariant!=='unconfigured',managed_by_host:true,provider:'Cloudflare Workers AI',model:'synthetic-fixture',account_hint:'…TEST',verified_at:null,daily_attempt_limit:60,attempts_today:0,setup_url:'https://dash.cloudflare.com/',privacy_note:'Tik sintetinis testo konfigūracijos atsakymas.'});
  }
  if(path.pathname==='/api/settings'&&method==='GET')return response(window.__settings);
+ if(path.pathname==='/api/notifications/config'&&method==='GET')return response({public_key:'synthetic-fixture-key',active_devices:0,max_devices:5,pending:0,failed:0,last_sent_at:null});
  if(path.pathname==='/api/website/readiness'&&method==='GET')return response({ready:false,public_enabled:false,checks:[{key:'contacts',label:'Testinis privatus režimas',ready:false}]});
  if(path.pathname==='/api/inquiries'&&method==='GET')return response({inquiries:[],has_more:false,next_offset:null});
  if(path.pathname==='/api/upload'&&method==='POST'){
-  window.__uploads.push(data);return response({photo:fixturePhoto});
+  window.__uploads.push(data);
+  if(window.__holdUpload){window.__holdUpload=false;await new Promise((resolve,reject)=>{window.__heldUploads.push({resolve,signal:options.signal});if(window.__honorAbort)options.signal?.addEventListener('abort',()=>reject(new DOMException('Synthetic timeout','AbortError')),{once:true})})}
+  return response({photo:fixturePhoto});
  }
  if(path.pathname==='/api/valuation-requests'&&method==='POST'){
   window.__queueWrites.push(data);
-  const job={id:data.request_id,status:'pending',photo:data.photo,photos:data.photos,edit_revision:0,identity:null,draft:null,search:null,labels:null,recognition:{state:'pending',attempts:0},created_at:'2026-12-04T12:00:00+00:00'};
-  window.__jobs.unshift(job);return response({ok:true,id:job.id,status:job.status,recognition:job.recognition,edit_revision:job.edit_revision},201);
+  if(!['recognition','search'].includes(data.mode))return response({error:'Explicit upload mode required in fixture'},400);
+  let job=window.__jobs.find(item=>item.id===data.request_id),created=!job;
+  if(job&&(job.mode!==data.mode||job.hint!==data.hint||JSON.stringify(job.photos)!==JSON.stringify(data.photos)))return response({error:'Different immutable upload intent'},409);
+  if(!job){
+   const manual=data.mode==='search';if(manual&&data.hint.trim().length<3)return response({error:'Search name too short'},400);
+   job={id:data.request_id,mode:data.mode,hint:data.hint,status:manual?'needs_review':'pending',photo:data.photo,photos:data.photos,edit_revision:0,identity:data.hint?{name:data.hint,description:''}:null,draft:null,search:manual?{state:'queued',name:data.hint,search_id:crypto.randomUUID()}:null,labels:null,recognition:manual?null:{state:'pending',attempts:0,hint:data.hint},created_at:'2026-12-04T12:00:00+00:00'};window.__jobs.unshift(job);
+  }
+  const result={ok:true,id:job.id,mode:job.mode,status:job.status,recognition:job.recognition,identity:job.identity,search:job.search,edit_revision:job.edit_revision};
+  if(window.__holdQueue){window.__holdQueue=false;await new Promise((resolve,reject)=>{window.__heldQueues.push({resolve,signal:options.signal});if(window.__honorAbort)options.signal?.addEventListener('abort',()=>reject(new DOMException('Synthetic timeout','AbortError')),{once:true})})}
+  if(window.__queueFailOnce){window.__queueFailOnce=false;return response({error:'Testinis prarastas atsakymas. Pakartokite veiksmą.'},503)}
+  if(window.__holdQueueBody){window.__holdQueueBody=false;const reply=response(result,created?201:200);reply.json=async()=>{await new Promise(resolve=>window.__heldQueueBodies.push({resolve,signal:options.signal}));return clone(result)};return reply}
+  return response(result,created?201:200);
  }
  if(path.pathname==='/api/valuation-requests'&&method==='GET'){
-  window.__requestReads++;return response({requests:clone(window.__jobs)});
+  window.__requestReads++;const focus=path.searchParams.get('focus');let jobs=clone(window.__jobs);
+  if(focus){window.__focusReads.push(focus);if(window.__hideFocus)jobs=jobs.filter(job=>job.id!==focus);if(window.__holdFocus){window.__holdFocus=false;await new Promise((resolve,reject)=>{window.__heldFocus.push({resolve,signal:options.signal});if(window.__honorAbort)options.signal?.addEventListener('abort',()=>reject(new DOMException('Synthetic timeout','AbortError')),{once:true})})}}
+  return response({requests:jobs});
  }
  const search=path.pathname.match(/^\/api\/valuation-requests\/([a-f0-9-]{36})\/search$/);
  if(search&&method==='POST'){
@@ -154,7 +172,7 @@ frame.addEventListener('load',async()=>{
   const id=w.__queueWrites[0].request_id;
   check(w.__uploads.length===1&&w.__uploads[0].mime==='image/png'&&w.__uploads[0].data.length>0,'Real File is sent to the upload API');
   check(w.__queueWrites[0].photo==='/api/image/'+'d'.repeat(64)&&w.__queueWrites[0].photos.length===1,'Saved image path is queued for recognition');
-  check(w.__queueWrites[0].hint===''&&/^[a-f0-9-]{36}$/.test(id),'Photo-only queue uses a stable request UUID');
+  check(w.__queueWrites[0].hint===''&&w.__queueWrites[0].mode==='recognition'&&/^[a-f0-9-]{36}$/.test(id),'Photo-only queue explicitly recognizes with a stable request UUID');
   check($('sharedPreview').getAttribute('src')===w.__queueWrites[0].photo&&!$('sharedPreview').hidden,'Uploaded photo remains visible');
   check($('sharedMarket').value===''&&$('sharedQuick').value==='','Pending recognition does not invent zero prices');
   check($('sharedMarket').placeholder&&$('sharedQuick').placeholder,'Unknown prices have readable placeholders');
@@ -200,7 +218,7 @@ frame.addEventListener('load',async()=>{
   check(approved.id===id&&approved.edit_revision===3&&approved.review_id===w.__jobs.find(x=>x.id===id).draft.review_id,'Approval binds the newly saved review and revision');
   check(approved.name===saved.name&&approved.description===saved.description&&approved.market===45.5&&approved.quick===30.75,'Approval contains the exact owner-edited proposal');
   check(approved.kind==='part'&&!Object.hasOwn(approved,'purchase_cost'),'Unknown acquisition cost stays unknown');
-  check(['sharedCommit','sharedName','sharedDescription','sharedMarket','sharedQuick','sharedPhoto'].every(id=>$(id).matches(':disabled')),'Approval locks all editable proposal fields');
+  check(['sharedCommit','sharedName','sharedDescription','sharedMarket','sharedQuick','sharedPhoto','sharedHint','sharedUpload','sharedUploadSearch'].every(id=>$(id).matches(':disabled')),'Approval locks all editable proposal fields and both upload actions');
   $('sharedCommit').click();await wait(40);
   check(w.__approveWrites.length===1&&w.__draftWrites.length===2,'A repeated approval tap cannot submit twice');
   check(w.__items.length===0,'No optimistic stock before server confirmation');
@@ -306,6 +324,93 @@ frame.addEventListener('load',async()=>{
 </script>""".replace("FIXTURE_PNG", json.dumps(PNG))
 
 
+UPLOAD_PARENT = r"""<!doctype html><meta charset="utf-8"><title>Explicit owner upload actions</title>
+<style>body{margin:0}iframe{display:block;width:390px;height:1200px;border:0}</style>
+<div id="result">RUNNING</div><iframe id="workspace" src="/valdymas"></iframe>
+<script>
+const frame=document.getElementById('workspace'),result=document.getElementById('result');let started=false,checks=0,w,d,sequence=0;
+const $=id=>d.getElementById(id),wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+const controls=['sharedPhoto','sharedHint','sharedUpload','sharedUploadSearch'];
+function check(ok,label){if(!ok)throw Error(label);checks++}
+async function until(fn,label){for(let i=0;i<180;i++){if(fn())return;await wait(30)}throw Error('Timeout: '+label+'; status='+$('sharedUploadStatus')?.textContent+'; errors='+w.__errors?.join(';'))}
+function field(value){$('sharedHint').value=value;$('sharedHint').dispatchEvent(new w.Event('input',{bubbles:true}))}
+function photo(){const bytes=Uint8Array.from(w.atob(FIXTURE_PNG),value=>value.charCodeAt(0)),transfer=new w.DataTransfer();transfer.items.add(new w.File([bytes],'synthetic-mode-'+(++sequence)+'.png',{type:'image/png'}));$('sharedPhoto').files=transfer.files;$('sharedPhoto').dispatchEvent(new w.Event('change',{bubbles:true}))}
+async function idle(label){await until(()=>controls.every(id=>!$(id).disabled),label)}
+async function poll(){const reads=w.__requestReads;$('sharedRequestsRefresh').click();await until(()=>w.__requestReads>reads,'poll');await wait(40)}
+async function fresh(){const ready=new Promise(resolve=>frame.addEventListener('load',resolve,{once:true}));frame.src='/valdymas?case='+Date.now();await ready;w=frame.contentWindow;d=w.document;await until(()=>$('sharedAdmin')&&!$('sharedAdmin').hidden&&w.__recognitionReads>0,'fresh owner')}
+function clean(label){check(w.__unexpected.length===0&&w.__errors.length===0,label+': '+w.__unexpected.join(';')+' '+w.__errors.join(';'))}
+function fastTimeouts(){const timer=w.setTimeout;w.setTimeout=(fn,ms,...args)=>timer(fn,(ms===20000||ms===90000)?50:ms,...args);return()=>{w.setTimeout=timer}}
+frame.addEventListener('load',async()=>{
+ if(started)return;started=true;
+ try{
+  w=frame.contentWindow;d=w.document;await until(()=>$('sharedAdmin')&&!$('sharedAdmin').hidden&&w.__recognitionReads>0,'owner ready');
+  check(!!$('sharedUploadSearch')&&$('uploadActionNote').textContent.includes('OEM'),'Separate photo recognition and explicit manual-search actions are explained');
+  photo();field('CB');$('sharedUpload').click();await until(()=>w.__queueWrites.length===1&&!$('sharedValuation').hidden,'recognition with hint');await idle('recognized queue unlocked');
+  const first=w.__queueWrites[0],job=w.__jobs.find(item=>item.id===first.request_id);
+  check(first.mode==='recognition'&&first.hint==='CB'&&job.recognition.state==='pending'&&!job.search,'Primary with a short known hint still queues recognition');
+  check($('sharedName').value==='CB'&&$('sharedMarket').value===''&&$('sharedQuick').value==='','Optional hint preserves unknown prices until recognition completes');
+  w.__setReady(first.request_id);await poll();await until(()=>$('sharedDescription').value.includes('Izoliuoto')&&Number($('sharedMarket').value)===40,'description and both prices');
+  check(Number($('sharedQuick').value)===32&&!$('sharedCommit').disabled&&w.__approveWrites.length===0,'Recognized hint produces reviewable description and prices without automatic approval');
+  photo();field('');$('sharedUploadSearch').click();await wait(30);check(w.__queueWrites.length===1&&w.__uploads.length===1&&$('sharedUploadStatus').textContent.includes('bent 3'),'Manual search requires a useful name before any photo upload');
+  field('CB');$('sharedUploadSearch').click();await wait(30);check(w.__queueWrites.length===1,'Two-character hint is recognition-only, not an accepted manual search');
+  field('Sepura SRG3900');$('sharedUploadSearch').click();await until(()=>w.__queueWrites.length===2&&!$('sharedValuation').hidden,'manual search');await idle('manual search unlocked');
+  const manual=w.__jobs.find(item=>item.id===w.__queueWrites[1].request_id);
+  check(w.__queueWrites[1].mode==='search'&&manual.search.state==='queued'&&!manual.recognition&&manual.identity.name==='Sepura SRG3900','Secondary action queues only the explicit model search');
+  check($('sharedMarket').value===''&&$('sharedQuick').value===''&&$('sharedCommit').disabled,'Unreviewed manual search never invents prices or stock approval');
+  for(const width of [320,390]){frame.style.width=width+'px';await wait(30);check(d.documentElement.scrollWidth<=d.documentElement.clientWidth+2,'Both owner upload choices fit '+width+'px')}
+
+  photo();field('CB');w.__queueFailOnce=true;$('sharedUpload').click();await until(()=>w.__queueWrites.length===3&&$('sharedUploadStatus').textContent.includes('prarastas'),'lost queue response');await idle('lost response unlock');
+  const lost=JSON.parse(JSON.stringify(w.__queueWrites[2])),uploads=w.__uploads.length,jobs=w.__jobs.length;$('sharedUpload').click();await until(()=>w.__queueWrites.length===4&&!$('sharedValuation').hidden,'exact retry');await idle('retry unlocked');
+  check(JSON.stringify(w.__queueWrites[3])===JSON.stringify(lost),'Uncertain queue retry keeps exact mode, hint, UUID and photo paths');
+  check(w.__uploads.length===uploads&&w.__jobs.length===jobs,'Exact retry neither uploads photos again nor duplicates queued work');
+  photo();field('CB');w.__queueFailOnce=true;$('sharedUpload').click();await until(()=>w.__queueWrites.length===5&&$('sharedUploadStatus').textContent.includes('prarastas'),'second uncertain queue');await idle('second lost unlock');
+  const beforeChanged=w.__queueWrites.length,focusBefore=w.__focusReads.length,oldId=w.__queueWrites.at(-1).request_id;field('Bosch naujas modelis');$('sharedUploadSearch').click();
+  await until(()=>w.__focusReads.length>=focusBefore+1&&$('sharedName').value==='CB'&&$('sharedPhoto').files.length===0,'changed intent recovery');await idle('recovery unlocked');
+  check(w.__queueWrites.length===beforeChanged&&w.__focusReads.at(-1)===oldId,'Changing mode or hint after uncertain response only looks up the original request');
+  check($('sharedName').value==='CB'&&w.__jobs.find(item=>item.id===oldId).mode==='recognition','Recovery never reinterprets the original recognition as a new manual search');
+  photo();field('CB');w.__queueFailOnce=true;$('sharedUpload').click();await until(()=>w.__queueWrites.length===6&&$('sharedUploadStatus').textContent.includes('prarastas'),'missing recovery fixture');await idle('missing recovery unlock');
+  const missingId=w.__queueWrites.at(-1).request_id;w.__hideFocus=true;field('Kitas OEM');$('sharedUploadSearch').click();await until(()=>$('sharedUploadStatus').textContent.includes('Atkurtas jo pavadinimas'),'not-yet-visible original');await idle('missing focus unlocked');
+  check($('sharedHint').value==='CB'&&w.__queueWrites.length===6,'Missing focus result restores original hint and creates no new request');
+  w.__hideFocus=false;$('sharedUpload').click();await until(()=>w.__queueWrites.length===7&&!$('sharedValuation').hidden,'retry original after missing focus');await idle('original retry unlock');
+  check(w.__queueWrites.at(-1).request_id===missingId&&w.__queueWrites.at(-1).mode==='recognition','Original retry after missing focus still uses the immutable UUID and action');clean('Explicit modes and idempotent retries');
+
+  await fresh();let restore=fastTimeouts();w.__honorAbort=true;w.__holdUpload=true;photo();field('CB');$('sharedUpload').click();await until(()=>w.__heldUploads.length===1,'held image request');await idle('image timeout unlock');
+  check(w.__heldUploads[0].signal.aborted&&w.__queueWrites.length===0,'Image timeout aborts transport before creating queued work');
+  check($('sharedPhoto').files.length===1&&$('sharedHint').value==='CB'&&$('sharedUploadStatus').textContent.length>20,'Image timeout preserves selected file and hint with a retry message');restore();w.__honorAbort=false;
+  $('sharedUpload').click();await until(()=>w.__queueWrites.length===1&&!$('sharedValuation').hidden,'image retry');await idle('image retry unlock');check(w.__jobs.length===1&&w.__uploads.length===2,'Retry after image timeout queues one request');clean('Image timeout');
+
+  await fresh();restore=fastTimeouts();w.__honorAbort=true;w.__holdQueue=true;photo();field('CB');$('sharedUpload').click();await until(()=>w.__heldQueues.length===1,'held queue request');await idle('queue timeout unlock');
+  const timed=w.__queueWrites[0],timedUploads=w.__uploads.length;
+  check(w.__heldQueues[0].signal.aborted&&controls.every(id=>!$(id).disabled),'Queue timeout aborts and releases every upload control');
+  restore();w.__honorAbort=false;$('sharedUpload').click();await until(()=>w.__queueWrites.length===2&&!$('sharedValuation').hidden,'queue timeout exact retry');await idle('queue retry unlocked');
+  check(w.__queueWrites[1].request_id===timed.request_id&&JSON.stringify(w.__queueWrites[1])===JSON.stringify(timed)&&w.__jobs.length===1&&w.__uploads.length===timedUploads,'Queue timeout retry preserves UUID, mode, hint and uploaded photos without duplicate work');clean('Queue timeout');
+
+  await fresh();restore=fastTimeouts();w.__holdQueueBody=true;photo();field('CB');$('sharedUpload').click();await until(()=>w.__heldQueueBodies.length===1,'response headers without JSON body');await idle('body timeout unlock');
+  const bodyAttempt=w.__queueWrites[0],lateBody=w.__heldQueueBodies[0];check(lateBody.signal.aborted&&$('sharedUploadStatus').textContent.includes('Ryšys užtruko'),'Timeout also covers an unfinished JSON response body');restore();$('sharedUpload').click();await until(()=>w.__queueWrites.length===2&&!$('sharedValuation').hidden,'body timeout retry');await idle('body retry unlocked');
+  check(w.__queueWrites[1].request_id===bodyAttempt.request_id&&w.__jobs.length===1&&w.__uploads.length===1,'Lost JSON body retains exact idempotent queue retry');lateBody.resolve();await wait(60);check(controls.every(id=>!$(id).disabled)&&$('sharedName').value==='CB','Late JSON from timed-out request cannot overwrite or relock the recovered draft');clean('JSON body timeout');
+
+  await fresh();photo();field('CB');w.__queueFailOnce=true;$('sharedUpload').click();await until(()=>w.__queueWrites.length===1&&$('sharedUploadStatus').textContent.includes('prarastas'),'focus timeout setup');await idle('focus setup unlocked');
+  restore=fastTimeouts();w.__honorAbort=true;w.__holdFocus=true;field('Pakeistas modelis');$('sharedUploadSearch').click();await until(()=>w.__heldFocus.length===1,'held focus request');await idle('focus timeout unlocked');
+  check(w.__heldFocus[0].signal.aborted&&w.__queueWrites.length===1&&$('sharedUploadStatus').textContent.includes('Naujas įkėlimas nepradėtas'),'Recovery timeout unlocks controls and does not queue a different intent');restore();w.__honorAbort=false;$('sharedUploadSearch').click();await until(()=>$('sharedName').value==='CB'&&$('sharedPhoto').files.length===0,'focus recovery retry');await idle('focus retry unlock');check(w.__queueWrites.length===1,'Recovery retry remains read-only');clean('Focus timeout');
+
+  await fresh();photo();field('CB');w.__holdQueue=true;$('sharedUpload').click();await until(()=>w.__heldQueues.length===1,'old session queue');const older=w.__heldQueues[0];
+  check(controls.every(id=>$(id).disabled),'Pending upload locks photo, hint and both action buttons');$('sharedUpload').click();$('sharedUploadSearch').click();check(w.__queueWrites.length===1,'Repeated primary or secondary taps cannot duplicate pending work');
+  d.querySelector('[data-admin-page="settings"]').click();$('sharedLogout').click();await until(()=>$('sharedAdmin').hidden,'logout during queue');check(older.signal.aborted&&$('sharedPreview').hidden&&!$('sharedPreview').hasAttribute('src'),'Logout aborts transport and clears uploaded preview');
+  $('sharedPassword').value='synthetic-fixture-login';$('sharedLogin').requestSubmit();await until(()=>!$('sharedAdmin').hidden,'new login');photo();field('Naujas testinis modelis');w.__holdQueue=true;$('sharedUpload').click();await until(()=>w.__heldQueues.length===2,'new session queue');
+  older.resolve();await wait(60);check(controls.every(id=>$(id).disabled)&&$('sharedHint').value==='Naujas testinis modelis','Old delayed response and finally cannot enable controls or replace a new session attempt');
+  w.__heldQueues[1].resolve();await idle('new session own completion');check($('sharedName').value==='Naujas testinis modelis'&&w.__queueWrites.length===2&&w.__jobs.length===2,'Only the new operation unlocks and opens its own draft');
+  check(w.__approveWrites.length===0&&w.__items.length===0,'Upload action tests never approve inventory');clean('Session generation and busy token');
+
+  await fresh();const decode=w.createImageBitmap.bind(w);w.__resolveDecode=null;w.createImageBitmap=async(...args)=>{const bitmap=await decode(...args);await new Promise(resolve=>w.__resolveDecode=resolve);return bitmap};photo();field('CB');$('sharedUpload').click();await until(()=>!!w.__resolveDecode,'slow non-abortable image decode');
+  d.querySelector('[data-admin-page="settings"]').click();$('sharedLogout').click();await until(()=>$('sharedAdmin').hidden,'logout during decode');w.createImageBitmap=decode;$('sharedPassword').value='synthetic-fixture-login';$('sharedLogin').requestSubmit();await until(()=>!$('sharedAdmin').hidden,'new login after decode');photo();field('Naujas po dekodavimo');w.__holdQueue=true;$('sharedUpload').click();await until(()=>w.__heldQueues.length===1,'new operation while old decoder waits');
+  w.__resolveDecode();await wait(70);check(controls.every(id=>$(id).disabled)&&$('sharedHint').value==='Naujas po dekodavimo','Late decoder finally cannot unlock a later upload operation');check(w.__uploads.length===1&&w.__queueWrites.length===1,'Old decoded photo cannot upload or queue after logout');w.__heldQueues[0].resolve();await idle('new decoder-session completion');check($('sharedName').value==='Naujas po dekodavimo','Only the current decoded file becomes the visible draft');clean('Late decoder finally');
+  result.textContent='PASS '+checks+' upload browser assertions';
+ }catch(error){result.textContent='FAIL '+checks+' '+error.message;console.error(error)}
+ finally{await fetch('/test-result',{method:'POST',body:result.textContent})}
+});
+</script>""".replace("FIXTURE_PNG", json.dumps(PNG))
+
+
 @contextmanager
 def browser_profile():
     """Chrome helpers can finish writing after the main process exits."""
@@ -356,6 +461,8 @@ def fixture_server(report=None):
         def do_GET(self):
             if self.path == "/test-recognition":
                 content, kind = PARENT.encode(), "text/html; charset=utf-8"
+            elif self.path == "/test-upload-actions":
+                content, kind = UPLOAD_PARENT.encode(), "text/html; charset=utf-8"
             elif self.path.startswith("/valdymas"):
                 content, kind = page, "text/html; charset=utf-8"
             elif self.path == "/autovalta-logo.png":
@@ -365,6 +472,8 @@ def fixture_server(report=None):
                 kind, content = logo_response(self.path.partition('?')[2])
             elif self.path == PHOTO:
                 content, kind = photo, "image/png"
+            elif self.path in ("/auto_parts_notifications.js", "/auto_parts_notifications_sw.js"):
+                content, kind = (ROOT / self.path[1:]).read_bytes(), "application/javascript; charset=utf-8"
             else:
                 self.send_error(404)
                 return
@@ -415,15 +524,14 @@ class RecognitionUITests(unittest.TestCase):
     @unittest.skipUnless(NODE, "Node unavailable")
     def test_recognition_fixture_syntax(self):
         with tempfile.TemporaryDirectory() as temp:
-            for name, source in (("mock", MOCK), ("parent", PARENT)):
+            for name, source in (("mock", MOCK), ("parent", PARENT), ("upload", UPLOAD_PARENT)):
                 with self.subTest(script=name):
                     path = pathlib.Path(temp) / (name + ".js")
                     path.write_text(re.search(r"<script>(.*?)</script>", source, re.S).group(1), encoding="utf-8")
                     run = subprocess.run([NODE, "--check", str(path)], capture_output=True, text=True, timeout=10)
                     self.assertEqual(run.returncode, 0, run.stderr)
 
-    @unittest.skipUnless(CHROME, "Chromium unavailable")
-    def test_photo_recognition_edit_and_explicit_approval_in_browser(self):
+    def run_browser(self, path, label, minimum):
         # Real FileReader/image decoder operations run on browser I/O threads.
         # Virtual time can exhaust a JS polling deadline before they finish.
         # Use a real-time completion signal from the isolated parent page.
@@ -432,7 +540,7 @@ class RecognitionUITests(unittest.TestCase):
             browser = subprocess.Popen([
                 CHROME, "--headless=new", "--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu",
                 "--no-first-run", "--disable-background-networking", f"--user-data-dir={profile}",
-                "--window-size=1600,1300", base + "/test-recognition",
+                "--window-size=1600,1300", base + path,
             ], stdout=logs, stderr=logs)
             try:
                 finished = report["event"].wait(45)
@@ -446,9 +554,17 @@ class RecognitionUITests(unittest.TestCase):
             logs.seek(0)
             self.assertTrue(finished, logs.read()[-4000:].decode("utf-8", "replace"))
             result = report["result"]
-            self.assertRegex(result, r"^PASS \d+ recognition browser assertions$", result)
-            self.assertGreaterEqual(int(result.split()[1]), 58)
+            self.assertRegex(result, r"^PASS \d+ " + label + r" browser assertions$", result)
+            self.assertGreaterEqual(int(result.split()[1]), minimum)
             print(result, flush=True)
+
+    @unittest.skipUnless(CHROME, "Chromium unavailable")
+    def test_photo_recognition_edit_and_explicit_approval_in_browser(self):
+        self.run_browser("/test-recognition", "recognition", 58)
+
+    @unittest.skipUnless(CHROME, "Chromium unavailable")
+    def test_explicit_upload_modes_retries_and_session_races_in_browser(self):
+        self.run_browser("/test-upload-actions", "upload", 30)
 
     @unittest.skipUnless(CHROME and os.getenv("AUTOVALTA_SCREENSHOT_DIR"), "Screenshots requested separately")
     def test_capture_ready_recognition_mobile(self):

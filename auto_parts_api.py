@@ -279,8 +279,10 @@ def handle(h):
             elif path=="/api/valuation-requests":
                 import auto_parts_valuation_queue as queue
                 data=body(h)
+                if "mode" in data and data["mode"] not in ("recognition","search"):
+                    raise ValueError("Invalid upload mode")
                 photos=photo_paths(data)
-                result=queue.enqueue_details(data["request_id"],photos,data.get("hint",""))
+                result=queue.enqueue_details(data["request_id"],photos,data.get("hint",""),mode=data.get("mode"))
                 if (result.get("search",{}).get("state") in ("queued","evaluating")
                         or result.get("recognition",{}).get("state") in ("pending","running")):
                     h.wake_search_worker()
@@ -391,7 +393,7 @@ def handle(h):
                     reply(h,200,{"revision":new_revision,"publication":"not_connected","closure_intents":"recorded_atomically"})
             else: reply(h,404,{"error":"Not found"})
         else: reply(h,405,{"error":"Method not allowed"})
-    except store.InventoryConflict: reply(h,409,{"error":"Ši detalės pateiktis jau išsaugota kitais duomenimis. Patikrinkite sandėlį."})
+    except store.InventoryConflict: reply(h,409,{"error":"Šis įkėlimas jau išsaugotas kitu veiksmu, pavadinimu arba nuotraukomis. Atverkite išsaugotą juodraštį." if path=="/api/valuation-requests" else "Ši detalės pateiktis jau išsaugota kitais duomenimis. Patikrinkite sandėlį."})
     except (ValueError,TypeError,KeyError): reply(h,400,{"error":"Invalid request"})
     except Exception as exc:
         # Do not log request data, credentials, secrets or exception messages.
