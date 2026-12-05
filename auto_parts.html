@@ -511,7 +511,12 @@ el('sharedUpload').onclick=async()=>{
   }catch(e){if(g===uploadGeneration)el('sharedUploadStatus').textContent=e.message}
   finally{b.disabled=false}
 };
-el('sharedName').oninput=()=>{editProposal()};
+el('sharedName').oninput=()=>{
+  // A different identity cannot inherit a previous item's quote.
+  clearQuote();proposalReviewId=null;el('sharedMarket').value='';el('sharedQuick').value='';quickAuto=true;
+  showProposalSources([]);el('sharedRecognitionNote').textContent='Pavadinimas pakeistas. Ankstesnė kaina nepatvirtinta; patikrinkite kainas iš naujo.';
+  editProposal();
+};
 el('sharedDescription').oninput=editProposal;
 el('sharedMarket').oninput=()=>{if(quickAuto){const value=priceInput(el('sharedMarket').value);el('sharedQuick').value=Number.isFinite(value)?(Math.round(value*100*.8)/100).toFixed(2):''}editProposal()};
 el('sharedQuick').oninput=()=>{quickAuto=false;editProposal()};
@@ -571,8 +576,13 @@ function showComparableEvidence(name,initial,current,note='',restoreConfirmed=fa
   evidence.replaceChildren(summary,rows);
   const refreshQuote=()=>{
     if(!current())return;
+    const previousQuote=sharedQuote;
     sharedQuote=calculateQuote(name,[...selected.values()]);
     if(sharedQuote){el('sharedMarket').value=String(sharedQuote.market);el('sharedQuick').value=String(sharedQuote.quick);proposalDirty=true;quickAuto=false;}
+    else if(previousQuote){
+      // A quote is no longer supported when a confirmed comparable is withdrawn.
+      el('sharedMarket').value='';el('sharedQuick').value='';proposalReviewId=null;proposalDirty=true;quickAuto=true;
+    }
     updateApprovalState();
     summary.textContent=sharedQuote?'Orientacinė rinkos kaina: '+euro(sharedQuote.market)+' · Greito pardavimo: '+euro(sharedQuote.quick)+' (80 % rinkos kainos; pagal patikrintus pasiūlymus).':(note?note+' ':'')+'Atverkite ir patvirtinkite bent du skirtingus aktyvius Lietuvos rinkos skelbimus, atitinkančius detalę ir kainą.';
   };
@@ -678,6 +688,9 @@ el('sharedRecognize').onclick=async()=>{
     const result=await api('valuation-requests/'+id+'/recognize',{edit_revision:draftRevision});
     if(!admin||generation!==sessionGeneration||id!==submissionId)return;
     draftRevision=result.edit_revision??draftRevision;clearQuote();proposalReviewId=null;proposalDirty=false;
+    el('sharedMarket').value='';el('sharedQuick').value='';quickAuto=true;showProposalSources([]);
+    el('sharedRecognitionNote').textContent='Pakartotinis atpažinimas pradėtas. Ankstesnė kaina nepatvirtinta.';
+    updateApprovalState();
     waitingPhotoDraft={id,g:searchGeneration,name:el('sharedName').value,description:el('sharedDescription').value};
     el('sharedUploadStatus').textContent='Atpažinimas užregistruotas. Rezultatas čia pasirodys automatiškai.';
     pendingRequestIds.add(id);
