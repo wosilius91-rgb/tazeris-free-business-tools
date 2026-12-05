@@ -185,7 +185,7 @@ function showProposalSources(sources){
   const details=document.createElement('details'),summary=document.createElement('summary');summary.textContent='Kainų šaltiniai ('+valid.length+')';details.append(summary);
   for(const source of valid){
     const p=document.createElement('p'),a=document.createElement('a');a.href=source.url;a.target='_blank';a.rel='noopener noreferrer';
-    a.textContent=euro(source.price)+' · '+(source.title||safeSourceUrl(source.url).hostname);p.append(a);
+    a.textContent=euro(source.price)+' · '+(source.title||safeSourceUrl(source.url).hostname)+(source.admin_confirmed===true?' (patikrinta administratoriaus)':'');p.append(a);
     if(source.original_currency&&source.original_currency!=='EUR'&&/^[A-Z]{3}$/.test(source.original_currency)&&Number.isFinite(source.original_price)&&source.original_price>0){
       const note=document.createElement('small');note.textContent='Originalo kaina: '+source.original_price.toLocaleString('lt-LT',{maximumFractionDigits:2})+' '+source.original_currency+
         (/^\d{4}-\d{2}-\d{2}$/.test(source.exchange_rate_date||'')?' · ECB kursas '+source.exchange_rate_date:'');p.append(document.createElement('br'),note);
@@ -645,7 +645,12 @@ async function saveProposal(){
   const values=readProposal(),id=submissionId,session=sessionGeneration;
   if(!id)throw Error('Pirmiausia įkelkite prekės nuotrauką.');
   const cost=approvalCostFields(el('sharedKind').value,el('sharedPurchaseCost').value,el('sharedPurchasedOn').value);
-  const saved=await api('valuation-requests/'+id+'/draft',{...values,...cost,edit_revision:draftRevision});
+  // Keep the actual owner-confirmed comparable evidence with the private draft.
+  // Manual price overrides remain possible, but are not attributed to this quote.
+  const quote=sharedQuote;
+  const evidence=quote&&quote.name===values.name&&quote.market===values.market&&quote.quick===values.quick
+    ?{sources:quote.sources.map(s=>({url:s.url,price:s.price,title:String(s.title||'').slice(0,300),admin_confirmed:true,currency:'EUR'}))}:{};
+  const saved=await api('valuation-requests/'+id+'/draft',{...values,...cost,...evidence,edit_revision:draftRevision});
   if(!admin||session!==sessionGeneration||id!==submissionId)throw Error('Prisijungimo būsena pasikeitė.');
   draftRevision=saved.edit_revision;proposalReviewId=saved.review_id||saved.draft?.review_id;proposalDirty=false;proposalConflict=false;
   activeSearch=null;waitingPhotoDraft=null;el('sharedConflict').hidden=true;el('sharedConflict').replaceChildren();showProposalSources(saved.draft?.sources);return saved;

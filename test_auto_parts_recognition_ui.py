@@ -102,15 +102,15 @@ window.fetch=async (url,options={})=>{
   if(!job)return response({error:'Testinis juodraštis nerastas'},404);
   if(change[2]==='draft'){
    window.__draftWrites.push({id:job.id,...data});
-   const required=['name','description','market','quick','edit_revision'],optional=['kind','purchase_cost','purchased_on'];
+   const required=['name','description','market','quick','edit_revision'],optional=['kind','purchase_cost','purchased_on','sources'];
    if(required.some(key=>!Object.hasOwn(data,key))||Object.keys(data).some(key=>!required.includes(key)&&!optional.includes(key)))return response({error:'Netikslūs juodraščio laukai'},400);
    const hasCost=Object.hasOwn(data,'purchase_cost'),hasDate=Object.hasOwn(data,'purchased_on');
    if((Object.hasOwn(data,'kind')&&!['car','part'].includes(data.kind))||hasCost!==hasDate)return response({error:'Netikslūs savikainos laukai'},400);
    if(data.edit_revision!==job.edit_revision)return response({error:'Pasenusi testinio juodraščio versija'},409);
    job.edit_revision++;job.status='ready';job.recognition=null;
-   const sources=job.draft?.name===data.name?clone(job.draft.sources||[]):[];
+   const sources=Array.isArray(data.sources)?clone(data.sources):(job.draft?.name===data.name?clone(job.draft.sources||[]):[]);
    job.draft={...clone(job.draft||fixtureDraft),name:data.name,description:data.description,market:data.market,quick:data.quick,kind:data.kind||job.draft?.kind||'part',sources,review_id:crypto.randomUUID(),owner_prepared:true};
-   if(optional.some(key=>Object.hasOwn(data,key))){delete job.draft.purchase_cost_cents;delete job.draft.purchased_on;if(hasCost){job.draft.purchase_cost_cents=Math.round(Number(data.purchase_cost)*100);job.draft.purchased_on=data.purchased_on}}
+   if(['kind','purchase_cost','purchased_on'].some(key=>Object.hasOwn(data,key))){delete job.draft.purchase_cost_cents;delete job.draft.purchased_on;if(hasCost){job.draft.purchase_cost_cents=Math.round(Number(data.purchase_cost)*100);job.draft.purchased_on=data.purchased_on}}
    return response({ok:true,draft:clone(job.draft),edit_revision:job.edit_revision,review_id:job.draft.review_id});
   }
   window.__approveWrites.push({id:job.id,...data});
@@ -273,6 +273,11 @@ frame.addEventListener('load',async()=>{
   check(Number($('sharedMarket').value)===100&&Number($('sharedQuick').value)===80&&!$('sharedCommit').disabled,'Two confirmed sources produce a manual quote');
   confirmed[0].click();
   check($('sharedMarket').value===''&&$('sharedQuick').value===''&&$('sharedCommit').disabled,'Withdrawing a source invalidates the now unsupported quote');
+  confirmed[0].click();
+  $('sharedDraftSave').click();
+  await until(()=>!$('sharedDraftSave').disabled&&searched.draft?.sources?.length===2,'owner-confirmed evidence saved with private draft');
+  check(w.__draftWrites.at(-1).sources.every(s=>s.admin_confirmed&&s.currency==='EUR'),'Private save includes explicitly reviewed evidence');
+  check($('sharedSources').textContent.includes('patikrinta administratoriaus'),'Saved quote links identify owner review');
   searched.search={...searched.search,state:'failed',prices:[],candidates:[],error:'Testinė šaltinio klaida.'};
   await refreshRequests();openJob(otherId);
   check($('sharedEvidence').textContent.includes('Testinė šaltinio klaida.'),'Reopened failed search explains the saved failure');

@@ -225,6 +225,29 @@ class RecognitionPostgres(unittest.TestCase):
         changed=queue.save_draft(key,dict(data,name="Visai kitas daiktas",edit_revision=saved["edit_revision"]))
         self.assertEqual(changed["draft"]["sources"],[])
 
+    def test_owner_confirmed_comparables_survive_private_save_and_approval(self):
+        key=self.upload()
+        fields=dict(name="Testinė detalė",description="Testinis palyginimas.",
+                    market=100,quick=80,edit_revision=0)
+        sources=[dict(url="https://example.lt/listing-"+str(i),price=price,
+                      admin_confirmed=True,currency="EUR")
+                 for i,price in enumerate((99,101))]
+        with self.assertRaises(ValueError):
+            queue.save_draft(key,dict(fields,sources=[dict(sources[0],admin_confirmed=False),sources[1]]))
+        with self.assertRaises(ValueError):
+            queue.save_draft(key,dict(fields,market=90,sources=sources))
+        saved=queue.save_draft(key,dict(fields,sources=sources))
+        self.assertTrue(saved["draft"]["reviewed_by_admin"])
+        self.assertEqual([x["price"] for x in self.job(key)["draft"]["sources"]],[99,101])
+        self.assertEqual(store.list_items(),[])
+        revised=queue.save_draft(key,dict(fields,market=95,quick=76,edit_revision=saved["edit_revision"]))
+        self.assertEqual(revised["draft"]["sources"],[])
+        self.assertFalse(revised["draft"].get("reviewed_by_admin",False))
+        restored=queue.save_draft(key,dict(fields,sources=sources,edit_revision=revised["edit_revision"]))
+        self.assertEqual(store.list_items(),[])
+        store.approve_valuation(key,self.approval(key))
+        self.assertEqual([x["price"] for x in store.list_items()[0]["sources"]],[99,101])
+
     def test_owner_draft_reloads_acquisition_and_preserves_older_client_fields(self):
         key=self.upload()
         fields=dict(name="Testinis automobilis",description="Izoliuoto testo automobilio juodraštis.",

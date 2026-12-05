@@ -371,7 +371,7 @@ def save_draft(key, data):
     key=request_id(key)
     fields={"name","description","market","quick","edit_revision"}
     cost_keys={"kind","purchase_cost","purchased_on"}
-    if not isinstance(data,dict) or not fields.issubset(data) or set(data)-fields-cost_keys:
+    if not isinstance(data,dict) or not fields.issubset(data) or set(data)-fields-cost_keys-{"sources"}:
         raise ValueError("Invalid draft fields")
     name,description=data["name"],data["description"]
     if not isinstance(name,str) or not 1<=len(name.strip())<=200: raise ValueError("Invalid name")
@@ -388,6 +388,16 @@ def save_draft(key, data):
             amounts[field]=cents/100
     if amounts["market"] is not None and amounts["quick"] is not None and amounts["quick"]>amounts["market"]:
         raise ValueError("Quick price exceeds market price")
+    # Manual comparables are evidence only when the owner explicitly checked
+    # every listing and the submitted prices match their calculated quote.
+    reviewed_sources=None
+    if "sources" in data:
+        if amounts["market"] is None or amounts["quick"] is None:
+            raise ValueError("Patvirtintiems šaltiniams reikalingos abi kainos")
+        validate_valuation(amounts["market"],amounts["quick"],data["sources"])
+        reviewed_sources=[dict(url=s["url"],price=money(s["price"])/100,
+            title=str(s.get("title",""))[:300],admin_confirmed=True,currency="EUR")
+            for s in data["sources"]]
     with store.connection() as conn:
         initialize(conn)
         row=conn.execute("""SELECT status,rejected_at,edit_revision,draft_payload FROM auto_parts_valuation_queue
@@ -409,11 +419,21 @@ def save_draft(key, data):
             acquisition.update({field:previous[field] for field in ("purchase_cost_cents","purchased_on")
                                 if field in previous})
         same_identity=previous.get("name")==name.strip()
+        sources=previous.get("sources",[]) if same_identity else []
+        # An owner override is allowed but is not the previous reviewed quote.
+        same_quote=(same_identity and previous.get("description")==description.strip()
+                    and all(previous.get(field)==amounts[field] for field in amounts))
+        if previous.get("reviewed_by_admin") and not same_quote:
+            sources=[]
+        if reviewed_sources is not None:
+            sources=reviewed_sources
         draft=dict(name=name.strip(),description=description.strip(),**amounts,
-                   sources=previous.get("sources",[]) if same_identity else [],
+                   sources=sources,
                    **acquisition,owner_prepared=True,
                    pricing_state="priced" if all(value is not None for value in amounts.values()) else "needs_price",
                    review_id=str(uuid.uuid4()))
+        if reviewed_sources is not None or (same_quote and previous.get("reviewed_by_admin")):
+            draft["reviewed_by_admin"]=True
         conn.execute("""UPDATE auto_parts_valuation_queue SET status='needs_review',note=NULL,
             identity_payload=%s::jsonb,draft_payload=%s::jsonb,recognition_payload=NULL,search_payload=NULL,
             edit_revision=edit_revision+1,updated_at=now() WHERE id=%s""",

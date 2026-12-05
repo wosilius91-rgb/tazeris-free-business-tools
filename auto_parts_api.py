@@ -296,7 +296,7 @@ def handle(h):
                 reply(h,200 if result["duplicate"] else 201,dict(result,approved=True))
             elif re.fullmatch(r"/api/valuation-requests/[0-9a-f-]{36}/draft",path):
                 import auto_parts_valuation_queue as queue
-                result=queue.save_draft(path.split("/")[3],body(h,32768))
+                result=queue.save_draft(path.split("/")[3],body(h,200000))
                 reply(h,200 if result is not None else 404,result if result is not None else {"error":"Not found"})
             elif re.fullmatch(r"/api/valuation-requests/[0-9a-f-]{36}/search",path):
                 import auto_parts_valuation_queue as queue
