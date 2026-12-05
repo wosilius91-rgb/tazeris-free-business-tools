@@ -586,6 +586,48 @@ def _date_valid(offer, now):
     return True
 
 
+def _piece_unit(node):
+    if "unitCode" in node and node["unitCode"] not in ("C62", "H87", "EA"):
+        return False
+    if "unitText" in node:
+        value = node["unitText"]
+        if not isinstance(value, str) or _norm(value).strip().rstrip(".") not in (
+                "vnt", "vienetas", "vienetai", "pc", "pcs", "piece", "pieces", "each", "unit", "units"):
+            return False
+    return True
+
+
+def _single_purchase_quantity(quantity, *, reference):
+    if not isinstance(quantity, dict) or not _piece_unit(quantity):
+        return False
+    values = {}
+    for field in ("value", "minValue", "maxValue"):
+        if field not in quantity:
+            continue
+        raw = quantity[field]
+        if isinstance(raw, bool) or not isinstance(raw, (str, int, float)):
+            return False
+        try:
+            number = Decimal(str(raw).strip())
+        except (InvalidOperation, ValueError):
+            return False
+        if not number.is_finite() or number < 0:
+            return False
+        values[field] = number
+    if not values:
+        return False
+    exact = values.get("value")
+    lower = values.get("minValue")
+    upper = values.get("maxValue")
+    if exact is not None and exact != 1:
+        return False
+    if (lower is not None and lower > 1) or (upper is not None and upper < 1):
+        return False
+    if reference and exact is None:
+        return lower == upper == 1
+    return True
+
+
 def _offer(offer, product, title, now):
     if not isinstance(offer, dict) or "aggregateoffer" in _types(offer):
         return None
@@ -631,15 +673,19 @@ def _offer(offer, product, title, now):
                 or (exact is not None and lower is not None and exact < lower)
                 or (exact is not None and upper is not None and exact > upper)):
             return None
+    # A hose can be priced per metre, a vehicle per month, or a part only
+    # in bulk. None is a comparable whole-item purchase price.
     spec = offer.get("priceSpecification", [])
-    for part in spec if isinstance(spec, list) else [spec]:
-        if not isinstance(part, dict):
-            continue
-        if part.get("valueAddedTaxIncluded") is False:
+    for part in [offer] + (spec if isinstance(spec, list) else [spec]):
+        if not isinstance(part, dict) or part.get("valueAddedTaxIncluded") is False:
             return None
-        quantity = part.get("referenceQuantity", {})
-        if isinstance(quantity, dict) and (quantity.get("value", 1) != 1 or quantity.get("unitCode", "C62") not in ("C62", "H87", "EA")):
+        if any(field in part for field in ("billingDuration", "billingStart", "billingIncrement")):
             return None
+        if not _piece_unit(part):
+            return None
+        for field in ("referenceQuantity", "eligibleQuantity"):
+            if field in part and not _single_purchase_quantity(part[field], reference=field == "referenceQuantity"):
+                return None
     # Product and Offer can each declare condition. Neither may override a
     # contradictory (or explicitly unsupported) condition from the other.
     conditions = set()
