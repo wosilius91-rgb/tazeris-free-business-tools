@@ -349,7 +349,20 @@ class OriginalOfferTests(unittest.TestCase):
     def test_no_per_metre_or_net_price_substitution(self):
         self.assertIsNone(self.parse(product(priceSpecification={"referenceQuantity": {"value": 1, "unitCode": "MTR"}})))
         self.assertIsNone(self.parse(product(priceSpecification={"valueAddedTaxIncluded": False})))
-        self.assertEqual(self.parse(product(priceSpecification={"price": "120.00", "priceType": "https://schema.org/StrikethroughPrice"}))["price"], 80)
+        # A conflicting historical price specification is deliberately
+        # rejected rather than relying on one of two declared amounts.
+        self.assertIsNone(self.parse(product(priceSpecification={"price": "120.00", "priceType": "https://schema.org/StrikethroughPrice"})))
+
+    def test_primary_offer_explicit_range_component_or_price_type_is_not_current_price(self):
+        for changes in (
+                {"priceType": "https://schema.org/StrikethroughPrice"},
+                {"priceType": "https://schema.org/ListPrice"},
+                {"minPrice": 20}, {"maxPrice": 100},
+                {"priceComponent": {"price": 8}},
+                {"priceSpecification": [{"price": 80}, {"price": 120, "priceType": "https://schema.org/StrikethroughPrice"}]}):
+            with self.subTest(changes=changes):
+                self.assertIsNone(self.parse(product(**changes)))
+        self.assertEqual(self.parse(product(priceSpecification=[{"price": 80, "priceCurrency": "EUR"}, {"unitCode": "C62"}]))["price"], 80)
 
 
 class EstimateTests(unittest.TestCase):
