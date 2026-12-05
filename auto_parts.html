@@ -239,13 +239,15 @@ function safeSourceUrl(value){
 }
 function showProposalSources(sources){
   const target=el('sharedSources');target.replaceChildren();
-  const valid=(Array.isArray(sources)?sources:[]).filter(s=>s&&safeSourceUrl(s.url)&&Number.isFinite(s.price)&&s.price>0);
+  const valid=(Array.isArray(sources)?sources:[]).filter(s=>s&&safeSourceUrl(s.url));
   if(!valid.length)return;
-  const details=document.createElement('details'),summary=document.createElement('summary');summary.textContent='Kainų šaltiniai ('+valid.length+')';details.append(summary);
-  for(const source of valid){
+  const details=document.createElement('details'),summary=document.createElement('summary');summary.textContent='Kainų šaltiniai ir paieškos nuorodos ('+valid.length+')';details.append(summary);
+  const confirmed=s=>(s.admin_confirmed===true||s.verified===true)&&Number.isFinite(s.price)&&s.price>0;
+  for(const source of [...valid.filter(confirmed),...valid.filter(s=>!confirmed(s))]){
     const p=document.createElement('p'),a=document.createElement('a');a.href=source.url;a.target='_blank';a.rel='noopener noreferrer';
-    a.textContent=euro(source.price)+' · '+(source.title||safeSourceUrl(source.url).hostname)+(source.admin_confirmed===true?' (patikrinta administratoriaus)':'');p.append(a);
-    if(source.original_currency&&source.original_currency!=='EUR'&&/^[A-Z]{3}$/.test(source.original_currency)&&Number.isFinite(source.original_price)&&source.original_price>0){
+    const title=source.title||safeSourceUrl(source.url).hostname;
+    a.textContent=confirmed(source)?euro(source.price)+' · '+title+(source.admin_confirmed===true?' (patikrinta administratoriaus)':' (patikrintas originalus pasiūlymas)'):title+' (nepatikrinta nuoroda; ne kainos įrodymas)';p.append(a);
+    if(confirmed(source)&&source.original_currency&&source.original_currency!=='EUR'&&/^[A-Z]{3}$/.test(source.original_currency)&&Number.isFinite(source.original_price)&&source.original_price>0){
       const note=document.createElement('small');note.textContent='Originalo kaina: '+source.original_price.toLocaleString('lt-LT',{maximumFractionDigits:2})+' '+source.original_currency+
         (/^\d{4}-\d{2}-\d{2}$/.test(source.exchange_rate_date||'')?' · ECB kursas '+source.exchange_rate_date:'');p.append(document.createElement('br'),note);
     }

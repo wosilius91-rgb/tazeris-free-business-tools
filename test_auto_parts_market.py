@@ -358,7 +358,11 @@ class EstimateTests(unittest.TestCase):
         result = self.estimate_pages({}, hits=hits)
         self.assertIsNone(result["market"])
         self.assertIsNone(result["quick"])
-        self.assertEqual(result["sources"], [])
+        self.assertEqual(result["sources"], [
+            {"url":URL1, "title":IDENTITY["name"]+" 20 €", "verified":False},
+            {"url":URL2, "title":IDENTITY["name"]+" 30 €", "verified":False}])
+        self.assertTrue(all("price" not in source for source in result["sources"]))
+        self.assertIn("nepatikrinti",result["notice"])
         self.assertEqual(result["pricing_state"], "needs_price")
 
     def test_canonical_duplicates_do_not_satisfy_two_comparables(self):

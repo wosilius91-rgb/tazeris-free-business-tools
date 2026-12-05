@@ -174,6 +174,16 @@ class RecognitionDraftEvidenceTests(unittest.TestCase):
             self.assertEqual(draft["market"], 125)
             self.assertEqual(draft["quick"], 100)
 
+    def test_unverified_search_leads_survive_private_draft_without_a_price(self):
+        url="https://www.skelbiu.lt/skelbimai/radija-12345678.html"
+        draft=queue.recognition_draft(dict(name=IDENTITY["name"],description=IDENTITY["description"],
+            sources=[dict(url=url,title="Paieškos rezultatas",price=20,verified=False)],
+            market=None,pricing_state="needs_price"))
+        self.assertEqual(draft["sources"],[dict(url=url,title="Paieškos rezultatas")])
+        self.assertEqual(draft["comparable_count"],0)
+        self.assertIsNone(draft["market"])
+        self.assertIsNone(draft["quick"])
+
     def test_verified_original_replaces_search_excerpt(self):
         url="https://www.skelbiu.lt/skelbimai/radija-12345678.html"
         draft=self.draft([dict(url=url, title="Search excerpt"), self.offer(url)], 100)

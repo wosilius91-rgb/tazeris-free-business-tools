@@ -820,7 +820,7 @@ def estimate(identity):
     # Keep time for original pages after slower engines.
     search_deadline = min(deadline - 15, time.monotonic() + SEARCH_SECONDS)
     batches = _run([(_lookup, (q, search_deadline)) for q in queries], search_deadline)
-    urls, seen = [], set()
+    urls, seen, search_leads = [], set(), []
     for batch in batches:
         if not isinstance(batch, list):
             continue
@@ -835,6 +835,11 @@ def estimate(identity):
             if lithuanian_offer_url(url) and key not in seen:
                 seen.add(key)
                 urls.append(url)
+                title = hit.get("title")
+                if isinstance(title, str) and title.strip() and not any(ord(c)<32 for c in title):
+                    # A search result is a navigation lead, not price evidence.
+                    # Never copy its snippet price, currency, condition or flags.
+                    search_leads.append(dict(url=url, title=title.strip()[:300], verified=False))
     pages = _run([(_fetch_page, (url, min(deadline, time.monotonic() + 8))) for url in urls[:MAX_PAGES]], deadline)
     sources, observed = [], {}
     conflicting = False
@@ -865,10 +870,12 @@ def estimate(identity):
         return result
     wanted = "new" if identity.get("condition") == "new" else "used"
     comparable = [source for source in sources if source["condition"] == wanted and source.get("price") is not None]
-    result["sources"] = comparable if comparable else sources
+    result["sources"] = comparable if comparable else sources if sources else search_leads[:MAX_PAGES]
     if not comparable or (len(comparable) == 1 and not _single_exact(identity)):
         if sources:
             result["notice"] = "Rasti originalūs pasiūlymai eurais, tačiau trūksta tikslaus modelio arba tinkamos būklės. Naujų ir naudotų prekių kainos nesumaišytos."
+        if not sources and search_leads:
+            result["notice"] += " Paieškos nuorodos pateikiamos tik peržiūrai; jų kainos ir aktyvumas nepatikrinti."
         return result
     values = sorted(_cents(source["price"]) for source in comparable)
     if values[-1] > values[0] * Decimal("2.5"):
