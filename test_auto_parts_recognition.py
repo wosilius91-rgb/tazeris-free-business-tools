@@ -99,6 +99,24 @@ class RecognitionDraftEvidenceTests(unittest.TestCase):
         self.assertEqual(draft["pricing_state"], "needs_price")
         self.assertEqual(self.draft([first, first, other], 125)["market"], 125)
 
+    def test_rejected_quote_replaces_success_notice(self):
+        first=self.offer("https://www.skelbiu.lt/skelbimai/radija-12345678.html")
+        second=self.offer("https://www.skelbiu.lt/skelbimai/radija-87654321.html", 150)
+        for state, sources, amount, message in (
+                ("ready", [first, second], 100, "medianos"),
+                ("evaluating", [first], 100, "nebaigtas"),
+                ("ready", [{"url":first["url"], "title":"Search excerpt"}], 100, "įrodymų")):
+            with self.subTest(state=state, sources=sources):
+                draft=queue.recognition_draft(dict(name=IDENTITY["name"],
+                    description=IDENTITY["description"], condition="used",
+                    sources=sources, market=amount, pricing_state=state,
+                    notice="Kaina patvirtinta."))
+                self.assertIsNone(draft["market"])
+                self.assertIsNone(draft["quick"])
+                self.assertEqual(draft["pricing_state"], "needs_price")
+                self.assertIn("Kaina nepatvirtinta", draft["notice"])
+                self.assertIn(message, draft["notice"])
+
     def test_conflicting_prices_and_mixed_conditions_require_review(self):
         url="https://www.skelbiu.lt/skelbimai/radija-12345678.html"
         first=self.offer(url)
