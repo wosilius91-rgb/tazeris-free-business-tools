@@ -33,12 +33,14 @@ def _configured_for_public(raw):
 def _configuration_checks(raw):
     phone, email = _contacts(raw)
     operator = raw.get("operator_name", "")
+    territory = raw.get("territory", "")
     services = raw.get("services", {})
     services = services if isinstance(services, dict) else {}
     transport = raw.get("transport_details", "")
     return [
         {"key": "contact", "label": "Patvirtintas kontaktinis telefonas", "ready": bool(phone)},
         {"key": "operator", "label": "Veiklos vykdytojo duomenys", "ready": isinstance(operator, str) and bool(operator.strip())},
+        {"key": "territory", "label": "Paslaugų teritorija", "ready": isinstance(territory, str) and bool(territory.strip())},
         {"key": "services", "label": "Aktyvios paslaugos", "ready": any(services.get(key) is True for key in inquiries.SERVICES)},
         {"key": "transport", "label": "Transporto duomenys, kai paslauga aktyvi",
          "ready": services.get("transport") is not True or isinstance(transport, str) and bool(transport.strip())},
@@ -102,8 +104,30 @@ def readiness():
         database = False
     checks = _configuration_checks(raw)
     checks.append({"key": "database", "label": "Užklausų saugojimas", "ready": database})
+    # Optional descriptions improve the customer experience without making
+    # saving a draft description a separate authorization to publish it.
+    services = raw.get("services", {})
+    services = services if isinstance(services, dict) else {}
+    content_checks = []
+    for key, label, service in (
+            ("buy_details", "Papildoma supirkimo informacija", "buy"),
+            ("pickup_details", "Dalių atsiėmimo tvarka", "parts"),
+            ("delivery_details", "Dalių pristatymo galimybės", "parts"),
+            ("payment_details", "Atsiskaitymas už dalis", "parts")):
+        if services.get(service) is True:
+            value = raw.get(key, "")
+            content_checks.append({"key": key, "label": label,
+                                   "ready": isinstance(value, str) and bool(value.strip())})
     ready = all(check["ready"] for check in checks)
-    return {"ready": ready, "public_enabled": ready and os.environ.get("AUTO_PARTS_WEBSITE_PUBLIC") == "1", "checks": checks}
+    try:
+        from auto_parts_recovery import status as backup_status
+        backups = backup_status()
+    except Exception:
+        # Operational visibility must not prevent the owner from completing
+        # business information, and must never expose local backup paths.
+        backups = {"configured": False, "healthy": False, "state": "unavailable"}
+    return {"ready": ready, "public_enabled": ready and os.environ.get("AUTO_PARTS_WEBSITE_PUBLIC") == "1",
+            "checks": checks, "content_checks": content_checks, "backups": backups}
 
 
 def config():
@@ -119,6 +143,9 @@ def config():
         "name": raw.get("name", "AUTOVALTA"), "phone": phone, "email": email,
         "territory": raw.get("territory", ""),
         "transport_details": raw.get("transport_details", "") if (mode == "private" or raw.get("services", {}).get("transport") is True) else "",
+        "buy_details": raw.get("buy_details", "") if (mode == "private" or raw.get("services", {}).get("buy") is True) else "",
+        **{field: raw.get(field, "") if (mode == "private" or raw.get("services", {}).get("parts") is True) else ""
+           for field in ("pickup_details", "delivery_details", "payment_details")},
         "services": {key: raw.get("services", {}).get(key) is True for key in sorted(inquiries.SERVICES)},
         "mode": mode, "accepting_inquiries": True,
         "privacy_contact": privacy_contact,

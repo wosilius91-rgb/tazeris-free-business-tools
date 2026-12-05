@@ -112,6 +112,8 @@ def handle(h):
         if recognition.handle(h): return True
         import auto_parts_website as website
         if website.handle(h): return True
+        import auto_parts_notifications as notifications
+        if notifications.handle(h): return True
         if h.command=="GET":
             if path=="/api/session": reply(h,200,{"admin":admin(h)})
             elif path=="/api/preview/config":
@@ -251,7 +253,7 @@ def handle(h):
             elif not admin(h): reply(h,401,{"error":"Unauthorized"})
             elif path=="/api/settings":
                 import auto_parts_settings as settings
-                reply(h,200,settings.save(body(h,16384)))
+                reply(h,200,settings.save(body(h,32768)))
             elif path=="/api/finance":
                 import auto_parts_finance as finance
                 reply(h,200,finance.save(body(h)))

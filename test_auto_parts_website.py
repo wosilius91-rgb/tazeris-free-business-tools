@@ -280,6 +280,27 @@ frame.addEventListener('load',async()=>{
   const option=d.querySelector('#service option[value="transport"]');
   check(!option||option.disabled||option.hidden,'Inactive public transport excluded from form');
   check(!Array.from(d.querySelectorAll('a[href="/valdymas"]')).some(x=>x.offsetParent!==null),'Private admin link absent publicly');
+  const info=d.querySelector('[data-customer-info="pickup_details"]');
+  check(info.textContent.includes('suderinkite')&&!d.getElementById('partsPurchaseInfo').hidden,'Missing details explain agreement without invented location');
+  w.__config.pickup_details='Testinis atsiėmimas.\n<img src=x onerror=alert(1)>';
+  w.__config.delivery_details='Tik testinis pristatymo tekstas.';w.__config.payment_details='Tik testinis atsiskaitymo tekstas.';
+  w.__config.buy_details='Tik testinė supirkimo sąlyga.';w.applyConfig(w.__config);
+  check(info.textContent===w.__config.pickup_details&&!info.querySelector('img'),'Customer information renders literal text and paragraphs safely');
+  check(!d.getElementById('buyInformation').hidden&&d.getElementById('buyInformation').textContent.includes(w.__config.buy_details),'Configured buying details visible');
+  d.querySelector('[data-view="parts"]').click();
+  await until(()=>d.querySelector('#cards .cardbody button'));
+  d.querySelector('#cards .cardbody button').click();
+  const terms=d.querySelector('#modalBody .purchase-details');
+  check(!!terms&&terms.textContent.includes(w.__config.delivery_details)&&terms.textContent.includes(w.__config.payment_details),'Product carries configured collection delivery and payment information');
+  terms.open=true;
+  for(const size of [320,390]){frame.style.width=size+'px';await new Promise(r=>setTimeout(r,30));check(d.documentElement.scrollWidth<=d.documentElement.clientWidth+2&&d.getElementById('modal').scrollWidth<=d.getElementById('modal').clientWidth+2,'Expanded customer terms fit '+size)}
+  d.getElementById('close').click();
+  await until(()=>!d.getElementById('modal').open);
+  d.querySelector('#cards [data-item-id="33333333-3333-4333-8333-333333333333"] .cardbody button').click();
+  check(!d.querySelector('#modalBody .purchase-details').textContent.includes(w.__config.delivery_details),'Part-specific delivery conditions are not reused for a car');
+  d.getElementById('close').click();
+  w.__config.services.parts=false;w.__config.services.buy=false;w.applyConfig(w.__config);
+  check(d.getElementById('partsPurchaseInfo').hidden&&d.getElementById('buyInformation').hidden,'Inactive public services hide their customer details');
   check(w.__writes.length===0&&w.__unexpected===0,'Public fixture performed no unexpected writes');
   check(w.__errors.length===0,'No public-mode errors');
   result.textContent='PASS '+checks+' browser assertions';

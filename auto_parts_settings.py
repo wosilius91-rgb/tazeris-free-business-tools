@@ -6,17 +6,28 @@ import json
 import re
 
 DEFAULTS={"name":"AUTOVALTA","phone":"","email":"","operator_name":"","territory":"","purchase_budget_cents":100000,"transport_details":"",
+          "buy_details":"","pickup_details":"","delivery_details":"","payment_details":"",
           "services":{"buy":True,"transport":False,"parts":True}}
 SERVICES=frozenset(DEFAULTS["services"])
+CUSTOMER_TEXT_FIELDS=frozenset(("buy_details","pickup_details","delivery_details","payment_details"))
 
 def clean_text(value,limit):
     if not isinstance(value,str) or len(value)>limit or any(ord(c)<32 for c in value):
         raise ValueError("Invalid configuration text")
     return value.strip()
 
+def customer_text(value):
+    """Plain customer information; allow paragraphs, never hidden controls."""
+    if not isinstance(value,str):
+        raise ValueError("Invalid customer information")
+    value=value.replace("\r\n","\n").replace("\r","\n")
+    if len(value)>1000 or any((ord(c)<32 and c!="\n") or ord(c)==127 for c in value):
+        raise ValueError("Invalid customer information")
+    return value.strip()
+
 def validate(data):
     required={"name","phone","territory","purchase_budget","services","revision"}
-    if not isinstance(data,dict) or not required.issubset(data) or set(data)-required-{"transport_details","email","operator_name"}:
+    if not isinstance(data,dict) or not required.issubset(data) or set(data)-required-{"transport_details","email","operator_name"}-CUSTOMER_TEXT_FIELDS:
         raise ValueError("Invalid configuration fields")
     name=clean_text(data["name"],80)
     if not name: raise ValueError("Name required")
@@ -37,6 +48,9 @@ def validate(data):
         result["email"]=email
     if "operator_name" in data:
         result["operator_name"]=clean_text(data["operator_name"],160)
+    for field in CUSTOMER_TEXT_FIELDS:
+        if field in data:
+            result[field]=customer_text(data[field])
     return result
 
 def initialize(conn):

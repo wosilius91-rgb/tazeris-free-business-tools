@@ -1,0 +1,11 @@
+[Unit]
+Description=AUTOVALTA daily encrypted backup schedule
+
+[Timer]
+OnCalendar=*-*-* 04:15:00 Europe/Vilnius
+RandomizedDelaySec=15m
+Persistent=true
+Unit=autovalta-backup.service
+
+[Install]
+WantedBy=timers.target

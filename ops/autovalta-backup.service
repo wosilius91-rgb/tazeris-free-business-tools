@@ -1,0 +1,20 @@
+[Unit]
+Description=AUTOVALTA encrypted PostgreSQL backup
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=autovalta
+Group=autovalta
+WorkingDirectory=/opt/autovalta
+EnvironmentFile=/etc/autovalta/backup.env
+ExecStart=/opt/autovalta/venv/bin/python /opt/autovalta/auto_parts_recovery.py backup --retain 14
+UMask=0077
+TimeoutStartSec=35min
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/var/backups/autovalta
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6

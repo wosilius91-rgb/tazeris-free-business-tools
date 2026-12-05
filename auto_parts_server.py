@@ -475,28 +475,23 @@ class Handler(BaseHTTPRequestHandler):
    permitted=is_public or auto_parts_api.admin(self)
    template='auto_parts_preview.html' if permitted else 'auto_parts_preview_login.html'
    with open(os.path.join(os.path.dirname(__file__),template),'rb') as f:data=f.read()
+   status=200 if permitted else 401
+   indexable=is_public
    if is_public:
-    import html
-    from auto_parts_origin import public_origin
-    canonical=public_origin()+('/' if p.path in ('/','/svetaine','/svetaine/','/perziura') else p.path)
-    data=data.replace(b'noindex,nofollow,noarchive',b'index,follow')
-    titles={'/':'Automobilių supirkimas','/svetaine':'Automobilių supirkimas','/svetaine/':'Automobilių supirkimas','/svetaine/supirkimas':'Automobilių supirkimas','/svetaine/transportavimas':'Automobilių transportavimas','/svetaine/dalys':'Autodalys','/svetaine/kontaktai':'Kontaktai','/svetaine/privatumas':'Privatumo informacija'}
-    title='AUTOVALTA | '+titles.get(p.path,'Automobilių supirkimas')
-    data=re.sub(br'<title>.*?</title>',('<title>'+html.escape(title)+'</title>').encode(),data,count=1)
-    head='<link rel="canonical" href="'+html.escape(canonical,quote=True)+'"><meta property="og:url" content="'+html.escape(canonical,quote=True)+'">'
-    data=data.replace(b'<head>',b'<head>'+head.encode(),1)
-   self.send_private_preview(200 if permitted else 401,data,public=is_public)
+    import auto_parts_metadata as metadata
+    status,data,indexable=metadata.render_public_page(data,p.path,p.query)
+   self.send_private_preview(status,data,public=indexable)
   elif p.path=='/robots.txt':
-   from auto_parts_origin import public_origin
-   text=('User-agent: *\nDisallow: /valdymas\nDisallow: /api/\nDisallow: /prices\nSitemap: '+public_origin()+'/sitemap.xml\n') if website.public_enabled() else 'User-agent: *\nDisallow: /\n'
+   import auto_parts_metadata as metadata
+   text=metadata.robots()
    self.send(200,text.encode(),'text/plain; charset=utf-8')
   elif p.path=='/sitemap.xml':
-   if not website.public_enabled():self.send(404,b'Not found','text/plain');return
-   import html
-   from auto_parts_origin import public_origin
-   paths=('/','/svetaine/supirkimas','/svetaine/transportavimas','/svetaine/dalys','/svetaine/kontaktai','/svetaine/privatumas')
-   data='<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'+''.join('<url><loc>'+html.escape(public_origin()+path)+'</loc></url>' for path in paths)+'</urlset>'
-   self.send(200,data.encode(),'application/xml; charset=utf-8')
+   import auto_parts_metadata as metadata
+   status,data=metadata.sitemap()
+   self.send(status,data,'application/xml; charset=utf-8' if status==200 else 'text/plain; charset=utf-8')
+  elif p.path in ('/auto_parts_notifications.js','/auto_parts_notifications_sw.js'):
+   with open(os.path.join(os.path.dirname(__file__),p.path[1:]),'rb') as f:
+    self.send(200,f.read(),'application/javascript; charset=utf-8')
   elif p.path=='/autovalta-logo.png':
    with open(os.path.join(os.path.dirname(__file__),'autovalta-logo.png'),'rb') as f:self.send(200,f.read(),'image/png')
   elif p.path=='/prices':
@@ -556,6 +551,13 @@ def deployment_smoke_check(port):
   ('private_stock','/api/items','GET',origin,200,lambda v:v=={'items':[]}),
   ('anonymous_settings','/api/settings','GET',origin,401,lambda v:True),
   ('anonymous_settings_write','/api/settings','POST',origin,401,lambda v:True),
+  ('private_notification_settings','/api/notifications/config','GET',origin,401,lambda v:True),
+  ('private_notification_enrollment','/api/notifications/subscribe','POST',origin,401,lambda v:True),
+  ('notification_foreign_origin','/api/notifications/subscribe','POST','https://invalid.example',403,lambda v:True),
+  ('notification_client_asset','/auto_parts_notifications.js','GET',origin,200,
+   lambda v:isinstance(v,bytes) and b'notificationSettings' in v),
+  ('notification_worker_asset','/auto_parts_notifications_sw.js','GET',origin,200,
+   lambda v:isinstance(v,bytes) and b'notificationclick' in v),
   ('anonymous_image','/api/image/'+'0'*64,'GET',origin,404,lambda v:True),
   ('website_config','/api/website/config','GET',origin,200 if public else 401,lambda v:True),
   ('website_items','/api/website/items','GET',origin,200 if public else 401,lambda v:True),
@@ -606,12 +608,14 @@ def deployment_smoke_check(port):
 
 if __name__=='__main__':
  from auto_parts_valuation_queue import apply_worker_results
+ from auto_parts_notifications import run_worker as run_notifications_worker
  from threading import Thread
  # Prepare durable core tables without deleting or replacing existing records.
  auto_parts_api.store.initialize()
  apply_worker_results()
  server=ThreadingHTTPServer(('0.0.0.0',int(os.getenv('PORT','10000'))),Handler)
  Thread(target=run_private_search_worker,daemon=True).start()
+ Thread(target=run_notifications_worker,daemon=True).start()
  if os.getenv('RENDER')=='true':
   Thread(target=deployment_smoke_check,args=(server.server_port,),daemon=True).start()
  server.serve_forever()

@@ -1,6 +1,8 @@
 """Durable customer inquiries, separate from stock and private valuation drafts.
 
-No email, SMS, marketplace, or other outbound delivery is performed here. A
+No email, SMS or marketplace delivery is performed here. Public inquiries may
+enqueue an owner notification in the same transaction; delivery happens in a
+separate worker only after the owner has opted in on their own device. A
 successful response means the inquiry transaction committed to PostgreSQL.
 """
 import base64
@@ -364,6 +366,11 @@ def create(data, *, mode="private", client_address="", config=None):
             (id,reference,payload,payload_hash,mode,source,consent_version)
             VALUES (%s,%s,%s::jsonb,%s,%s,%s,%s)""",
             (key, reference, json.dumps(stored, ensure_ascii=False), digest, mode, source, CONSENT_VERSION))
+        if mode == "public":
+            import auto_parts_notifications as notifications
+            notifications.enqueue_inquiry(conn, key)
+    if mode == "public":
+        notifications.wake()
     return _receipt(key, reference, mode, False)
 
 

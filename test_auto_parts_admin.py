@@ -24,7 +24,7 @@ MOCK = r'''<script>
 window.__errors=[];window.__unexpected=[];window.__queries=[];window.__clientWrites=[];window.__settingsWrites=[];
 window.__session=true;window.__clients=CLIENTS;window.__deferWrite=false;window.__resolveWrite=null;window.__failWrite=false;
 window.__deferRead=false;window.__resolveRead=null;
-window.__settings={name:'AUTOVALTA',phone:'+37060000001',email:'kontaktas@example.test',operator_name:'Testinis vykdytojas',territory:'Klaipėda ir Švėkšna',transport_details:'Testinis tralas',purchase_budget_cents:100000,services:{buy:true,transport:false,parts:true},revision:4,public_launch:false};
+window.__settings={name:'AUTOVALTA',phone:'+37060000001',email:'kontaktas@example.test',operator_name:'Testinis vykdytojas',territory:'Klaipėda ir Švėkšna',transport_details:'Testinis tralas',pickup_details:'Tik testinis atsiėmimas.',purchase_budget_cents:100000,services:{buy:true,transport:false,parts:true},revision:4,public_launch:false};
 window.addEventListener('error',e=>{if(e.message)window.__errors.push(e.message)});
 window.addEventListener('unhandledrejection',e=>window.__errors.push(String(e.reason)));
 window.fetch=async (url,options={})=>{
@@ -35,6 +35,7 @@ window.fetch=async (url,options={})=>{
  if(path.pathname==='/api/items'&&method==='GET')return response({items:[]});
  if(path.pathname==='/api/valuation-requests'&&method==='GET')return response({requests:[]});
  if(path.pathname==='/api/recognition/config'&&method==='GET')return response({configured:false,managed_by_host:false,attempts_today:0,daily_attempt_limit:60});
+ if(path.pathname==='/api/notifications/config'&&method==='GET')return response({public_key:'synthetic-fixture-key',active_devices:0,max_devices:5,pending:0,failed:0,last_sent_at:null});
  if(path.pathname==='/api/settings'&&method==='GET')return response(window.__settings);
  if(path.pathname==='/api/settings'&&method==='POST'){
   window.__settingsWrites.push(data);
@@ -42,7 +43,7 @@ window.fetch=async (url,options={})=>{
   window.__settings={...window.__settings,...data,purchase_budget_cents:Math.round(Number(data.purchase_budget)*100),revision:window.__settings.revision+1};
   return response(window.__settings);
  }
- if(path.pathname==='/api/website/readiness'&&method==='GET')return response({public_enabled:false,ready:true,checks:[{label:'Patvarus duomenų saugojimas',ready:true},{label:'Tikri kontaktai',ready:true},{label:'Viešas paleidimas dar neįjungtas',ready:false}]});
+ if(path.pathname==='/api/website/readiness'&&method==='GET')return response({public_enabled:false,ready:true,checks:[{label:'Patvarus duomenų saugojimas',ready:true},{label:'Tikri kontaktai',ready:true},{label:'Viešas paleidimas dar neįjungtas',ready:false}],content_checks:[{key:'pickup_details',label:'Dalių atsiėmimo tvarka',ready:true},{key:'delivery_details',label:'Dalių pristatymo galimybės',ready:false}]});
  if(path.pathname==='/api/inquiries'&&method==='GET'){
   window.__queries.push(url);
   let rows=window.__clients.filter(item=>(!path.searchParams.get('status')||item.status===path.searchParams.get('status'))&&(!path.searchParams.get('service')||item.service===path.searchParams.get('service')));
@@ -107,12 +108,18 @@ frame.addEventListener('load',async()=>{
   check($('settingsTransport').checked===false,'Transport stays inactive');
   await until(()=>$('websiteReadiness').textContent.includes('Privatus režimas'));
   check($('websiteReadiness').textContent.includes('Viešas paleidimas dar neįjungtas'),'Private launch readiness explained');
+  check($('settingsPickupDetails').value==='Tik testinis atsiėmimas.','Configured customer information loaded');
+  const complete=d.querySelector('#websiteReadiness button[aria-label="Papildyti: Dalių pristatymo galimybės"]');
+  check(!!complete,'Missing customer information has direct action');complete.click();
+  check($('settingsCustomerInfo').open&&d.activeElement===$('settingsDeliveryDetails'),'Readiness action opens correct editor');
+  field('settingsDeliveryDetails','Tik testinis pristatymas.\nSuderinama iš anksto.','input');
   field('settingsEmail','naujas@example.test','input');field('settingsPhone','+370 600 00001','input');
   $('settingsForm').requestSubmit();
   await until(()=>w.__settingsWrites.length===1&&$('settingsStatus').textContent.includes('išsaugoti'));
   check(w.__settingsWrites[0].revision===4,'Settings update uses current revision');
   check(w.__settingsWrites[0].email==='naujas@example.test'&&w.__settingsWrites[0].phone==='+37060000001','Contact edit normalized and submitted');
   check(!Object.hasOwn(w.__settingsWrites[0],'public_launch')&&!Object.hasOwn(w.__settingsWrites[0],'public_enabled'),'Saving contacts never launches website');
+  check(w.__settingsWrites[0].pickup_details==='Tik testinis atsiėmimas.'&&w.__settingsWrites[0].delivery_details==='Tik testinis pristatymas.\nSuderinama iš anksto.','Customer information and paragraphs saved with settings');
   nav('clients');await until(()=>$('customerList').querySelectorAll('article').length===2&&!$('customerRefresh').disabled);
   check($('customerList').textContent.includes('Testinis Jonas')&&$('customerList').textContent.includes('Testinė Rasa'),'Real customer records visible');
   check($('customerList').textContent.includes('Privatus įrašas')&&$('customerList').textContent.includes('Iš svetainės'),'Private and public source labels');
@@ -162,6 +169,7 @@ frame.addEventListener('load',async()=>{
   check($('customerList').children.length===0,'Logout clears customer records');
   check($('customerSearch').value===''&&$('customerStatusFilter').value===''&&$('customerServiceFilter').value==='','Logout clears customer filters');
   check($('settingsPhone').value===''&&$('settingsEmail').value===''&&$('settingsOperator').value==='','Logout clears private contact fields');
+  check($('settingsPickupDetails').value===''&&$('settingsDeliveryDetails').value==='','Logout clears customer information editors');
   check($('websiteReadiness').textContent===''&&$('customerPage').textContent==='','Logout clears readiness and pagination');
   check(!$('localArchive').open&&$('localArchive').hidden,'Logout closes local owner archive');
   // Inspect the entire owner UI, including hidden panels. body.textContent also
@@ -195,6 +203,8 @@ def fixture_server():
                 content, kind = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Zl1sAAAAASUVORK5CYII='), 'image/png'
             elif self.path == '/autovalta-logo.png':
                 content, kind = logo, 'image/png'
+            elif self.path in ('/auto_parts_notifications.js', '/auto_parts_notifications_sw.js'):
+                content, kind = (ROOT / self.path[1:]).read_bytes(), 'application/javascript; charset=utf-8'
             else:
                 self.send_error(404)
                 return
@@ -247,16 +257,21 @@ class OwnerWebsiteTests(unittest.TestCase):
     def test_capture_owner_fixture_screenshot(self):
         target = pathlib.Path(os.environ['AUTOVALTA_SCREENSHOT_DIR']).resolve()
         target.mkdir(parents=True, exist_ok=True)
-        output = target / 'admin-mobile.png'
-        with fixture_server() as base, tempfile.TemporaryDirectory() as profile:
-            run = subprocess.run([
-                CHROME, '--headless=new', '--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu',
-                '--no-first-run', '--disable-background-networking', f'--user-data-dir={profile}',
-                '--hide-scrollbars', '--window-size=390,1200', '--virtual-time-budget=2500',
-                '--screenshot=' + str(output), base + '/valdymas?view=clients',
-            ], capture_output=True, text=True, timeout=30)
-            self.assertEqual(run.returncode, 0, run.stderr[-2000:])
-            self.assertTrue(output.exists() and output.stat().st_size > 1000)
+        with fixture_server() as base:
+            for name, size, path in (
+                ('admin-mobile', '390,1200', '/valdymas?view=clients'),
+                ('admin-settings-mobile', '390,2800', '/valdymas?skiltis=nustatymai'),
+            ):
+                with self.subTest(view=name), tempfile.TemporaryDirectory() as profile:
+                    output = target / (name + '.png')
+                    run = subprocess.run([
+                        CHROME, '--headless=new', '--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu',
+                        '--no-first-run', '--disable-background-networking', f'--user-data-dir={profile}',
+                        '--hide-scrollbars', '--window-size=' + size, '--virtual-time-budget=2500',
+                        '--screenshot=' + str(output), base + path,
+                    ], capture_output=True, text=True, timeout=30)
+                    self.assertEqual(run.returncode, 0, run.stderr[-2000:])
+                    self.assertTrue(output.exists() and output.stat().st_size > 1000)
 
 
 if __name__ == '__main__':

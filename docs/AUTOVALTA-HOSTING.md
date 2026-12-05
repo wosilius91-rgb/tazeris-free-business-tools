@@ -22,6 +22,7 @@ Reikšmes įrašykite hostingo paslapčių nustatymuose. Tikrų prisijungimų, s
 | `AUTO_PARTS_PASSWORD_HASH` | Savininko pradinio prisijungimo PBKDF2-HMAC-SHA256 reikšmė formatu `salt_hex:iterations:digest_hex`. Leidžiama 600000–2000000 iteracijų. Slaptažodis nesaugomas tekstu. |
 | `AUTO_PARTS_PUBLIC_ORIGIN` | Tikslus HTTPS svetainės adresas be kelio ir be galinio `/`, pavyzdžiui `https://jusu-domenas.lt`. Naudojamas užklausų kilmei ir telefono prisijungimo raktams tikrinti. |
 | `AUTO_PARTS_WEBSITE_PUBLIC` | `0` – savininko privatus režimas. `1` – tik aiškiai patvirtinus viešą paleidimą ir paruošus tikrus kontaktus bei paslaugas. |
+| `AUTO_PARTS_BACKUP_DIRECTORY` | Neprivaloma: operatoriaus paruoštas privatus nuolatinis kopijų katalogas. Valdymo paleidimo skiltyje rodoma paskutinio kopijavimo būsena; vien šio kelio įrašymas kopijų nepradeda. |
 | `PORT` | Hostingo suteiktas prievadas; numatyta `10000`. Programa klausosi `0.0.0.0`. |
 | `CLOUDFLARE_ACCOUNT_ID` | Neprivaloma: „Cloudflare“ paskyros ID, jei atpažinimo prijungimą valdo hostingas. |
 | `CLOUDFLARE_AUTH_TOKEN` | Neprivaloma: tik šiai paskyrai suteiktas „Workers AI Read / Edit“ raktas. Abu „Cloudflare“ kintamieji nustatomi kartu. |
@@ -30,13 +31,13 @@ Esamos vertinimo eilės ar darbuotojų paslaptys gali likti dabartinėje hosting
 
 ## Nuotrauka, vertinimas ir patvirtinimas
 
-Savininko skiltyje „Vertinimas“ įkeliama iki 6 prekės nuotraukų. Fone veikiantis darbuotojas parengia lietuvišką pavadinimą, aprašymą ir palyginamų pasaulio rinkos pasiūlymų kainas. Juodraštis išsaugomas PostgreSQL, todėl jį galima atverti vėliau ar kitame telefone. Prekė į sandėlį įrašoma tik savininkui paspaudus „Patvirtinti ir įrašyti į sandėlį“; prieš tai galima pakeisti pavadinimą, aprašymą ir abi kainas.
+Savininko skiltyje „Vertinimas“ įkeliama iki 6 prekės nuotraukų. Prijungus atpažinimo paslaugą fone bandoma parengti lietuvišką pavadinimą, aprašymą ir kainų pasiūlymą pagal tinkamus Lietuvos rinkai skirtų `.lt` svetainių skelbimus eurais. Jei pakankamų duomenų nėra, kainos neįrašomos spėjimo būdu. Juodraštis išsaugomas PostgreSQL, todėl jį galima atverti vėliau ar kitame telefone. Prekė į sandėlį įrašoma tik savininkui paspaudus „Patvirtinti ir įrašyti į sandėlį“; prieš tai galima pakeisti pavadinimą, aprašymą ir abi kainas.
 
 Atpažinimui reikia atskiro savininko „Cloudflare Workers AI“ prijungimo. Jį galima įrašyti valdymo „Nustatymuose“, nesiunčiant rakto pokalbyje ir nededant jo į programos kodą. Prieš išsaugant atliekama tikra ryšio patikra. Duomenų bazėje raktas šifruojamas naudojant `AUTO_PARTS_SESSION_SECRET`; atsakymai naršyklei ir programos ZIP atsarginė kopija rakto negrąžina. Jei keičiamas šis session secret, reikia atpažinimą prijungti iš naujo. Pilnas `pg_dump` išsaugo šifruotą prijungimą tik kartu su tuo pačiu, saugiai perkeltu secret. Hostingo kintamieji, kai nustatyti, turi pirmenybę prieš valdymo nustatymus.
 
 Naudojamas modelis `@cf/google/gemma-4-26b-a4b-it`. Siunčiamos tik riboto dydžio prekės nuotraukų peržiūros ir savininko nurodytas prekės pavadinimas, o ne klientų ar finansų registrai. Programa leidžia iki 60 kreipinių per UTC dieną, įskaitant prijungimo patikras. Tai papildoma programos riba, ne paslaugos nemokamos kvotos dydis. Savininkas turi pasirinkti „Workers Free“; programa mokamo plano neįjungia. Paslaugos limitai ar ryšio sutrikimai parodomi juodraštyje, nuotraukos lieka išsaugotos.
 
-Kainų paieška tikrina originalius produktų puslapius visame pasaulyje. Kitų valiutų pasiūlymai perskaičiuojami į eurus pagal ne senesnį kaip 7 dienų ECB kursą; išsaugoma originalo kaina, valiuta, kurso data ir šaltinis. Du ar daugiau skirtingų tinkamų pasiūlymų leidžia skaičiuoti medianą. Vienas tikslus aktyvus tokio pat modelio ir būklės pasiūlymas gali pateikti aiškiai pažymėtą preliminarią kainą. Greito pardavimo pasiūlymas yra 80 % rinkos orientyro. Naujos, naudotos ir pažeistos prekės, taip pat skirtingos komplektacijos nemaišomos. Tai prašomos skelbimų kainos, ne patvirtintų sandorių vertės; pristatymas ir importo mokesčiai nepridedami. Neįskaitomas modelis, nepatikimas atpažinimas ar palyginamų pasiūlymų trūkumas palieka kainas tuščias su paaiškinimu. Tokį aprašymą galima išsaugoti ir papildyti tikromis savininko kainomis. Matomas ekranas nėra įrodymas, kad visos prekės funkcijos veikia.
+Kainų paieška tikrina originalius pasiūlymų puslapius Lietuvos rinkai skirtose `.lt` svetainėse ir priima tik eurais nurodytas kainas. Užsienio domenų ir kitų valiutų pasiūlymai į šį įvertinimą neįtraukiami; valiutų perskaičiavimas šioje paieškoje nenaudojamas. Domenas `.lt` savaime nepatvirtina pardavėjo fizinės vietos. Du ar daugiau skirtingų tinkamų pasiūlymų leidžia skaičiuoti medianą. Vienas tikslus aktyvus tokio pat modelio ir būklės pasiūlymas gali pateikti aiškiai pažymėtą preliminarią kainą. Greito pardavimo pasiūlymas yra 80 % rinkos orientyro. Naujos, naudotos ir pažeistos prekės, taip pat skirtingos komplektacijos nemaišomos; prieštaringi šaltinių duomenys ar pernelyg skirtingos kainos neleidžia automatiškai patvirtinti įvertinimo. Tai prašomos skelbimų kainos, ne patvirtintų sandorių vertės; pristatymas neįskaičiuotas. Neįskaitomas modelis, nepatikimas atpažinimas ar palyginamų pasiūlymų trūkumas palieka kainas tuščias su paaiškinimu. Tokį aprašymą galima išsaugoti ir papildyti tikromis savininko kainomis. Matomas ekranas nėra įrodymas, kad visos prekės funkcijos veikia.
 
 Oficiali prijungimo dokumentacija: https://developers.cloudflare.com/workers-ai/get-started/rest-api/
 Nemokama kvota ir planai: https://developers.cloudflare.com/workers-ai/platform/pricing/
@@ -58,6 +59,12 @@ python auto_parts_server.py
 Programa duomenų bazės lenteles paruošia papildomomis, esamų duomenų nešalinančiomis migracijomis. Prieš pirmą paleidimą PostgreSQL naudotojui turi būti suteiktos šios programos lentelių kūrimo ir įprasto skaitymo / rašymo teisės. Neatidarykite duomenų bazės visam internetui vien tam, kad perkeltumėte svetainę; naudokite hostingo palaikomą autorizuotą jungtį.
 
 Hostingo HTTP būsenos patikrai naudokite kelią `/health`. Jis patikrina duomenų bazės ryšį ir grąžina `200`, kai sistema pasiekiama, arba `503`, kai duomenų bazė nepasiekiama. Atsakyme nėra prisijungimų ar verslo duomenų.
+
+## Atsarginės kopijos ir atkūrimas
+
+Paruoštas `auto_parts_recovery.py` įrankis, skirtas nuolatiniam hostingui: šifruota PostgreSQL kopija, paskutinių 14 kopijų saugojimas, vientisumo patikra, klaidų būsena ir atkūrimas tik į aiškiai patvirtintą tuščią bazę. `ops/` kataloge yra pasirenkamas kasdienio paleidimo šablonas. Visa konfigūracija ir patikrinto atkūrimo seka pateikta [AUTOVALTA-RECOVERY.md](AUTOVALTA-RECOVERY.md).
+
+**Gamybinės kopijos nepradedamos automatiškai diegiant svetainę.** Reikia patvirtintos nuolatinės saugyklos, atskirai laikomo rakto, kopijuojamos bazės jungties ir įjungto tvarkaraščio. Šiame paruošimo etape patikrintas atkūrimas su sintetiniais duomenimis atskiroje vietinėje bazėje, ne gyvos bazės eksportas. Veikiančioje sistemoje privalu sąžiningai rodyti „nesukonfigūruota“, kol kopijavimas iš tiesų neparuoštas. Nemokamo konteinerio laikinas diskas netinka ilgalaikei kopijai.
 
 ## Paleidimas su Docker
 
@@ -88,7 +95,9 @@ Naršyklės savininko prisijungimui būtinas teisingai sukonfigūruotas HTTPS ad
 
 ## Viešas paleidimas vėliau
 
-Savininkas nustatymuose įrašo tikrą telefoną arba el. paštą, veiklos vykdytojo vardą / įmonės pavadinimą, paslaugų teritoriją ir realiai teikiamas paslaugas. Viešo režimo įjungimui reikalingi šie kontaktai, veiklos vykdytojas, bent viena įjungta paslauga ir pasiekiama duomenų bazė. Transportavimo neįjunkite, kol nėra paruošto tralo ir patvirtinto paslaugos teikimo. Svetainės užklausa nėra automatiškai patvirtintas automobilio pirkimo ar transportavimo susitarimas.
+Savininkas nustatymuose įrašo tikrą kontaktinį telefoną, veiklos vykdytojo vardą / įmonės pavadinimą, paslaugų teritoriją ir realiai teikiamas paslaugas. El. paštas yra papildomas kontaktas ir nepakeičia telefono reikalavimo. Viešo režimo įjungimui reikalingi telefonas, veiklos vykdytojas, teritorija, bent viena įjungta paslauga, galiojantis HTTPS adresas, prieigos apsauga ir pasiekiama duomenų bazė. Transportavimo neįjunkite, kol nėra paruošto tralo ir patvirtinto paslaugos teikimo; aktyviai paslaugai būtini tikri transportavimo duomenys.
+
+Nustatymuose taip pat galima įrašyti konkrečią supirkimo, dalių atsiėmimo, pristatymo ir atsiskaitymo tvarką (`buy_details`, `pickup_details`, `delivery_details`, `payment_details`). Tušti laukai nesukuria išgalvotų adresų, terminų, kainų ar įsipareigojimų. Klientui rodoma bendra susitarimo eiga, o savininko patvirtintos sąlygos ją papildo. Svetainės užklausa nėra automatiškai patvirtintas automobilio pirkimo ar transportavimo susitarimas.
 
 Viešą režimą įjunkite tik atskirai nusprendę paleisti svetainę klientams. Patikrinkite anoniminį lankytoją: jis gali matyti tik patvirtintas parduodamas prekes ir pateikti užklausą, tačiau negali pasiekti savikainų, finansų, privačių vertinimų, klientų sąrašo, valdymo ar originalių nepriskirtų nuotraukų.
 
@@ -107,3 +116,17 @@ PostgreSQL integraciniams testams reikalingas `AUTO_PARTS_TEST_DATABASE_URL`, nu
 ## Tiesioginės prekių nuorodos
 
 Katalogo prekė turi adresą `/svetaine/dalys?preke=<uuid>`. Nuoroda atveria tos prekės nuotraukas, kainą, būseną ir susietą užklausos formą. Privačiame svetainės režime nuoroda neapeina prisijungimo. Viešame režime telefono dalinimosi langas atveriamas tik paspaudus „Dalintis“. Parduotoms prekėms nauja užklausa nesiūloma.
+
+Viešame režime serveris į nuorodos HTML įrašo konkrečios prekės pavadinimą, pirmą viešą nuotrauką, aprašymą ir viešą pardavimo kainą. Taip pat pateikiami Open Graph, socialinių kortelių ir Product / Offer duomenys. Paslėptos, nežinomos ir seniau nei 30 dienų parduotos prekės neatskleidžiamos. Paieškos sistemų žemėlapyje yra aktyvūs puslapiai ir parduodamų prekių nuorodos. Privatus režimas išlieka uždaras; socialinė platforma negalės nuskaityti privataus puslapio kortelės. Platformos gali kurį laiką išsaugoti ankstesnę viešą peržiūrą savo talpykloje.
+
+## Savininko pranešimai telefone
+
+Valdymo nustatymuose yra skiltis „Pranešimai apie klientų užklausas“. Savininkas šiame telefone paspaudžia „Įjungti šiame įrenginyje“ ir suteikia naršyklės prašomą leidimą. Tuomet gali išsiųsti bandomąjį pranešimą ir įsitikinti, kad jis pasirodo telefono pranešimų juostoje. Leidimo už savininką programa nesuteikia. Kiekvienas įrenginys prijungiamas atskirai, iki 5 įrenginių viename svetainės adrese. Atskiras mokamas SMS ar el. pašto siuntimo planas nenaudojamas.
+
+Palaikomos Google, Mozilla ir Apple Web Push paslaugos; pagrindinis telefono kelias — Chrome per HTTPS. Naršyklės, operacinės sistemos, interneto ryšio ir energijos taupymo nustatymai gali paveikti pranešimo gavimą. iPhone naršyklės gali reikalauti įdiegti svetainę į pradžios ekraną; tokia sąranka šiame etape telefonu nepatikrinta. Bandomasis pranešimas tikrinamas pačiame naudojamame įrenginyje, ne vien pagal serverio priimtą užklausą.
+
+Tik nauja viešai pateikta kliento užklausa sukuria pranešimą savininkui. Privati bandymo užklausa pranešimo nesukuria. Pranešime yra bendras tekstas ir nuoroda į „Klientai“; kliento vardas, telefono numeris, žinutė ar nuotraukos nesiunčiami. Užklausa ir siuntimo eilės įrašas išsaugomi vienoje PostgreSQL transakcijoje, o pranešimas siunčiamas atskirai. Laikini ryšio sutrikimai kartojami ribotai, pasenęs įrenginio prijungimas išjungiamas. Gavėjo ekrane turi būti parodytas pats pranešimas — vien eilės ar teikėjo patvirtinimas neįrodo gavimo telefone.
+
+VAPID privatus raktas ir įrenginių prenumeratos saugomi šifruoti naudojant esamą `AUTO_PARTS_SESSION_SECRET`. Jie negrąžinami naršyklei ir nepatenka į įprastą ZIP eksportą. Pilnai kopijuojant PostgreSQL reikia atskirai išsaugoti tą pačią session secret reikšmę. Pakeitus svetainės domeną, pranešimus naujame adrese reikia įjungti iš naujo. Paslaugos darbuotojas neprisideda prie privataus turinio talpyklos ir nesaugo valdymo puslapių neprisijungus.
+
+Techninės nuorodos: https://developer.mozilla.org/en-US/docs/Web/API/PushManager/subscribe ir https://github.com/web-push-libs/pywebpush .
