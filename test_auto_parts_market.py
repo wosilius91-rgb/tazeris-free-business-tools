@@ -350,7 +350,12 @@ class EstimateTests(unittest.TestCase):
         result = self.estimate_pages({URL1:page(product('1500000',priceCurrency='JPY'))},
                                      fx=ecb_xml(rates={'JPY':'150'}))
         self.assertIsNone(result['market'])
-        self.assertEqual(result['sources'], [])
+        self.assertIsNone(result['quick'])
+        self.assertEqual(result['pricing_state'], 'needs_price')
+        self.assertEqual(result['sources'], [
+            {'url': URL1, 'title': 'Search result', 'verified': False}])
+        self.assertNotIn('price', result['sources'][0])
+        self.assertNotIn('original_currency', result['sources'][0])
 
     def test_search_prices_alone_never_count_and_failed_pages_preserve_missing_state(self):
         hits = [{"href": URL1, "title": IDENTITY["name"] + " 20 €", "price": 20},
