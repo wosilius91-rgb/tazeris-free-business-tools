@@ -493,7 +493,10 @@ class ProviderPostgresTests(unittest.TestCase):
 
     def test_real_identity_and_original_pages_produce_editable_twenty_percent_suggestion(self):
         self.connect()
-        key = self.upload("Savininko testinė pastaba")
+        # A supplied identity now starts the separate manual-search route. This
+        # test covers automatic photo recognition and its original-page pricing.
+        key = self.upload()
+        self.assertEqual(self.job(key)["recognition"]["state"], "pending")
         urls = ["https://www.skelbiu.lt/skelbimai/president-teddy-ii-12345678.html",
                 "https://www.varle.lt/radijo-rysio-iranga/president-teddy-ii--87654321.html"]
 
@@ -504,10 +507,13 @@ class ProviderPostgresTests(unittest.TestCase):
                 "itemCondition": "https://schema.org/UsedCondition"}}
             return url, "<h1>" + IDENTITY["name"] + '</h1><script type="application/ld+json">' + json.dumps(offer) + "</script>"
 
+        # Patch the concrete class, not ddgs's first-import lazy proxy, so this
+        # isolated test cannot accidentally perform a real search.
         with provider({**IDENTITY, "market": 99999}) as calls, \
-             patch("ddgs.DDGS.text", return_value=[{"href": url} for url in urls]), \
+             patch("ddgs.ddgs.DDGS.text", return_value=[{"href": url} for url in urls]) as search, \
              patch("auto_parts_market._fetch_page", side_effect=fetch):
             self.assertTrue(queue.process_recognition(recognition.recognise))
+            search.assert_called()
         draft = self.job(key)["draft"]
         self.assertEqual((draft["market"], draft["quick"]), (140, 112))
         self.assertEqual(draft["pricing_state"], "priced")
