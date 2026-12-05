@@ -349,6 +349,31 @@ class EstimateTests(unittest.TestCase):
         self.assertTrue(result["preliminary"])
         self.assertEqual(result["comparable_count"], 1)
 
+    def test_fetched_canonical_snapshots_conflict_in_either_order(self):
+        # Distinct candidate URLs may resolve to the same canonical listing.
+        alias = URL1.replace("12345678", "12345679")
+        original = page(product("80"), canonical=URL1)
+        for conflicting in (page(product("120"), canonical=URL1),
+                            page(product("80", condition="NewCondition"), canonical=URL1)):
+            for pages in ({URL1: original, alias: conflicting},
+                          {alias: conflicting, URL1: original}):
+                with self.subTest(pages=list(pages)):
+                    result = self.estimate_pages({**pages, URL2: page(product("100"))})
+                    self.assertIsNone(result["market"])
+                    self.assertIsNone(result["quick"])
+                    self.assertEqual(result["pricing_state"], "needs_price")
+                    self.assertEqual(len(result["sources"]), 3)
+                    self.assertIn("prieštarauja", result["notice"])
+
+    def test_fetched_identical_canonical_snapshots_count_once(self):
+        alias = URL1.replace("12345678", "12345679")
+        result = self.estimate_pages({URL1: page(product("80")),
+                                      alias: page(product("80"), canonical=URL1),
+                                      URL2: page(product("100"))})
+        self.assertEqual((result["market"], result["quick"]), (90, 72))
+        self.assertEqual(result["comparable_count"], 2)
+        self.assertEqual(len(result["sources"]), 2)
+
     def test_unidentified_sepura_head_is_not_priced_like_complete_radio(self):
         identity = {**IDENTITY, "name": "Sepura TETRA radijo valdymo pultas", "search_query": "Sepura TETRA radijo valdymo pultas"}
         before = copy.deepcopy(identity)
