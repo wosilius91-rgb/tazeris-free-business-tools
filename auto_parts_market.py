@@ -62,6 +62,7 @@ _GENERIC_WORDS = frozenset("""
 _FAMILY_WORD = re.compile(r"^(?:radij|stotel|stoti|zarn|zibint|vamzd|au[sš]in|priekin|galin|kair|desin|naudot|nauj|original|automobil)\w*$")
 _ROMAN = {"i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x"}
 _SOLD_TEXT = re.compile(r"^(?:parduota|parduotas|preke\s+(?:isparduota|nebeturime)|skelbimas\s+(?:neaktyvus|pasibaiges)|sold\s*out|out\s*of\s*stock|sold|verkauft|nicht\s+verfugbar|vendido|vendu|verkocht)$")
+_LOCAL_ENDED_STATUS = re.compile(r"^(?:(?:si|sita)\s+)?(?:preke\s+(?:isparduota|parduota|nepasiekiama|nebeturime|nebera\s+sandelyje)|(?:sis\s+)?skelbimas\s+(?:neaktyvus|pasibaiges|nebegalioja|pasalintas|istrintas)|skelbimo\s+galiojimas\s+pasibaiges|(?:prekes\s+)?nera\s+sandelyje)$")
 _ENDED_TEXT = re.compile(r"(?:this listing (?:was |has )?ended|item is no longer available|listing has ended|angebot (?:wurde beendet|beendet)|este anuncio (?:ha finalizado|ya no esta disponible))", re.I)
 _DAMAGED_GLOBAL = re.compile(r"\b(?:defekt\w*|beschadigt\w*|beschadigd\w*|gebrochen\w*|afgeknipt|averiad\w*|defectuos\w*|endommag\w*|guasto|guasta|rotto|rotta|en\s+panne|para\s+piezas|pour\s+pieces|nicht\s+funktionsfahig)\b")
 
@@ -310,6 +311,9 @@ def validated_local_offer_evidence(source):
 
 
 class _Page(HTMLParser):
+    # Join status text across inline markup, but not unrelated block elements.
+    _STATUS_BREAKS = frozenset("address article aside blockquote br button dd div dl dt fieldset footer form h1 h2 h3 h4 h5 h6 header hr li main nav ol p section table td th tr ul script style noscript".split())
+
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.meta = {}
@@ -322,9 +326,12 @@ class _Page(HTMLParser):
         self._h1 = False
         self._title = False
         self._skip = 0
+        self._status_text = ""
 
     def handle_starttag(self, tag, attrs):
         a = dict(attrs)
+        if tag in self._STATUS_BREAKS:
+            self._status_text = ""
         if tag == "script":
             self._skip += 1
             if a.get("type", "").lower().split(";")[0] == "application/ld+json":
@@ -343,6 +350,8 @@ class _Page(HTMLParser):
             self.canonical = a.get("href")
 
     def handle_endtag(self, tag):
+        if tag in self._STATUS_BREAKS:
+            self._status_text = ""
         if tag == "script":
             if self._script is not None:
                 raw = "".join(self._script).strip()
@@ -369,8 +378,15 @@ class _Page(HTMLParser):
             self.h1.append(data)
         if self._title:
             self.title.append(data)
-        if _SOLD_TEXT.fullmatch(_norm(data.strip())) or _ENDED_TEXT.search(data):
-            self.sold = True
+        fragment = " ".join(_norm(data).split())
+        if not fragment:
+            return
+        self._status_text = (self._status_text + " " + fragment).strip()[-512:]
+        for status in (fragment, self._status_text):
+            status = status.rstrip(" .!…:")
+            if (_SOLD_TEXT.fullmatch(status) or _LOCAL_ENDED_STATUS.fullmatch(status)
+                    or _ENDED_TEXT.search(status)):
+                self.sold = True
 
 
 def _nodes(value):

@@ -97,6 +97,24 @@ class OriginalOfferTests(unittest.TestCase):
         self.assertIsNone(self.parse(product(title="Parduota President Teddy II CB radijo stotelė")))
         self.assertIsNone(self.parse(extra='<p>This listing was ended by the seller because the item is no longer available.</p>'))
 
+    def test_lithuanian_inactive_status_and_split_inline_markup_veto_stale_offer(self):
+        for marker in (
+                "<p>Šis skelbimas nebegalioja.</p>",
+                "<div>Skelbimas <strong>pašalintas</strong>!</div>",
+                "<div>Prekė <span>išparduota.</span></div>",
+                "<p>Skelbimo galiojimas pasibaigęs.</p>",
+                "<button>Nėra sandėlyje</button>",
+                "<div><b>Out</b> <span>of stock.</span></div>"):
+            with self.subTest(marker=marker):
+                self.assertIsNone(self.parse(extra=marker))
+        for marker in (
+                "<p>Jei prekė išparduota, susisiekite su mumis.</p>",
+                "<div>Prekė</div><div>nebegalioja kuponas</div>",
+                "<script>var message = 'Prekė išparduota';</script>",
+                "<p>Prekė yra sandėlyje.</p>"):
+            with self.subTest(marker=marker):
+                self.assertIsNotNone(self.parse(extra=marker))
+
     def test_ranges_conflicting_offers_and_conflicting_metadata_are_rejected(self):
         data = product()
         data["offers"] = {"@type": "AggregateOffer", "lowPrice": "50", "highPrice": "150", "priceCurrency": "EUR"}
