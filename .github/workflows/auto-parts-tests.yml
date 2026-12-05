@@ -10,6 +10,7 @@ on:
       - 'ops/autovalta-monitor*'
       - '.github/workflows/auto-parts-tests.yml'
       - '.github/workflows/autovalta-live-monitor.yml'
+      - '.github/workflows/verify-public-catalog.yml'
   workflow_dispatch:
 permissions:
   contents: read

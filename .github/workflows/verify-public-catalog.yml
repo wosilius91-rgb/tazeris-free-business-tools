@@ -1,6 +1,7 @@
 name: Verify public calculator catalogue
 on:
   push:
+    branches: [main]
     paths:
       - '.github/workflows/verify-public-catalog.yml'
       - 'calculators.py'

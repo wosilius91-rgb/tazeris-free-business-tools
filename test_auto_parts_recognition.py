@@ -583,7 +583,7 @@ class ProviderPostgresTests(unittest.TestCase):
         self.assertEqual(store.list_items(), [])
 
     def test_worker_services_both_queues_and_unconfigured_jobs_finish_with_clear_error(self):
-        from auto_parts_server import run_private_search_worker, _search_wake
+        from auto_parts_server import run_private_search_worker, run_private_recognition_worker, wake_private_workers
         keys = [self.upload() for _ in range(3)]
         manual = self.upload()
         queue.enqueue_search(manual, "Testinė savininko pasirinkta detalė", "", expected_revision=0)
@@ -594,11 +594,26 @@ class ProviderPostgresTests(unittest.TestCase):
             return []
 
         stop = threading.Event()
-        thread = threading.Thread(target=run_private_search_worker, args=(stop,), daemon=True)
-        with provider(IDENTITY) as calls, patch("ddgs.DDGS.text", side_effect=search):
-            thread.start()
+        workers = [threading.Thread(target=target, args=(stop,), daemon=True)
+                   for target in (run_private_search_worker, run_private_recognition_worker)]
+        with provider(IDENTITY) as calls, patch("ddgs.ddgs.DDGS.text", side_effect=search):
             try:
                 deadline = time.monotonic() + 6
+                # Startup now runs independent workers. Keep the fixture's
+                # recognition jobs pending until manual search finishes, so
+                # the existing non-starvation assertion is not a CPU race.
+                # Both real workers run; no queue/provider behavior is replaced.
+                with store.connection() as conn:
+                    conn.execute("SELECT id FROM auto_parts_valuation_queue WHERE id=ANY(%s::uuid[]) FOR UPDATE", (keys,)).fetchall()
+                    for worker in workers:
+                        worker.start()
+                    while time.monotonic() < deadline:
+                        if self.job(manual).get("search", {}).get("state") == "needs_review":
+                            break
+                        stop.wait(.03)
+                    else:
+                        self.fail("Manual search did not finish while recognition jobs were pending")
+                wake_private_workers()
                 while time.monotonic() < deadline:
                     if all(self.job(key)["recognition"]["state"] == "error" for key in keys) and self.job(manual).get("search", {}).get("state") == "needs_review":
                         break
@@ -607,9 +622,11 @@ class ProviderPostgresTests(unittest.TestCase):
                     self.fail("Worker did not finish both durable queues")
             finally:
                 stop.set()
-                _search_wake.set()
-                thread.join(6)
-            self.assertFalse(thread.is_alive())
+                wake_private_workers()
+                for worker in workers:
+                    if worker.ident is not None:
+                        worker.join(6)
+            self.assertTrue(all(not worker.is_alive() for worker in workers))
             self.assertEqual(calls, [])
         self.assertTrue(remaining_at_search)
         self.assertGreater(min(remaining_at_search), 0)
