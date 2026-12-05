@@ -69,7 +69,7 @@ def enqueue_recognition(key, expected_revision):
     if type(expected_revision) is not int or expected_revision<0: raise ValueError("Missing draft revision")
     with store.connection() as conn:
         initialize(conn)
-        row=conn.execute("""SELECT status,rejected_at,edit_revision,identity_payload,recognition_payload
+        row=conn.execute("""SELECT status,rejected_at,edit_revision,identity_payload,recognition_payload,search_payload
             FROM auto_parts_valuation_queue WHERE id=%s FOR UPDATE""",(key,)).fetchone()
         if not row: return None
         check_edit_revision(expected_revision,row[2])
@@ -77,7 +77,7 @@ def enqueue_recognition(key, expected_revision):
                 "SELECT 1 FROM auto_parts_inventory WHERE id=%s",(key,)).fetchone():
             raise store.InventoryConflict("Draft is no longer editable")
         previous=row[4] or {}
-        if previous.get("state") in ("pending","running"):
+        if row[5] is None and previous.get("state") in ("pending","running"):
             return dict(recognition={k:v for k,v in previous.items() if k!="token"},edit_revision=row[2])
         payload=new_recognition((row[3] or {}).get("name",""))
         conn.execute("""UPDATE auto_parts_valuation_queue SET status='pending',note=NULL,
@@ -94,12 +94,11 @@ def claim_recognition(target_id=None):
         initialize(conn)
         # Older hinted uploads accidentally queued both jobs. The owner-supplied
         # identity takes precedence; never send those photos to the AI provider
-        # or replace their manual price search. Repair only unstarted duplicate
-        # jobs, not inventory or completed/rejected drafts.
+        # or replace their manual price search. Fence even already leased legacy
+        # jobs; never touch inventory or completed/rejected drafts.
         conn.execute("""UPDATE auto_parts_valuation_queue q SET recognition_payload=NULL,updated_at=now()
             WHERE q.status='needs_review' AND q.rejected_at IS NULL
-              AND q.search_payload IS NOT NULL AND q.recognition_payload->>'state'='pending'
-              AND COALESCE((q.recognition_payload->>'attempts')::int,0)=0
+              AND q.search_payload IS NOT NULL AND q.recognition_payload IS NOT NULL
               AND (%s::uuid IS NULL OR q.id=%s::uuid)
               AND NOT EXISTS (SELECT 1 FROM auto_parts_inventory i WHERE i.id=q.id)""",(target_id,target_id))
         while True:
@@ -228,11 +227,11 @@ def finish_recognition(key, token, result=None, *, error=None, retryable=False):
     now=time.time()
     with store.connection() as conn:
         initialize(conn)
-        row=conn.execute("""SELECT status,rejected_at,recognition_payload,edit_revision
+        row=conn.execute("""SELECT status,rejected_at,recognition_payload,edit_revision,search_payload
             FROM auto_parts_valuation_queue WHERE id=%s FOR UPDATE""",(key,)).fetchone()
         if not row: return False
         state=row[2] or {}
-        if (row[0]=="completed" or row[1] is not None or state.get("state")!="running"
+        if (row[0]=="completed" or row[1] is not None or row[4] is not None or state.get("state")!="running"
                 or not isinstance(token,str) or not token or state.get("token")!=token
                 or state.get("edit_revision")!=row[3] or conn.execute(
                     "SELECT 1 FROM auto_parts_inventory WHERE id=%s",(key,)).fetchone()):
