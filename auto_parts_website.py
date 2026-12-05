@@ -37,7 +37,7 @@ def _configuration_checks(raw):
     services = services if isinstance(services, dict) else {}
     transport = raw.get("transport_details", "")
     return [
-        {"key": "contact", "label": "Kontaktinis telefonas arba el. paštas", "ready": bool(phone or email)},
+        {"key": "contact", "label": "Patvirtintas kontaktinis telefonas", "ready": bool(phone)},
         {"key": "operator", "label": "Veiklos vykdytojo duomenys", "ready": isinstance(operator, str) and bool(operator.strip())},
         {"key": "services", "label": "Aktyvios paslaugos", "ready": any(services.get(key) is True for key in inquiries.SERVICES)},
         {"key": "transport", "label": "Transporto duomenys, kai paslauga aktyvi",
@@ -117,7 +117,8 @@ def config():
     privacy_contact = " · ".join(value for value in (operator, contact) if value)
     return {
         "name": raw.get("name", "AUTOVALTA"), "phone": phone, "email": email,
-        "territory": raw.get("territory", ""), "transport_details": raw.get("transport_details", ""),
+        "territory": raw.get("territory", ""),
+        "transport_details": raw.get("transport_details", "") if (mode == "private" or raw.get("services", {}).get("transport") is True) else "",
         "services": {key: raw.get("services", {}).get(key) is True for key in sorted(inquiries.SERVICES)},
         "mode": mode, "accepting_inquiries": True,
         "privacy_contact": privacy_contact,
