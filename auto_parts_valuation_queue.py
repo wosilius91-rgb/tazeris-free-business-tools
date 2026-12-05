@@ -92,10 +92,21 @@ def claim_recognition(target_id=None):
     now=time.time()
     with store.connection() as conn:
         initialize(conn)
+        # Older hinted uploads accidentally queued both jobs. The owner-supplied
+        # identity takes precedence; never send those photos to the AI provider
+        # or replace their manual price search. Repair only unstarted duplicate
+        # jobs, not inventory or completed/rejected drafts.
+        conn.execute("""UPDATE auto_parts_valuation_queue q SET recognition_payload=NULL,updated_at=now()
+            WHERE q.status='needs_review' AND q.rejected_at IS NULL
+              AND q.search_payload IS NOT NULL AND q.recognition_payload->>'state'='pending'
+              AND COALESCE((q.recognition_payload->>'attempts')::int,0)=0
+              AND (%s::uuid IS NULL OR q.id=%s::uuid)
+              AND NOT EXISTS (SELECT 1 FROM auto_parts_inventory i WHERE i.id=q.id)""",(target_id,target_id))
         while True:
             row=conn.execute("""SELECT id,photos,previews,identity_payload,recognition_payload,edit_revision
                 FROM auto_parts_valuation_queue q
                 WHERE rejected_at IS NULL AND status<>'completed' AND draft_payload IS NULL
+                AND search_payload IS NULL
                 AND (%s::uuid IS NULL OR q.id=%s::uuid)
                 AND NOT EXISTS (SELECT 1 FROM auto_parts_inventory i WHERE i.id=q.id)
                 AND ((recognition_payload IS NULL AND status='pending' AND edit_revision=0)
@@ -323,7 +334,7 @@ def enqueue_details(key, photos, hint=""):
              json.dumps(identity,ensure_ascii=False) if identity else None,
              json.dumps(search,ensure_ascii=False) if search else None,
              json.dumps(labels,ensure_ascii=False) if labels is not None else None,
-             json.dumps(new_recognition(hint))))
+             json.dumps(new_recognition()) if not identity else None))
         return response(conn.execute(query,(key,)).fetchone())
 
 def enqueue(key, photos):

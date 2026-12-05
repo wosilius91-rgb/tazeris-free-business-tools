@@ -140,6 +140,41 @@ class RecognitionPostgres(unittest.TestCase):
         value.update(changes)
         return value
 
+    def test_owner_hint_queues_only_private_search_without_recognition_account(self):
+        key=str(uuid.uuid4())
+        initial=queue.enqueue_details(key,[self.photo],"Testinis OEM 123")
+        self.assertEqual(initial["status"],"needs_review")
+        self.assertEqual(initial["identity"]["name"],"Testinis OEM 123")
+        self.assertNotIn("recognition",initial)
+        self.assertIsNone(queue.claim_recognition(key))
+        repeated=queue.enqueue_details(key,[self.photo],"Kitas modelis")
+        self.assertEqual(repeated["search"]["search_id"],initial["search"]["search_id"])
+        self.assertEqual(repeated["identity"],initial["identity"])
+        self.assertTrue(queue.process_async_search(lambda name:(200,{"prices":[],"candidates":[],"notice":name})))
+        job=self.job(key)
+        self.assertEqual(job["search"]["state"],"needs_review")
+        self.assertEqual(job["search"]["notice"],"Testinis OEM 123")
+        self.assertIsNone(job["recognition"])
+        self.assertEqual(store.list_items(),[])
+        # Explicit recognition remains available, independently of manual search.
+        retry=queue.enqueue_recognition(key,job["edit_revision"])
+        self.assertEqual(retry["recognition"]["state"],"pending")
+        self.assertIsNone(self.job(key)["search"])
+        self.assertIsNotNone(queue.claim_recognition(key))
+
+    def test_legacy_dual_queue_prefers_manual_search(self):
+        key=str(uuid.uuid4())
+        initial=queue.enqueue_details(key,[self.photo],"Testinis OEM 456")
+        with store.connection() as conn:
+            conn.execute("UPDATE auto_parts_valuation_queue SET recognition_payload=%s::jsonb WHERE id=%s",
+                         (json.dumps(queue.new_recognition("Testinis OEM 456")),key))
+        self.assertIsNone(queue.claim_recognition(key))
+        job=self.job(key)
+        self.assertIsNone(job["recognition"])
+        self.assertEqual(job["search"]["search_id"],initial["search"]["search_id"])
+        self.assertEqual(job["edit_revision"],initial["edit_revision"])
+        self.assertEqual(store.list_items(),[])
+
     def test_no_inventory_until_explicit_editable_approval_and_duplicate_race(self):
         key=self.upload()
         claim=queue.claim_recognition()
