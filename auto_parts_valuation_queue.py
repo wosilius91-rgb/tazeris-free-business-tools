@@ -133,21 +133,38 @@ def recognition_draft(result):
     if not isinstance(description,str) or not 1<=len(description.strip())<=10000: raise ValueError("Missing description")
     raw_sources=result.get("sources",[])
     if not isinstance(raw_sources,list) or len(raw_sources)>50: raise ValueError("Invalid sources")
-    sources=[]
+    sources_by_key={}
+    conflicting_keys=set()
     for source in raw_sources:
         if not isinstance(source,dict): continue
         url=source.get("url","")
         if not isinstance(url,str) or len(url)>2048 or any(ord(c)<32 for c in url): continue
         try:
             url=_url(url)
+            key=comparable_listing_key(url)
             entry={"url":url,"title":str(source.get("title",""))[:300]}
             evidence=validated_local_offer_evidence(source)
-            if evidence is not None: entry=evidence
-            sources.append(entry)
+            previous=sources_by_key.get(key)
+            if evidence is not None:
+                if previous and previous.get("verified") is True:
+                    if (money(previous["price"])!=money(evidence["price"])
+                            or previous["condition"]!=evidence["condition"]):
+                        conflicting_keys.add(key)
+                    continue
+                entry=evidence
+            elif previous is not None:
+                continue
+            sources_by_key[key]=entry
         except (ValueError,TypeError): continue
+    # Aliases, tracking parameters and different display languages are not
+    # independent observations. Conflicting snapshots must not price a draft.
+    sources=list(sources_by_key.values())
+    verified=[source for source in sources if source.get("verified") is True]
+    local_prices=sorted(money(source["price"]) for source in verified)
+    mixed_conditions=len({source["condition"] for source in verified})>1
     market=quick=None
-    local_prices=sorted(money(source["price"]) for source in sources if source.get("verified") is True)
-    if result.get("market") is not None and result.get("pricing_state")!="needs_price" and local_prices:
+    if (result.get("market") is not None and result.get("pricing_state")!="needs_price"
+            and local_prices and not conflicting_keys and not mixed_conditions):
         if isinstance(result["market"],bool): raise ValueError("Invalid market price")
         cents=money(result["market"])
         n=len(local_prices)
@@ -157,6 +174,10 @@ def recognition_draft(result):
             quick=quick_sale_cents(cents)/100
     notice=result.get("notice","")
     if not isinstance(notice,str): notice=""
+    if conflicting_keys:
+        notice="To paties skelbimo kainos arba būklė prieštarauja viena kitai. Kaina nepatvirtinta; patikrinkite šaltinį."
+    elif mixed_conditions:
+        notice="Palyginimuose sumaišytos skirtingos prekių būklės. Kaina nepatvirtinta; patikslinkite būklę."
     confidence=result.get("confidence")
     if type(confidence) not in (int,float) or not 0<=confidence<=1: confidence=None
     count=sum(source.get("verified") is True for source in sources)
