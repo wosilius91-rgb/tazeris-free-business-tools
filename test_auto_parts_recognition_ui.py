@@ -4,6 +4,7 @@ No provider, live account, customer photo, paid recognition request or external
 listing is contacted. The real HTML and browser APIs run against mocked JSON.
 """
 import base64
+import errno
 from contextlib import contextmanager
 import http.server
 import json
@@ -14,7 +15,9 @@ import shutil
 import subprocess
 import tempfile
 import threading
+import time
 import unittest
+from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parent
 CHROME = shutil.which("google-chrome") or shutil.which("chromium") or shutil.which("chromium-browser")
@@ -243,6 +246,29 @@ frame.addEventListener('load',async()=>{
 
 
 @contextmanager
+def browser_profile():
+    """Chrome helpers can finish writing after the main process exits."""
+    profile = tempfile.mkdtemp(prefix="autovalta-browser-")
+    try:
+        yield profile
+    finally:
+        # Retry only temporary cleanup races, never hide persistent failures.
+        for attempt in range(10):
+            try:
+                shutil.rmtree(profile)
+                break
+            except FileNotFoundError:
+                if not os.path.exists(profile):
+                    break
+                if attempt == 9:
+                    raise
+            except OSError as exc:
+                if exc.errno not in (errno.ENOTEMPTY, errno.EBUSY) or attempt == 9:
+                    raise
+            time.sleep(0.2)
+
+
+@contextmanager
 def fixture_server(report=None):
     source = (ROOT / "auto_parts.html").read_text(encoding="utf-8")
     page = source.replace('<script type="module">', MOCK + '<script type="module">', 1).encode()
@@ -296,6 +322,32 @@ def fixture_server(report=None):
 
 
 class RecognitionUITests(unittest.TestCase):
+    def test_browser_profile_retries_transient_cleanup_race(self):
+        remove = shutil.rmtree
+        calls = []
+
+        def transient(path):
+            calls.append(path)
+            if len(calls) == 1:
+                raise OSError(errno.ENOTEMPTY, "simulated browser shutdown race")
+            return remove(path)
+
+        with mock.patch.object(shutil, "rmtree", side_effect=transient), mock.patch.object(time, "sleep"):
+            with browser_profile() as profile:
+                self.assertTrue(os.path.isdir(profile))
+        self.assertEqual(len(calls), 2)
+        self.assertFalse(os.path.exists(profile))
+
+    def test_browser_profile_does_not_hide_unrelated_cleanup_failure(self):
+        profile = tempfile.mkdtemp()
+        try:
+            with mock.patch.object(tempfile, "mkdtemp", return_value=profile), mock.patch.object(shutil, "rmtree", side_effect=PermissionError(errno.EACCES, "simulated permission error")):
+                with self.assertRaises(PermissionError):
+                    with browser_profile():
+                        pass
+        finally:
+            shutil.rmtree(profile)
+
     @unittest.skipUnless(NODE, "Node unavailable")
     def test_recognition_fixture_syntax(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -312,7 +364,7 @@ class RecognitionUITests(unittest.TestCase):
         # Virtual time can exhaust a JS polling deadline before they finish.
         # Use a real-time completion signal from the isolated parent page.
         report = {"event": threading.Event()}
-        with fixture_server(report) as base, tempfile.TemporaryDirectory() as profile, tempfile.TemporaryFile() as logs:
+        with fixture_server(report) as base, browser_profile() as profile, tempfile.TemporaryFile() as logs:
             browser = subprocess.Popen([
                 CHROME, "--headless=new", "--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu",
                 "--no-first-run", "--disable-background-networking", f"--user-data-dir={profile}",
@@ -339,7 +391,7 @@ class RecognitionUITests(unittest.TestCase):
         target = pathlib.Path(os.environ["AUTOVALTA_SCREENSHOT_DIR"]).resolve()
         target.mkdir(parents=True, exist_ok=True)
         output = target / "recognition-ready-mobile.png"
-        with fixture_server() as base, tempfile.TemporaryDirectory() as profile:
+        with fixture_server() as base, browser_profile() as profile:
             run = subprocess.run([
                 CHROME, "--headless=new", "--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu",
                 "--no-first-run", "--disable-background-networking", f"--user-data-dir={profile}",
