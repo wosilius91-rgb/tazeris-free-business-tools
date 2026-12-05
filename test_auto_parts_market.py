@@ -168,7 +168,7 @@ class OriginalOfferTests(unittest.TestCase):
                 self.assertEqual(self.parse(data)['condition'],'used')
 
     def test_lithuanian_condition_and_bundle_phrases(self):
-        for description in ("Naudota, kaip nauja.", "Lyg nauja."):
+        for description in ("Naudota, kaip nauja.", "Lyg nauja.", "Beveik nenaudota."):
             data = product()
             data["description"] = description
             with self.subTest(description=description):
@@ -185,7 +185,7 @@ class OriginalOfferTests(unittest.TestCase):
             data["description"] = description
             with self.subTest(description=description):
                 self.assertIsNone(self.parse(data))
-        for description in ("Tinka naudoti su mikrofonu.", "Mikrofonas nepridedamas."):
+        for description in ("Tinka naudoti su mikrofonu.", "Mikrofonas nepridedamas.", "Šiuo metu nenaudojama."):
             data = product()
             data["description"] = description
             with self.subTest(description=description):

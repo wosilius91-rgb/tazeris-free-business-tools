@@ -654,9 +654,9 @@ def _offer(offer, product, title, now):
         return None
     condition = next(iter(conditions), "unknown")
     text = _norm(title + " " + str(product.get("description", "")))
-    nearly_new = bool(re.search(r"\b(?:like new|kaip nauj[asoi]\w*|lyg nauj[asoi]\w*|practicamente nuevo|como nuevo|casi nuevo|zo goed als nieuw|wie neu|comme neuf)\b", text))
-    never_used = bool(re.search(r"\b(?:never used|not used|unused|nenaudot\w*|nenaudojam\w*|unbenutzt|ungebraucht)\b", text))
-    used_text = re.sub(r"\b(?:never used|not used|unused|nenaudot\w*|nenaudojam\w*|unbenutzt|ungebraucht)\b", "", text)
+    nearly_new = bool(re.search(r"\b(?:like new|beveik nenaudot\w*|kaip nauj[asoi]\w*|lyg nauj[asoi]\w*|practicamente nuevo|como nuevo|casi nuevo|zo goed als nieuw|wie neu|comme neuf)\b", text))
+    never_used = bool(re.search(r"\b(?:never used|not used|unused|nenaudot\w*|unbenutzt|ungebraucht)\b", text))
+    used_text = re.sub(r"\b(?:never used|not used|unused|nenaudot\w*|unbenutzt|ungebraucht)\b", "", text)
     used = nearly_new or bool(re.search(r"\b(?:naudot\w*|used|second.hand|gebraucht\w*|gebruikt\w*|usad[oa]s?|segunda mano|occasion)\b", used_text))
     new = not nearly_new and (never_used or bool(re.search(r"\b(?:naujas|nauja|new|neu|nieuw|nuevo|nueva|neuf|neuve)\b", text)))
     if used and new or condition == "used" and new or condition == "new" and used:
