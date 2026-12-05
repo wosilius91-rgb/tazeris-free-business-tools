@@ -685,6 +685,11 @@ def _offer(offer, product, title, now):
             return None
         if not _piece_unit(part):
             return None
+        # A top-level Offer can also be explicitly marked as a range,
+        # component, strikethrough or other non-current price. Do not treat
+        # that amount as a verified whole-item sale price.
+        if any(field in part for field in ("minPrice", "maxPrice", "priceComponent", "priceType")):
+            return None
         if part is not offer:
             # Price specifications can carry a different amount/currency,
             # time window, deposit or component price. An ambiguous price
@@ -696,8 +701,6 @@ def _offer(offer, product, title, now):
             if "price" in part and _cents(part["price"], max_amount=1000000 if currency == "EUR" else 1000000000000) != amount:
                 return None
             if "priceCurrency" in part and str(part["priceCurrency"]).upper() != currency:
-                return None
-            if any(field in part for field in ("minPrice", "maxPrice", "priceComponent", "priceType")):
                 return None
         for field in ("referenceQuantity", "eligibleQuantity"):
             if field in part and not _single_purchase_quantity(part[field], reference=field == "referenceQuantity"):
