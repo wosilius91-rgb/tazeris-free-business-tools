@@ -494,6 +494,14 @@ class ProviderPostgresTests(unittest.TestCase):
     def test_real_identity_and_original_pages_produce_editable_twenty_percent_suggestion(self):
         self.connect()
         key = self.upload("Savininko testinė pastaba")
+        # An owner-supplied identity now starts private manual search only.
+        # Exercise the provider path after an explicit recognition request.
+        job = self.job(key)
+        self.assertIsNone(job["recognition"])
+        self.assertEqual(job["search"]["state"], "queued")
+        retry = queue.enqueue_recognition(key, job["edit_revision"])
+        self.assertEqual(retry["recognition"]["hint"], "Savininko testinė pastaba")
+        self.assertIsNone(self.job(key)["search"])
         urls = ["https://www.skelbiu.lt/skelbimai/president-teddy-ii-12345678.html",
                 "https://www.varle.lt/radijo-rysio-iranga/president-teddy-ii--87654321.html"]
 
