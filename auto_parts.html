@@ -234,9 +234,16 @@ function openDraft(job, hint='',keepLocalCosts=false){
     waitingPhotoDraft={id:job.id,g:searchGeneration,name:el('sharedName').value,description:el('sharedDescription').value};
   }
   if(!identity.name&&job.labels)renderLabelCodes(job.labels.codes||[],()=>admin&&submissionId===job.id,job.labels.state==='failed'?'Etiketė nenuskaityta.':'');
-  if(!['pending','running','ready'].includes(job.recognition?.state)&&job.search?.search_id&&job.search.name===el('sharedName').value.trim()&&['queued','evaluating'].includes(job.search.state)){
-    activeSearch={id:job.id,searchId:job.search.search_id,name:job.search.name,g:searchGeneration,session:sessionGeneration};
-    el('sharedEvidence').textContent='Ieškoma papildomų kainų…';
+  if(!['pending','running','ready'].includes(job.recognition?.state)&&job.search?.search_id&&job.search.name===el('sharedName').value.trim()){
+    const search=job.search;
+    const a={id:job.id,searchId:search.search_id,name:search.name,g:searchGeneration,session:sessionGeneration};
+    if(['queued','evaluating'].includes(search.state)){
+      activeSearch=a;
+      el('sharedManualSearch').open=true;
+      el('sharedEvidence').textContent='Ieškoma papildomų kainų…';
+    }else if(['needs_review','failed'].includes(search.state)){
+      showSavedSearchResult(a,search);
+    }
   }
   for(const [id,value] of costs){el(id).value=value;localCostEdits.add(id)}
   updateApprovalState();
@@ -268,9 +275,7 @@ async function refreshRequests(catalogFresh=false){
       const job=requests.find(j=>j.id===a.id),d=job?.search;
       if(d?.search_id===a.searchId&&['needs_review','failed'].includes(d.state)){
         activeSearch=null;
-        const current=()=>admin&&a.session===sessionGeneration&&a.g===searchGeneration&&a.id===submissionId&&a.name===el('sharedName').value.trim();
-        const sources=[...(d.prices||[]),...(d.candidates||[])];
-        showComparableEvidence(a.name,sources,current,d.error||(sources.length<2?'Nerasta pakankamai pasiūlymų.':'Atverkite originalius skelbimus ir patvirtinkite kainas.'),false,d.search_id);
+        showSavedSearchResult(a,d);
       }else if(d?.search_id===a.searchId){
         el('sharedEvidence').textContent=d.state==='queued'?(d.retry_after?'Šaltiniai laikinai nepasiekiami. Paieška bus automatiškai kartojama.':'Paieška eilėje… Užklausa išsaugota.'):'Ieškoma kainų… Užklausa išsaugota.';
       }else if(job){
@@ -552,6 +557,13 @@ function priceInput(value){
   const cents=Number(whole)*100+Number(fraction.padEnd(2,'0'));
   return Number.isSafeInteger(cents)&&cents>0&&cents<=100000000?cents/100:NaN;
 }
+function showSavedSearchResult(a,d){
+  const current=()=>admin&&a.session===sessionGeneration&&a.g===searchGeneration&&a.id===submissionId&&a.name===el('sharedName').value.trim();
+  if(!current())return;
+  const sources=[...(d.prices||[]),...(d.candidates||[])];
+  el('sharedManualSearch').open=true;
+  showComparableEvidence(a.name,sources,current,d.error||d.notice||(sources.length<2?'Nerasta pakankamai pasiūlymų.':'Atverkite originalius skelbimus ir patvirtinkite kainas.'),false,d.search_id);
+}
 function showComparableEvidence(name,initial,current,note='',restoreConfirmed=false,searchId=null){
   if(!current())return;
   evidenceSearchId=searchId;
@@ -686,6 +698,11 @@ el('sharedFind').onclick=async()=>{
     const d=await api('valuation-requests/'+id+'/search',{name,description:el('sharedDescription').value.trim(),async:true,edit_revision:draftRevision});
     if(!current()||submissionId!==id)return;
     draftRevision=d.edit_revision??draftRevision;proposalReviewId=null;proposalDirty=true;
+    // The server invalidates the previous quote when a new search is accepted.
+    // Do not display its prices or evidence as if they were still current.
+    el('sharedMarket').value='';el('sharedQuick').value='';quickAuto=true;
+    showProposalSources([]);el('sharedRecognitionNote').textContent='Nauja paieška pradėta. Ankstesnė kaina nepatvirtinta.';
+    updateApprovalState();
     activeSearch={id,searchId:d.search_id,name,g,session:generation};
     el('sharedEvidence').textContent='Paieška užregistruota. Rezultatai automatiškai pasirodys čia.';
   }catch(e){if(current())showComparableEvidence(name,[],current,'Automatinė paieška nepavyko. Galite pridėti originalius skelbimus.')}

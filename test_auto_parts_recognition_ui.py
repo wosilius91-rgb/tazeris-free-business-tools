@@ -79,6 +79,15 @@ window.fetch=async (url,options={})=>{
  if(path.pathname==='/api/valuation-requests'&&method==='GET'){
   window.__requestReads++;return response({requests:clone(window.__jobs)});
  }
+ const search=path.pathname.match(/^\/api\/valuation-requests\/([a-f0-9-]{36})\/search$/);
+ if(search&&method==='POST'){
+  const job=window.__jobs.find(x=>x.id===search[1]);
+  if(!job||data.edit_revision!==job.edit_revision)return response({error:'Pasenęs juodraštis'},409);
+  job.edit_revision++;job.status='needs_review';job.recognition=null;job.draft=null;
+  job.identity={name:data.name,description:data.description};
+  job.search={state:'queued',name:data.name,search_id:crypto.randomUUID()};
+  return response({search_id:job.search.search_id,edit_revision:job.edit_revision});
+ }
  const change=path.pathname.match(/^\/api\/valuation-requests\/([a-f0-9-]{36})\/(draft|approve)$/);
  if(change&&method==='POST'){
   const job=window.__jobs.find(x=>x.id===change[1]);
@@ -226,6 +235,28 @@ frame.addEventListener('load',async()=>{
   check(recovered.id===conflictId&&recovered.edit_revision===1&&recovered.market===70&&recovered.quick===52.25,'Keep-my-edits action uses the latest server revision and exact owner prices');
   check(recoveredJob.draft.name==='Savininko pataisymai atpažinimo metu'&&recoveredJob.draft.quick===52.25&&!$('sharedCommit').disabled,'Recovered draft is saved and available for explicit approval');
   check(w.__approveWrites.length===1&&w.__items.length===1,'Resolving a draft conflict never automatically approves stock');
+  // A fresh manual search invalidates old quotes. A completed search is durable
+  // across closing and reopening the private draft, without trusting snippets.
+  const openJob=id=>$('sharedRequests').querySelectorAll('article')[w.__jobs.findIndex(job=>job.id===id)].querySelector('button').click();
+  openJob(otherId);
+  check($('sharedMarket').value==='20','Existing proposal visible before re-search');
+  $('sharedManualSearch').open=true;$('sharedFind').click();
+  const searched=w.__jobs.find(job=>job.id===otherId);
+  await until(()=>searched.search?.state==='queued'&&!$('sharedFind').disabled,'manual search queued');
+  check($('sharedMarket').value===''&&$('sharedQuick').value===''&&$('sharedCommit').disabled,'New search invalidates previous prices and approval');
+  openJob(conflictId);openJob(otherId);
+  check($('sharedManualSearch').open&&$('sharedEvidence').textContent.includes('Ieškoma'),'Reopened queued search resumes in the same form');
+  searched.search={...searched.search,state:'needs_review',prices:[{url:'https://example.lt/fixture-listing',title:'Nepatikrintas testinis skelbimas',price:99}],candidates:[],notice:'Nepatikrinta paieškos ištrauka.'};
+  await refreshRequests();
+  check($('sharedEvidence').querySelector('a[href="https://example.lt/fixture-listing"]'),'Completed search results appear after reopening');
+  check($('sharedEvidence').textContent.includes('Nepatikrinta paieškos ištrauka')&&!$('sharedEvidence').querySelector('input[type="checkbox"]').checked&&$('sharedMarket').value==='','Search excerpts remain unconfirmed');
+  openJob(conflictId);openJob(otherId);
+  check($('sharedManualSearch').open&&$('sharedEvidence').querySelector('a[href="https://example.lt/fixture-listing"]'),'Reopening a completed private search restores its saved evidence');
+  check($('sharedMarket').value===''&&$('sharedCommit').disabled,'Restored excerpts do not become sale prices');
+  searched.search={...searched.search,state:'failed',prices:[],candidates:[],error:'Testinė šaltinio klaida.'};
+  await refreshRequests();openJob(otherId);
+  check($('sharedEvidence').textContent.includes('Testinė šaltinio klaida.'),'Reopened failed search explains the saved failure');
+  check(w.__approveWrites.length===1&&w.__items.length===1,'Manual search and reopening never add stock');
   check(w.__unexpected.length===0,'Only supported same-origin APIs: '+w.__unexpected.join(';'));
   check(w.__errors.length===0,'No recognition JavaScript errors: '+w.__errors.join(';'));
   frame.src='/valdymas?fixture=unconfigured';await new Promise(resolve=>frame.addEventListener('load',resolve,{once:true}));
