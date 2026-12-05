@@ -167,6 +167,30 @@ class OriginalOfferTests(unittest.TestCase):
             with self.subTest(description=description):
                 self.assertEqual(self.parse(data)['condition'],'used')
 
+    def test_lithuanian_condition_and_bundle_phrases(self):
+        for description in ("Naudota, kaip nauja.", "Lyg nauja."):
+            data = product()
+            data["description"] = description
+            with self.subTest(description=description):
+                self.assertEqual(self.parse(data)["condition"], "used")
+        for description in ("Nenaudota, originalioje pakuotėje.", "Visiškai nenaudotas."):
+            data = product()
+            data["description"] = description
+            with self.subTest(description=description):
+                self.assertIsNone(self.parse(data))
+                data["offers"]["itemCondition"] = "https://schema.org/NewCondition"
+                self.assertEqual(self.parse(data)["condition"], "new")
+        for description in ("Parduodama su mikrofonu.", "Su antena."):
+            data = product()
+            data["description"] = description
+            with self.subTest(description=description):
+                self.assertIsNone(self.parse(data))
+        for description in ("Tinka naudoti su mikrofonu.", "Mikrofonas nepridedamas."):
+            data = product()
+            data["description"] = description
+            with self.subTest(description=description):
+                self.assertIsNotNone(self.parse(data))
+
     def test_bundle_in_description_is_not_the_bare_unit_but_exclusions_are_allowed(self):
         for description in ('Includes microphone, speaker and mounting bracket.',
                             'Microphone, speaker and control head.',
