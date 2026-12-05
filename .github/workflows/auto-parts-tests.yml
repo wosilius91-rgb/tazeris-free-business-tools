@@ -7,7 +7,9 @@ on:
       - 'test_auto_parts*'
       - 'Dockerfile.autovalta*'
       - 'ops/autovalta-backup*'
+      - 'ops/autovalta-monitor*'
       - '.github/workflows/auto-parts-tests.yml'
+      - '.github/workflows/autovalta-live-monitor.yml'
   workflow_dispatch:
 permissions:
   contents: read

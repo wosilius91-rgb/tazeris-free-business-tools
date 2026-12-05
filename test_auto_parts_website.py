@@ -190,7 +190,11 @@ async function run(){
   check($('inquiryPhotoList').children.length===2&&!$('addInquiryPhotos').disabled,'An attachment can be removed before sending');
   for(const size of [320,390]){frame.style.width=size+'px';await wait(30);check(d.documentElement.scrollWidth<=d.documentElement.clientWidth+2,'Contact with image previews fits '+size)}
   $('inquiry').querySelector('[data-view="privacy"]').click();
-  check(shown('privacy'),'Privacy information opens from consent');
+  check(shown('privacy'),'Privacy information opens from acknowledgement');
+  const privacy=d.querySelector('[data-page="privacy"]');
+  check($('consent').closest('label').textContent.trim()==='Susipažinau su privatumo informacija.','Form acknowledges notice without pretending consent is the contractual processing basis');
+  check(privacy.textContent.includes('prieš sudarant sutartį')&&privacy.textContent.includes('Užbaigtas užklausas peržiūrime'),'Privacy explains precontract purpose and completed-inquiry retention criteria');
+  check(privacy.textContent.includes('atsarginės kopijos')&&privacy.querySelector('a[href="https://vdai.lrv.lt/lt/"]')?.rel==='noopener noreferrer','Privacy explains backup limit and links to the official regulator');
   d.querySelector('[data-page="privacy"] [data-view="contact"]').click();
   check(shown('contact')&&$('customerName').value==='Testinis klientas'&&$('customerPhone').value==='+37060000002'&&$('notes').value==='Tik izoliuotas testas'&&$('consent').checked,'Reading privacy preserves the completed inquiry');
   check($('inquiryPhotoList').children.length===2,'Reading privacy retains attachment previews');

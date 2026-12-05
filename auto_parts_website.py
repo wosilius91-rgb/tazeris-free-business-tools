@@ -201,9 +201,10 @@ def public_image_allowed(path):
 def handle(h):
     path = urlparse(h.path).path
     update = re.fullmatch(r"/api/inquiries/([0-9a-fA-F-]{36})", path)
+    erase = re.fullmatch(r"/api/inquiries/([0-9a-fA-F-]{36})/erase", path)
     item_detail = re.fullmatch(r"/api/website/items/([^/]+)", path)
     website_paths = {"/api/website/config", "/api/website/items", "/api/website/inquiries"}
-    if path not in website_paths and path not in ("/api/inquiries", "/api/website/readiness") and update is None and item_detail is None:
+    if path not in website_paths and path not in ("/api/inquiries", "/api/website/readiness") and update is None and erase is None and item_detail is None:
         return False
     from auto_parts_api import admin, body, reply
     try:
@@ -216,7 +217,7 @@ def handle(h):
             if not valid_origin(h.headers.get("Origin", "")):
                 reply(h, 403, {"error": "Užklausą pateikite šios svetainės formoje."})
                 return True
-        if path in ("/api/inquiries", "/api/website/readiness") or update is not None:
+        if path in ("/api/inquiries", "/api/website/readiness") or update is not None or erase is not None:
             if not is_admin:
                 reply(h, 401, {"error": "Prisijunkite prie valdymo sistemos."})
                 return True
@@ -232,6 +233,8 @@ def handle(h):
                     limit=int(query.get("limit", ["100"])[0]), offset=int(query.get("offset", ["0"])[0])))
             elif update is not None and h.command == "POST":
                 reply(h, 200, inquiries.update_status(update.group(1), body(h, 2048)))
+            elif erase is not None and h.command == "POST":
+                reply(h, 200, inquiries.erase(erase.group(1), body(h, 2048)))
             else:
                 reply(h, 405, {"error": "Šis veiksmas neleidžiamas."})
             return True

@@ -60,6 +60,34 @@ Programa duomenų bazės lenteles paruošia papildomomis, esamų duomenų nešal
 
 Hostingo HTTP būsenos patikrai naudokite kelią `/health`. Jis patikrina duomenų bazės ryšį ir grąžina `200`, kai sistema pasiekiama, arba `503`, kai duomenų bazė nepasiekiama. Atsakyme nėra prisijungimų ar verslo duomenų.
 
+## Išorinė veikimo ir prieigos patikra
+
+`auto_parts_monitor.py` yra savarankiškas, tik Python standartinės bibliotekos reikalaujantis įrankis. Jam nereikia savininko slaptažodžio, API rakto ar duomenų bazės jungties. Numatyta tikrinti `https://tazeris-auto-parts.onrender.com`; perkėlus svetainę nurodomas tikras naujas HTTPS adresas be kelio, prievado ar prisijungimo duomenų.
+
+```bash
+python auto_parts_monitor.py --origin https://tazeris-auto-parts.onrender.com --expect-site auto
+```
+
+Patikra anonimiškai siunčia tik `GET` užklausas: tikrina `/health`, neprisijungusio lankytojo `/api/session`, finansų, ataskaitų, nustatymų, klientų užklausų ir privačių vertinimų prieigos apsaugą bei svetainės režimą. Režimas `auto` priima tiek uždarą svetainę, tiek sąmoningai viešai paleistą svetainę; pastarosios `/api/website/config` ir `/svetaine` turi būti pasiekiami klientui. `--expect-site private` arba `--expect-site public` papildomai tikrina numatytą režimą. Privatiems savininko API abiem režimais būtinas anoniminis `401` atsakymas. `/valdymas` prisijungimo ekranas gali teisėtai grąžinti `200`, todėl jo būsenos kodas nenaudojamas kaip privačių duomenų apsaugos įrodymas.
+
+Įrankis netikrina `/api/backup`, neeksportuoja duomenų ir neskaito privačių API atsakymų turinio net klaidingai gavęs `200`. Skaitomi tik riboto dydžio veikimo, sesijos ir viešo režimo JSON atsakymai; jų turinys į žurnalą nepatenka. Tikrinamas TLS sertifikatas ir adresas, neleidžiami peradresavimai, vietiniai arba privatūs DNS adresai; ryšys užmezgamas su prieš tai patikrintu IP. Aplinkos HTTP tarpinis serveris, naršyklės slapukai ir prisijungimo duomenys nenaudojami.
+
+Vieno paleidimo trukmė ribojama maždaug 175 sekundėmis. Užmigusiai nemokamai paslaugai `/health` užklausai skiriama iki 60 sekundžių ir prireikus vienas pakartojimas. Likusios užklausos turi 10 sekundžių numatytą ribą, siunčiamos ne daugiau kaip trimis lygiagrečiais ryšiais ir nekartojamos. Tai periodinė gedimų patikra; ji nežada išlaikyti nemokamos paslaugos nuolat veikiančios.
+
+Standartinėje išvestyje pateikiamas JSON su būsenomis, fiksuotais klaidų kodais ir UTC laiko žyma. Proceso baigimo kodai: `0` – visos patikros sėkmingos, `1` – nepavyko bent viena patikra, `2` – netinkama konfigūracija arba nepavyko paleisti įrankio. Klaidos pranešime nerodomi prisijungimai, klientų duomenys ar serverio atsakymų turinys.
+
+Saugyklos `.github/workflows/autovalta-live-monitor.yml` numato patikrą kas valandą, 23 minutę, ir patikrą pakeitus monitoriaus failus `main` šakoje. Šiuo paruošimo etapu workflow tikisi privataus svetainės režimo. Viešo paleidimo metu jo `--expect-site` pakeičiamas į `public`, o perkeliant – atnaujinamas tikrinamas adresas. Tvarkaraštis pradeda veikti tik workflow esant numatytojoje šakoje ir įjungus GitHub Actions; naujausią tikrą rezultatą reikia vertinti pagal Actions vykdymo istoriją. Suplanuotas GitHub vykdymas gali vėluoti arba būti praleistas, o viešoje saugykloje po 60 dienų be saugyklos veiklos tvarkaraštis automatiškai išjungiamas. Todėl tai nėra sekundžių tikslumo arba be priežiūros garantuojama stebėsena. Nepavykusi užduotis pažymima kaip nesėkminga; šis įrankis pats nesiunčia SMS, el. laiškų ar telefono pranešimų. GitHub pranešimų gavimas priklauso nuo paskyros ir pranešimų nustatymų; suplanuoto darbo gavėjas susietas su paskutiniu cron tvarkaraštį pakeitusiu naudotoju. Oficialios taisyklės: [GitHub suplanuoti darbai](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule).
+
+2026-12-05 monitorius įjungtas numatytojoje `main` šakoje, įrašu `1dfca2ea2f4c143232718a1d4277e7ac9d769faf`. Pirmasis tikras GitHub Actions darbas `145702433743` sėkmingai patikrino 11 izoliuotų testų ir visas 10 veikiančios svetainės patikrų. Patvirtintas privatus režimas; pirmasis `/health` atsakymas užtruko apie 17,4 sekundės, visa išorinė patikra – apie 18 sekundžių. Tai konkretaus vykdymo rezultatas, o ne būsimo pasiekiamumo garantija.
+
+Sėkminga anoniminė patikra patvirtina tik tuo metu patikrintą programos, duomenų bazės ir prieigos atsakymą. Ji neįrodo atsarginės kopijos buvimo, atkūrimo sėkmės, atpažinimo paslaugos prijungimo ar pranešimo gavimo telefone. Dėl šios patikros nereikia atidaryti tiesioginės PostgreSQL prieigos iš interneto.
+
+Izoliuoti monitoriaus testai naudoja vietinį TLS serverį ir sintetinius duomenis; produkcinio adreso jie neliečia. Sertifikatų bandymo duomenims sukurti reikalinga `openssl` programa:
+
+```bash
+python -m unittest test_auto_parts_monitor -v
+```
+
 ## Atsarginės kopijos ir atkūrimas
 
 Paruoštas `auto_parts_recovery.py` įrankis, skirtas nuolatiniam hostingui: šifruota PostgreSQL kopija, paskutinių 14 kopijų saugojimas, vientisumo patikra, klaidų būsena ir atkūrimas tik į aiškiai patvirtintą tuščią bazę. `ops/` kataloge yra pasirenkamas kasdienio paleidimo šablonas. Visa konfigūracija ir patikrinto atkūrimo seka pateikta [AUTOVALTA-RECOVERY.md](AUTOVALTA-RECOVERY.md).

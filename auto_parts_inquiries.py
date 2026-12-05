@@ -24,7 +24,9 @@ import auto_parts_storage as store
 SERVICES = frozenset(("buy", "transport", "parts"))
 STATUSES = frozenset(("new", "contacted", "done"))
 MODES = frozenset(("private", "public"))
-CONSENT_VERSION = "2026-12-04-v1"
+# Historical transport/database names are retained for compatible form retries.
+# This records acknowledgement of the privacy notice, not blanket legal consent.
+CONSENT_VERSION = "2026-12-05-v2"
 MAX_PHOTOS = 3
 MAX_PHOTO_BYTES = 1024 * 1024
 MAX_PHOTO_DIMENSION = 1600
@@ -43,6 +45,13 @@ class InquiryConflict(InquiryError):
 
 class InquiryNotFound(InquiryError):
     status = 404
+
+
+class InquiryErased(InquiryError):
+    status = 410
+
+    def __init__(self):
+        super().__init__("Šios užklausos asmens duomenys jau ištrinti. Atnaujinkite sąrašą.")
 
 
 class RateLimited(InquiryError):
@@ -328,9 +337,11 @@ def create(data, *, mode="private", client_address="", config=None):
         initialize(conn)
         # Serialise by request ID before looking up or throttling a retry.
         conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", (key,))
-        existing = conn.execute("SELECT payload_hash,reference,mode FROM auto_parts_inquiries WHERE id=%s",
+        existing = conn.execute("SELECT payload_hash,reference,mode,payload ? 'erased_at' FROM auto_parts_inquiries WHERE id=%s",
                                 (key,)).fetchone()
         if existing is not None:
+            if existing[3]:
+                raise InquiryErased()
             if not hmac.compare_digest(existing[0], digest):
                 raise InquiryConflict("Ši užklausa jau išsaugota kitais duomenimis. Atnaujinkite formą.")
             return _receipt(key, existing[1], existing[2], True)
@@ -362,6 +373,8 @@ def create(data, *, mode="private", client_address="", config=None):
             photo = unique_photos[photo_key]
             conn.execute("INSERT INTO auto_parts_images (id,mime,data) VALUES (%s,%s,%s) ON CONFLICT DO NOTHING",
                          (photo["id"], photo["mime"], photo["data"]))
+        if prepared:
+            store.lock_image_references(conn, stored["photo_paths"])
         conn.execute("""INSERT INTO auto_parts_inquiries
             (id,reference,payload,payload_hash,mode,source,consent_version)
             VALUES (%s,%s,%s::jsonb,%s,%s,%s,%s)""",
@@ -379,14 +392,20 @@ _SELECT = "id,reference,payload,mode,source,status,revision,created_at,updated_a
 
 def _row(row):
     key, reference, payload, mode, source, status, revision, created, updated, consent = row
+    result = dict(id=str(key), reference=reference, mode=mode, source=source, status=status,
+                  revision=revision, created_at=created.isoformat(), updated_at=updated.isoformat(),
+                  erased_at=payload.get("erased_at"))
+    if "erased_at" in payload:
+        # A tombstone is an explicit allowlist. Do not accidentally return an
+        # old contact, photograph or item snapshot added to a legacy payload.
+        return dict(result, photos=[])
     fields = ("service", "name", "phone", "email", "vehicle", "place", "notes", "item_id", "item_snapshot")
     photos = payload.get("photo_paths", [])
     photos = ([path for path in photos if isinstance(path, str)
                and re.fullmatch(r"/api/image/[0-9a-f]{64}", path)][:MAX_PHOTOS]
               if isinstance(photos, list) else [])
-    return dict({name: payload[name] for name in fields if name in payload}, photos=photos, id=str(key),
-                reference=reference, mode=mode, source=source, status=status, revision=revision,
-                created_at=created.isoformat(), updated_at=updated.isoformat(), consent_at=consent.isoformat())
+    return dict(result, **{name: payload[name] for name in fields if name in payload},
+                photos=photos, consent_at=consent.isoformat())
 
 
 def list_requests(*, status=None, mode=None, service=None, q="", limit=100, offset=0):
@@ -434,10 +453,114 @@ def update_status(key, data):
     with store.connection() as conn:
         initialize(conn)
         row = conn.execute("UPDATE auto_parts_inquiries SET status=%s,revision=revision+1,updated_at=now() "
-                           "WHERE id=%s AND revision=%s RETURNING " + _SELECT,
+                           "WHERE id=%s AND revision=%s AND NOT (payload ? 'erased_at') RETURNING " + _SELECT,
                            (data["status"], key, data["revision"])).fetchone()
         if row is None:
-            if conn.execute("SELECT 1 FROM auto_parts_inquiries WHERE id=%s", (key,)).fetchone() is None:
+            existing = conn.execute("SELECT payload ? 'erased_at' FROM auto_parts_inquiries WHERE id=%s", (key,)).fetchone()
+            if existing is None:
                 raise InquiryNotFound("Užklausa nerasta.")
+            if existing[0]:
+                raise InquiryErased()
             raise InquiryConflict("Užklausa jau pakeista kitame lange. Atnaujinkite sąrašą.")
     return {"ok": True, "inquiry": _row(row)}
+
+
+def _erase_attachments(conn, inquiry_id, payload):
+    """Delete only attachment bytes with no other committed application use.
+
+    New inquiry, stock and valuation references take FOR KEY SHARE locks on
+    the same rows. Once our FOR UPDATE locks are acquired, each fresh query
+    sees writers which committed before those locks, while later writers wait
+    and must reject a deleted image. Reference scans deliberately take no row
+    locks on stock or valuations, whose writers may already hold those rows.
+    """
+    paths = payload.get("photo_paths", [])
+    if not isinstance(paths, list):
+        return [], 0
+    keys = sorted({path.rsplit("/", 1)[-1] for path in paths
+                   if isinstance(path, str) and re.fullmatch(r"/api/image/[0-9a-f]{64}", path)})
+    if not keys:
+        return [], 0
+    rows = conn.execute("SELECT id FROM auto_parts_images WHERE id=ANY(%s) ORDER BY id FOR UPDATE", (keys,)).fetchall()
+    has_queue = conn.execute("SELECT to_regclass('auto_parts_valuation_queue')").fetchone()[0] is not None
+    removed, shared = [], 0
+    for (image_id,) in rows:
+        path = "/api/image/" + image_id
+        gallery = json.dumps([path])
+        protected = conn.execute("""SELECT EXISTS(
+            SELECT 1 FROM auto_parts_inventory WHERE payload->>'photo'=%s OR payload->'photos' @> %s::jsonb
+            ) OR EXISTS(
+            SELECT 1 FROM auto_parts_inquiries WHERE id<>%s AND payload->'photo_paths' @> %s::jsonb
+            )""", (path, gallery, inquiry_id, gallery)).fetchone()[0]
+        if not protected and has_queue:
+            protected = conn.execute("SELECT EXISTS(SELECT 1 FROM auto_parts_valuation_queue WHERE photos @> %s::jsonb)",
+                                     (gallery,)).fetchone()[0]
+        if protected:
+            shared += 1
+        else:
+            removed.append(image_id)
+    if removed:
+        conn.execute("DELETE FROM auto_parts_images WHERE id=ANY(%s)", (removed,))
+    return removed, shared
+
+
+def erase(key, data):
+    """Erase one completed inquiry's personal data after explicit owner review.
+
+    The non-content tombstone keeps only the request's administrative identity
+    and timestamps so an old form retry cannot restore erased personal data.
+    No automatic retention policy, bulk deletion, or financial change occurs.
+    """
+    key = identifier(key)
+    if (not isinstance(data, dict) or set(data) != {"revision", "confirm"}
+            or type(data["revision"]) is not int or data["revision"] < 1
+            or data["confirm"] is not True):
+        raise InquiryError("Patvirtinkite duomenų ištrynimą ir atnaujinkite užklausos versiją.")
+    with store.connection() as conn:
+        initialize(conn)
+        # Use the same per-ID fence as create(), then lock the status/revision.
+        # A retry cannot reinsert content between the check and the tombstone.
+        conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", (key,))
+        existing = conn.execute("SELECT " + _SELECT + " FROM auto_parts_inquiries WHERE id=%s FOR UPDATE", (key,)).fetchone()
+        if existing is None:
+            raise InquiryNotFound("Užklausa nerasta.")
+        payload = existing[2]
+        if "erased_at" in payload:
+            raise InquiryErased()
+        if existing[6] != data["revision"]:
+            raise InquiryConflict("Užklausa jau pakeista kitame lange. Atnaujinkite sąrašą.")
+        if existing[5] != "done":
+            raise InquiryConflict("Asmens duomenis galima ištrinti tik užbaigus užklausą.")
+
+        removed, shared = _erase_attachments(conn, key, payload)
+
+        # Remove idle contact fingerprints as well as the original payload
+        # digest. A rate bucket concurrently reserved by a new submission has
+        # no inquiry linkage and remains that submission's security counter.
+        # Never wait for its lock while holding images: create() reserves rate
+        # buckets before images, so a blocking DELETE would invert lock order.
+        contact_keys = []
+        if payload.get("phone"):
+            contact_keys.append(_fingerprint("phone:" + payload["phone"]))
+        if payload.get("email"):
+            contact_keys.append(_fingerprint("email:" + payload["email"].casefold()))
+        if contact_keys:
+            conn.execute("""WITH idle AS (
+                SELECT bucket,fingerprint FROM auto_parts_inquiry_throttle
+                WHERE fingerprint=ANY(%s) FOR UPDATE SKIP LOCKED
+            ) DELETE FROM auto_parts_inquiry_throttle target USING idle
+              WHERE target.bucket=idle.bucket AND target.fingerprint=idle.fingerprint""", (contact_keys,))
+        if conn.execute("SELECT to_regclass('auto_parts_push_outbox')").fetchone()[0] is not None:
+            # Deleting also invalidates a leased worker's completion token;
+            # already transmitted generic notifications cannot be recalled.
+            conn.execute("DELETE FROM auto_parts_push_outbox WHERE event_id=%s AND kind='inquiry'", (key,))
+
+        row = conn.execute("""UPDATE auto_parts_inquiries SET
+            payload=jsonb_build_object('erased_at',now()), payload_hash=%s,
+            consent_version='',consent_at=now(),revision=revision+1,updated_at=now()
+            WHERE id=%s RETURNING """ + _SELECT, ("0" * 64, key)).fetchone()
+    if removed:
+        from auto_parts_image_delivery import invalidate_photos
+        invalidate_photos(removed)
+    return {"ok": True, "inquiry": _row(row),
+            "erasure": {"deleted_photos": len(removed), "retained_shared_photos": shared}}

@@ -588,6 +588,7 @@ def deployment_smoke_check(port):
    lambda v:not public or isinstance(v,dict) and isinstance(v.get('items'),list) and len(v['items'])<=24 and isinstance(v.get('has_more'),bool)),
   ('website_product_access','/api/website/items/00000000-0000-4000-8000-000000000000','GET',origin,404 if public else 401,lambda v:True),
   ('private_inquiries','/api/inquiries','GET',origin,401,lambda v:True),
+  ('private_inquiry_erasure','/api/inquiries/00000000-0000-4000-8000-000000000000/erase','GET',origin,401,lambda v:True),
   ('private_inquiry_write','/api/website/inquiries','POST','https://invalid.example',403,lambda v:True),
   ('database_health','/health','GET',origin,200,lambda v:v=={'status':'ok'}),
  )

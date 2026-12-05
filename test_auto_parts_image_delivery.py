@@ -29,6 +29,9 @@ class ImageDeliveryTests(unittest.TestCase):
     def setUp(self):
         delivery._CACHE.clear()
         self.addCleanup(delivery._CACHE.clear)
+        self.exists = patch.object(store, "image_exists", return_value=True)
+        self.exists.start()
+        self.addCleanup(self.exists.stop)
 
     def test_large_photo_is_smaller_original_exact_and_native_jpeg_decode_reduced(self):
         # Noise gives this generated photograph-like fixture enough detail that
@@ -211,6 +214,7 @@ class ImageHttpPrivacyTests(unittest.TestCase):
         self.rows = [{"status": "available", "photo": self.path, "photos": [self.path]}]
         self.stack.enter_context(patch.object(api, "image_references", side_effect=lambda path: self.rows))
         self.lookup = self.stack.enter_context(patch.object(store, "get_image", side_effect=lambda key: self.original if key == self.key else None))
+        self.stack.enter_context(patch.object(store, "image_exists", side_effect=lambda key: key == self.key))
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         thread.start()

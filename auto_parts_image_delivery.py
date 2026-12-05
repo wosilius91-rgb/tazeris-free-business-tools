@@ -75,8 +75,19 @@ class DerivativeCache:
             self.entries.clear()
             self.bytes = 0
 
+    def discard_photos(self, image_ids):
+        with self.lock:
+            for key in tuple(self.entries):
+                if isinstance(key, tuple) and len(key) >= 2 and key[0] == "photo" and key[1] in image_ids:
+                    self._remove(key)
+
 
 _CACHE = DerivativeCache()
+
+
+def invalidate_photos(image_ids):
+    """Forget local derivatives only after the erasure transaction commits."""
+    _CACHE.discard_photos(frozenset(image_ids))
 
 
 def requested_width(query, widths, default=None):
@@ -177,6 +188,12 @@ def photo_response(image_id, query="", *, authorized=False):
     width = requested_width(query, PHOTO_WIDTHS)
     if width is None:
         return store.get_image(image_id)
+    # Other application processes may have erased this source after caching
+    # their own preview. Authorization and source existence precede every hit.
+    # A response already in flight at erasure time may finish naturally.
+    if not store.image_exists(image_id):
+        invalidate_photos([image_id])
+        return None
     return _preview(("photo", image_id, width), lambda: store.get_image(image_id), width)
 
 

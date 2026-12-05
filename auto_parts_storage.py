@@ -80,6 +80,29 @@ def get_image(key):
         row = conn.execute("SELECT mime,data FROM auto_parts_images WHERE id=%s", (key,)).fetchone()
     return (row[0], bytes(row[1])) if row else None
 
+def image_exists(key):
+    """Check deletion across processes without transferring original bytes."""
+    with connection() as conn:
+        return conn.execute("SELECT 1 FROM auto_parts_images WHERE id=%s", (key,)).fetchone() is not None
+
+def lock_image_references(conn, paths):
+    """Keep every referenced image alive until its new reference commits.
+
+    Inquiry erasure takes conflicting FOR UPDATE locks before checking all
+    references. A photo removed before this lock must be uploaded again; no
+    valuation or inventory row may commit a dangling link. Lock in hash order
+    so overlapping galleries cannot deadlock each other.
+    """
+    import re
+    if not isinstance(paths, list) or not paths or any(
+            not isinstance(path, str) or not re.fullmatch(r"/api/image/[0-9a-f]{64}", path)
+            for path in paths):
+        raise ValueError("Invalid photos")
+    keys = sorted({path.rsplit("/", 1)[-1] for path in paths})
+    rows = conn.execute("SELECT id FROM auto_parts_images WHERE id=ANY(%s) ORDER BY id FOR KEY SHARE", (keys,)).fetchall()
+    if [row[0] for row in rows] != keys:
+        raise ValueError("Nuotrauka nebepasiekiama. Įkelkite ją dar kartą.")
+
 class InventoryConflict(ValueError):
     """The same submission identifier cannot create a different item."""
 
@@ -125,9 +148,7 @@ def approve_valuation(key, data):
             raise InventoryConflict("Vertinimas dar vyksta. Palaukite rezultato.")
         photos=row[0]
         if not isinstance(photos,list) or not 1<=len(photos)<=6: raise ValueError("Invalid photos")
-        for path in photos:
-            if not isinstance(path,str) or not conn.execute("SELECT 1 FROM auto_parts_images WHERE id=%s",
-                (path.rsplit("/",1)[-1],)).fetchone(): raise ValueError("Missing photo")
+        lock_image_references(conn, photos)
         payload=dict(fields,photo=photos[0],photos=photos,status="available",sources=draft.get("sources",[]),
             valuation_method="owner_confirmed",approval_fingerprint=fingerprint,
             approved_at=datetime.now(timezone.utc).isoformat(),
@@ -180,6 +201,7 @@ def insert_item(payload, request_id=None, search_id=None, edit_revision=None):
                     raise InventoryConflict("Vertinimas pasikeitė. Atverkite naujausią juodraštį ir patikrinkite kainas.")
             if queued is None and (search_id is not None or edit_revision is not None):
                 raise InventoryConflict("Nerastas vertinimo juodraštis")
+        lock_image_references(conn, payload.get("photos", [payload.get("photo")]))
         inserted = conn.execute(
             "INSERT INTO auto_parts_inventory (id,payload) VALUES (%s,%s::jsonb) ON CONFLICT (id) DO NOTHING RETURNING id",
             (key,json.dumps(payload,ensure_ascii=False))

@@ -324,6 +324,7 @@ def enqueue_details(key, photos, hint=""):
         labels=merge_candidates(label_results)
     with store.connection() as conn:
         initialize(conn)
+        store.lock_image_references(conn, photos)
         conn.execute("""INSERT INTO auto_parts_valuation_queue
             (id,photos,previews,status,identity_payload,search_payload,label_payload,recognition_payload)
             VALUES (%s,%s::jsonb,%s::jsonb,%s,%s::jsonb,%s::jsonb,%s::jsonb,%s::jsonb)

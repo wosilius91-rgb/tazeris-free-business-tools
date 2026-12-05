@@ -72,6 +72,14 @@ python auto_parts_recovery.py restore /var/backups/autovalta/tikras-kopijos-fail
 
 `autovalta_restore` turi tiksliai sutapti su paskirties bazės pavadinimu. Po atkūrimo paleiskite svetainę privačiu režimu ir patikrinkite prekių, originalių nuotraukų, finansų, užklausų, nustatymų bei savininko prieigos veikimą. Galutinį domeno nukreipimą atlikite tik įsitikinę, kad atkūrimas tinkamas. Atkurkite tik savo patikimus archyvus, nes PostgreSQL atkūrimas vykdo juose esančias duomenų bazės komandas.
 
+### Po kopijos padarymo ištrinti klientų duomenys
+
+Senesnėje kopijoje gali būti užklausų, kontaktų ir nuotraukų, kurie vėliau jau buvo ištrinti veikiančioje sistemoje. Atkūrimas neturi tyliai grąžinti šių duomenų į aktyvų naudojimą. Prieš atverdamas atkurtą svetainę klientams, savininkas arba jo įgaliotas operatorius sutikrina po kopijos datos žinomus ištrynimo įrašus ir prašymus. Atkurtoje privačioje sistemoje per savininko peržiūrą pakartotinai pašalinami atitinkami kontaktai, užklausos ir joms priklausančios nuotraukos. Nuotraukoms, kurias dar teisėtai naudoja kiti įrašai, taikoma programos nuorodų patikra.
+
+Jei naujesni ištrynimo įrašai ar prašymai nepasiekiami, negalima teigti, kad ankstesni ištrynimai išsaugoti. Kol sutikrinimas nebaigtas, atkurta sistema lieka privačiame režime, o atkurtų kontaktų negalima naudoti susisiekimui su klientais. Pats atkūrimo įrankis vėlesnių prašymų iš kitų sistemų nesurenka ir jų automatiškai nepritaiko.
+
+Ištrynimas veikiančioje duomenų bazėje savaime nepakeičia anksčiau sukurtų šifruotų kopijų. Kasdienės kopijos ir paskutinių 14 kopijų saugojimas taikomi tik iš tikrųjų sukonfigūravus bei įjungus nurodytą tvarkaraštį. Tai 14 kopijų limitas, o ne besąlyginė 14 kalendorinių dienų garantija; nutrūkus kopijavimui ankstesni failai automatiškai pagal amžių neištrinami. Kopijų prieigą, galiojantį saugojimo terminą ir ištrynimo prašymų sutikrinimą po atkūrimo prižiūri operatorius.
+
 ## Automatinis kasdienis paleidimas
 
 `ops/autovalta-backup.service`, `ops/autovalta-backup.timer` ir `ops/autovalta-backup.env.example` yra Linux `systemd` šablonai. Tvarkaraštis: kasdien nuo 04:15 iki 04:30 Lietuvos laiku (`Europe/Vilnius`), išsaugoma 14 paskutinių kopijų. Laikmatis pats taiko vasaros ir žiemos laiką; kopijų būsenos failuose laiko žymos saugomos UTC. Šablonų keliai `/opt/autovalta`, `/etc/autovalta` ir `/var/backups/autovalta` pritaikomi tikram hostingui.
