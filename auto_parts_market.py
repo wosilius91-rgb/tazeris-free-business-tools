@@ -310,6 +310,19 @@ def validated_local_offer_evidence(source):
     return entry
 
 
+class _DuplicateStructuredKey(ValueError):
+    """JSON with repeated keys does not identify a unique offer."""
+
+
+def _unique_json_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise _DuplicateStructuredKey("Repeated structured data key")
+        result[key] = value
+    return result
+
+
 class _Page(HTMLParser):
     # Join status text across inline markup, but not unrelated block elements.
     _STATUS_BREAKS = frozenset("address article aside blockquote br button dd div dl dt fieldset footer form h1 h2 h3 h4 h5 h6 header hr li main nav ol p section table td th tr ul script style noscript".split())
@@ -322,6 +335,7 @@ class _Page(HTMLParser):
         self.h1 = []
         self.title = []
         self.sold = False
+        self.ambiguous_json = False
         self._script = None
         self._h1 = False
         self._title = False
@@ -357,7 +371,9 @@ class _Page(HTMLParser):
                 raw = "".join(self._script).strip()
                 if len(raw) <= 512000:
                     try:
-                        self.json.append(json.loads(raw))
+                        self.json.append(json.loads(raw, object_pairs_hook=_unique_json_object))
+                    except _DuplicateStructuredKey:
+                        self.ambiguous_json = True
                     except (ValueError, RecursionError):
                         pass
                 self._script = None
@@ -409,7 +425,13 @@ def _types(node):
 def _cents(value, *, max_amount=1000000):
     if isinstance(value, bool) or not isinstance(value, (str, float, int, Decimal)):
         return None
-    raw = re.sub(r"[ \u00a0\u202f]", "", str(value))
+    raw = str(value).strip()
+    # Interior whitespace is allowed only as a real thousands separator.
+    # Otherwise "80 90" or "1 00" would silently become a fabricated price.
+    if re.search(r"[ \u00a0\u202f]", raw):
+        if not re.fullmatch(r"[0-9]{1,3}(?:[ \u00a0\u202f][0-9]{3})+(?:[,.][0-9]{1,2})?", raw):
+            return None
+        raw = re.sub(r"[ \u00a0\u202f]", "", raw)
     if re.fullmatch(r"\d{1,3}(?:\.\d{3})+,\d{1,2}", raw):
         raw = raw.replace(".", "").replace(",", ".")
     elif re.fullmatch(r"\d{1,3}(?:,\d{3})+\.\d{1,2}", raw):
@@ -740,7 +762,7 @@ def parse_product_page(url, html, identity, *, now=None):
             return None
         page = _Page()
         page.feed(html)
-        if page.sold:
+        if page.sold or page.ambiguous_json:
             return None
         canonical = _url(urljoin(url, page.canonical)) if page.canonical else url
         if urlsplit(canonical).hostname.removeprefix("www.") != urlsplit(url).hostname.removeprefix("www."):

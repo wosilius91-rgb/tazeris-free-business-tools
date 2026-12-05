@@ -62,6 +62,30 @@ class OriginalOfferTests(unittest.TestCase):
         self.assertNotIn("admin_confirmed", result)
         self.assertEqual(result["observed_at"], NOW.isoformat())
 
+    def test_structured_duplicate_keys_never_override_price_or_availability(self):
+        for original, duplicate in (
+                ('"price": "80.00"', '"price": "15.00", "price": "80.00"'),
+                ('"availability": "https://schema.org/InStock"',
+                 '"availability": "https://schema.org/SoldOut", "availability": "https://schema.org/InStock"'),
+                ('"priceCurrency": "EUR"', '"priceCurrency": "USD", "priceCurrency": "EUR"')):
+            with self.subTest(duplicate=duplicate):
+                document = page().replace(original, duplicate)
+                self.assertNotEqual(document, page())
+                self.assertIsNone(market.parse_product_page(URL1, document, IDENTITY, now=NOW))
+        # OpenGraph must not rescue a page whose structured offer has duplicate keys.
+        meta = '<meta property="og:type" content="product"><meta property="product:price:amount" content="80"><meta property="product:price:currency" content="EUR"><meta property="product:availability" content="in stock">'
+        document = page(extra=meta).replace('"price": "80.00"', '"price": "15.00", "price": "80.00"')
+        self.assertIsNone(market.parse_product_page(URL1, document, IDENTITY, now=NOW))
+
+    def test_grouped_price_requires_valid_thousands_separator(self):
+        for amount in ("8 0", "80 90", "1 00", "1  000", "1 000 00", "1, 50", "1 000.000,00"):
+            with self.subTest(amount=amount):
+                self.assertIsNone(self.parse(product(amount)))
+        for amount, expected in (("1 000,50", 1000.5), ("1\u00a0000.50", 1000.5),
+                                 ("12\u202f345,67", 12345.67), (" 80.00 ", 80)):
+            with self.subTest(amount=amount):
+                self.assertEqual(self.parse(product(amount))["price"], expected)
+
     def test_active_offer_requires_currency_availability_condition_and_current_date(self):
         variations = [
             {"priceCurrency": "$"}, {"priceCurrency": ""}, {"availability": "https://schema.org/SoldOut"},
