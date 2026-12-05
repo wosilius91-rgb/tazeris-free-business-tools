@@ -79,6 +79,19 @@ class OriginalOfferTests(unittest.TestCase):
         source = self.parse(product(priceCurrency="USD"))
         self.assertEqual((source["price"], source["currency"]), (80, "USD"))
 
+    def test_structured_inventory_vetoes_stale_instock_even_with_numeric_strings(self):
+        for stock in ({"value": "0"}, {"value": "-1"}, {"value": "NaN"},
+                      {"value": "Infinity"}, {"value": True}, {"value": "unknown"},
+                      {"maxValue": "0"}, {"minValue": 0, "maxValue": 3},
+                      {"minValue": 3, "maxValue": 2}, {"value": 4, "maxValue": 3},
+                      {"value": 1, "minValue": 2}, "0"):
+            with self.subTest(stock=stock):
+                self.assertIsNone(self.parse(product(inventoryLevel=stock)))
+        for stock in ({"value": "1"}, {"value": 3}, {"minValue": 1, "maxValue": 4},
+                      {"value": "2", "minValue": 1, "maxValue": 3}):
+            with self.subTest(stock=stock):
+                self.assertIsNotNone(self.parse(product(inventoryLevel=stock)))
+
     def test_sold_page_marker_vetoes_stale_instock_jsonld(self):
         self.assertIsNone(self.parse(extra='<strong class="status">PARDUOTA</strong>'))
         self.assertIsNone(self.parse(product(title="Parduota President Teddy II CB radijo stotelė")))
