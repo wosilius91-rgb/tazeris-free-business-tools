@@ -215,6 +215,45 @@ class CatalogPostgresTests(unittest.TestCase):
         self.assertEqual(fresh["items"][0]["id"], key(900))
         self.assertEqual(fresh["total"], 505)
 
+    def test_unseen_price_change_returns_http_refresh_instead_of_skipping_item(self):
+        with self.http() as call:
+            status, raw, _ = call("/api/website/items?sort=low")
+            self.assertEqual(status, 200)
+            first = json.loads(raw)
+            self.assertNotIn(key(301), {value["id"] for value in first["items"]})
+            with store.connection() as conn:
+                conn.execute("UPDATE auto_parts_inventory SET payload=payload || '{\"quick\":0.01}'::jsonb WHERE id=%s", (key(301),))
+            status, raw, _ = call("/api/website/items?" + urlencode({"sort": "low", "cursor": first["next_cursor"]}))
+            self.assertEqual(status, 400)
+            self.assertIn("Atnaujinkite katalogą", json.loads(raw)["error"])
+            status, raw, _ = call("/api/website/items?sort=low")
+            self.assertEqual(status, 200)
+            fresh = json.loads(raw)
+            self.assertEqual(fresh["items"][0]["id"], key(301))
+            self.assertEqual(fresh["total"], 504)
+
+    def test_delete_hide_and_filter_membership_edits_invalidate_all_sort_cursors(self):
+        for sort in ("default", "low", "high"):
+            for mutation in ("delete", "hide", "name", "kind"):
+                with self.subTest(sort=sort, mutation=mutation):
+                    query = {"sort": sort, "kind": "car"} if mutation == "kind" else {"sort": sort, "q": "Prekė"}
+                    first = catalog.page(urlencode(query))
+                    self.assertTrue(first["has_more"])
+                    try:
+                        with store.connection() as conn:
+                            if mutation == "delete":
+                                conn.execute("DELETE FROM auto_parts_inventory WHERE id=%s", (key(450),))
+                            else:
+                                update = {"website_visible": False} if mutation == "hide" else {"name": "Neatitinkantis filtras", "description": "Kitas aprašymas"} if mutation == "name" else {"kind": "part"}
+                                conn.execute("UPDATE auto_parts_inventory SET payload=payload || %s::jsonb WHERE id=%s", (json.dumps(update), key(450)))
+                        with self.assertRaisesRegex(catalog.CatalogQueryError, "Katalogas pasikeitė"):
+                            catalog.page(urlencode({**query, "cursor": first["next_cursor"]}))
+                    finally:
+                        with store.connection() as conn:
+                            conn.execute("INSERT INTO auto_parts_inventory(id,payload,created_at) VALUES (%s,%s::jsonb,%s) "
+                                         "ON CONFLICT(id) DO UPDATE SET payload=excluded.payload,created_at=excluded.created_at",
+                                         (key(450), json.dumps(self.rows[key(450)]), self.now - timedelta(seconds=450)))
+
     def test_equal_date_and_price_ties_use_uuid_for_stable_cursors(self):
         tied_date = self.now - timedelta(milliseconds=1)
         for number in range(1000, 1030):
@@ -236,8 +275,11 @@ class CatalogPostgresTests(unittest.TestCase):
         self.assertNotIn(key(1), {row["id"] for row in page["items"]})
         self.assertEqual(page["total"], 503)
         self.assertIsNone(page["featured"])
-        second = catalog.page(urlencode({"cursor": page["next_cursor"]}))
-        self.assertFalse({row["id"] for row in page["items"]} & {row["id"] for row in second["items"]})
+        with self.assertRaisesRegex(catalog.CatalogQueryError, "Katalogas pasikeitė"):
+            catalog.page(urlencode({"cursor": page["next_cursor"]}))
+        refreshed = catalog.page()
+        self.assertEqual(refreshed["total"], 503)
+        self.assertNotIn(key(1), {row["id"] for row in refreshed["items"]})
 
     def test_home_featured_can_be_beyond_first_sold_page(self):
         with store.connection() as conn:

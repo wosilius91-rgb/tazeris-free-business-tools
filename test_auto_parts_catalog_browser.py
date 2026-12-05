@@ -87,7 +87,10 @@ window.addEventListener('load',async()=>{
   await until(()=>$('formresult').textContent.includes('Jūsų užklausa gauta.'),'real persisted inquiry');
   check($('formresult').textContent.includes('AV-'),'Saved inquiry has actual reference');
   check(d.documentElement.scrollWidth<=d.documentElement.clientWidth+2,'Mobile inquiry confirmation fits');
-  check(!d.body.textContent.includes('PRIVATE_500_SENTINEL'),'Owner information never appears');
+  // The local assertion script itself contains the sentinel. Inspect rendered
+  // application content, while API projection is checked independently in PG.
+  const content=d.body.cloneNode(true);content.querySelectorAll('script,style').forEach(node=>node.remove());
+  check(!content.textContent.includes('PRIVATE_500_SENTINEL'),'Owner information never appears');
   result='PASS '+checks+' real catalog browser assertions';
  }catch(error){result='FAIL '+checks+' '+error.message}
  document.getElementById('fixtureResult').textContent=result;

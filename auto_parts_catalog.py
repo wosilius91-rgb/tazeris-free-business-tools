@@ -21,7 +21,7 @@ import auto_parts_storage as store
 
 PAGE_SIZE = 24
 CURSOR_TTL = 1800
-_CURSOR_AAD = b"AUTOVALTA public catalog cursor v1\0"
+_CURSOR_AAD = b"AUTOVALTA public catalog cursor v2\0"
 _UUID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\Z")
 _PUBLIC_SQL = """(SELECT coalesce(jsonb_object_agg(k,v),'{}'::jsonb)
     FROM jsonb_each(payload) AS props(k,v)
@@ -70,8 +70,16 @@ def _signature(raw):
     return hmac.new(_secret(), _CURSOR_AAD + raw, hashlib.sha256).digest()
 
 
-def _encode_cursor(options, snapshot, order_key):
-    raw = json.dumps({"v": 1, "at": snapshot.isoformat(), "f": _binding(options), "k": order_key},
+def _generation(candidates):
+    digest = hashlib.sha256()
+    for candidate in candidates:
+        digest.update(json.dumps(candidate, separators=(",", ":")).encode())
+        digest.update(b"\n")
+    return digest.hexdigest()
+
+
+def _encode_cursor(options, snapshot, order_key, generation):
+    raw = json.dumps({"v": 2, "at": snapshot.isoformat(), "f": _binding(options), "k": order_key, "g": generation},
                      separators=(",", ":")).encode()
     return _b64(raw) + "." + _b64(_signature(raw))
 
@@ -79,7 +87,7 @@ def _encode_cursor(options, snapshot, order_key):
 def _decode_cursor(options, now):
     value = options["cursor"]
     if not value:
-        return now, None
+        return now, None, None
     if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,1400}\.[A-Za-z0-9_-]{43}", value):
         raise ValueError("Invalid catalog cursor")
     try:
@@ -89,8 +97,9 @@ def _decode_cursor(options, now):
         if not hmac.compare_digest(_signature(raw), signature):
             raise ValueError("Invalid catalog signature")
         data = json.loads(raw)
-        if (not isinstance(data, dict) or set(data) != {"v", "at", "f", "k"}
-                or type(data["v"]) is not int or data["v"] != 1 or data["f"] != _binding(options)
+        if (not isinstance(data, dict) or set(data) != {"v", "at", "f", "k", "g"}
+                or type(data["v"]) is not int or data["v"] != 2 or data["f"] != _binding(options)
+                or not isinstance(data["g"], str) or not re.fullmatch(r"[0-9a-f]{64}", data["g"])
                 or not isinstance(data["at"], str) or len(data["at"]) > 64
                 or not isinstance(data["k"], list) or len(data["k"]) != 4
                 or any(type(data["k"][index]) is not int or abs(data["k"][index]) >= 2 ** 129 for index in (0, 2, 3))
@@ -99,7 +108,7 @@ def _decode_cursor(options, now):
         snapshot = datetime.fromisoformat(data["at"])
         if snapshot.tzinfo is None or not 0 <= (now - snapshot).total_seconds() <= CURSOR_TTL:
             raise ValueError("Expired catalog cursor")
-        return snapshot.astimezone(timezone.utc), tuple(data["k"])
+        return snapshot.astimezone(timezone.utc), tuple(data["k"]), data["g"]
     except (ValueError, TypeError, UnicodeError, KeyError, OverflowError, RecursionError) as exc:
         raise ValueError("Invalid or expired catalog cursor") from exc
 
@@ -157,7 +166,7 @@ def page(query=""):
     now = _now()
     try:
         options = filters(query)
-        snapshot, after = _decode_cursor(options, now)
+        snapshot, after, previous_generation = _decode_cursor(options, now)
     except ValueError:
         raise CatalogQueryError("Paieškos nuoroda netinkama arba nebegalioja. Atnaujinkite katalogą ir pakartokite paiešką.") from None
     include_featured = not options["q"] and options["kind"] == "all" and options["sort"] == "default" and after is None
@@ -189,6 +198,12 @@ def page(query=""):
             if status == "available":
                 available_keys.add(str(key))
         candidates.sort()
+        # A price/filter edit can move an unseen row behind a keyset boundary.
+        # Detect order or membership drift instead of silently omitting that
+        # item. New inserts beyond the creation snapshot do not affect this hash.
+        generation = _generation(candidates)
+        if previous_generation is not None and not hmac.compare_digest(previous_generation, generation):
+            raise CatalogQueryError("Katalogas pasikeitė. Atnaujinkite katalogą ir tęskite paiešką.")
         featured_key = next((key for _, key in candidates if key in available_keys), None) if include_featured else None
         total = len(candidates)
         remaining = candidates if after is None else [entry for entry in candidates if entry[0] > after]
@@ -204,7 +219,7 @@ def page(query=""):
         total = max(0, total - sum(key not in visible for _, key in selected))
         items = [_project(visible[key]) for _, key in selected[:PAGE_SIZE] if key in visible]
         has_more = len(remaining) > PAGE_SIZE
-        next_cursor = _encode_cursor(options, snapshot, selected[PAGE_SIZE - 1][0]) if has_more else None
+        next_cursor = _encode_cursor(options, snapshot, selected[PAGE_SIZE - 1][0], generation) if has_more else None
         result = {"items": items, "total": total, "has_more": has_more, "next_cursor": next_cursor}
         if include_featured:
             featured = visible.get(featured_key)
