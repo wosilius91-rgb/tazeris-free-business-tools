@@ -74,10 +74,10 @@ class RecognitionDraftEvidenceTests(unittest.TestCase):
                     verified=True, active=True, identity_match="exact",
                     observed_at="2026-12-05T00:00:00+00:00")
 
-    def draft(self, sources, market):
+    def draft(self, sources, market, condition="used_unknown"):
         return queue.recognition_draft(dict(name=IDENTITY["name"],
             description=IDENTITY["description"], sources=sources,
-            market=market, pricing_state="ready"))
+            condition=condition, market=market, pricing_state="ready"))
 
     def test_listing_aliases_do_not_inflate_comparable_count(self):
         first=self.offer("https://www.skelbiu.lt/skelbimai/radija-12345678.html")
@@ -112,6 +112,29 @@ class RecognitionDraftEvidenceTests(unittest.TestCase):
                 self.assertIsNone(draft["quick"])
                 self.assertEqual(draft["pricing_state"], "needs_price")
                 self.assertIn("nepatvirtinta", draft["notice"])
+
+    def test_recognition_draft_rechecks_condition_against_target(self):
+        new = self.offer("https://www.skelbiu.lt/skelbimai/radija-12345678.html", 100, "new")
+        used = self.offer("https://www.skelbiu.lt/skelbimai/radija-87654321.html", 100, "used")
+        for sources, condition in (([new], "used_unknown"), ([used], "new"), ([used], "unknown")):
+            with self.subTest(condition=condition, sources=sources):
+                draft = self.draft(sources, 100, condition)
+                self.assertIsNone(draft["market"])
+                self.assertIsNone(draft["quick"])
+                self.assertEqual(draft["pricing_state"], "needs_price")
+                self.assertIn("nepatvirtinta", draft["notice"])
+        self.assertEqual(self.draft([new], 100, "new")["market"], 100)
+        self.assertEqual(self.draft([used], 100, "used_unknown")["market"], 100)
+
+    def test_recognition_draft_rechecks_price_dispersion(self):
+        first = self.offer("https://www.skelbiu.lt/skelbimai/radija-12345678.html", 100)
+        second = self.offer("https://www.skelbiu.lt/skelbimai/radija-87654321.html", 300)
+        draft = self.draft([first, second], 200)
+        self.assertIsNone(draft["market"])
+        self.assertIsNone(draft["quick"])
+        self.assertIn("labai skiriasi", draft["notice"])
+        second["price"] = 250
+        self.assertEqual(self.draft([first, second], 175)["market"], 175)
 
     def test_verified_original_replaces_search_excerpt(self):
         url="https://www.skelbiu.lt/skelbimai/radija-12345678.html"
