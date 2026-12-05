@@ -133,6 +133,30 @@ class OriginalOfferTests(unittest.TestCase):
         repeated[1] = {**copy.deepcopy(data), 'sku':'different-variant-456'}
         self.assertIsNone(self.parse(repeated))
 
+    def test_only_single_whole_item_purchase_prices_are_comparable(self):
+        for changes in (
+                {"unitCode": "MTR"}, {"unitText": "metras"},
+                {"billingDuration": "P1M"},
+                {"eligibleQuantity": {"minValue": 2, "unitCode": "C62"}},
+                {"priceSpecification": {"unitCode": "KGM"}},
+                {"priceSpecification": {"unitText": "m"}},
+                {"priceSpecification": {"billingDuration": 12}},
+                {"priceSpecification": {"billingStart": 1}},
+                {"priceSpecification": {"referenceQuantity": {"value": True}}},
+                {"priceSpecification": {"referenceQuantity": {"value": "NaN"}}},
+                {"priceSpecification": {"referenceQuantity": {"minValue": 1, "maxValue": 5}}},
+                {"priceSpecification": {"referenceQuantity": 1}},
+                {"priceSpecification": None}):
+            with self.subTest(changes=changes):
+                self.assertIsNone(self.parse(product(**changes)))
+        for changes in (
+                {"unitCode": "H87", "unitText": "vnt."},
+                {"eligibleQuantity": {"minValue": 1, "maxValue": 5}},
+                {"priceSpecification": {"referenceQuantity": {"value": "1", "unitCode": "EA"}}},
+                {"priceSpecification": {"referenceQuantity": {"minValue": 1, "maxValue": 1}}}):
+            with self.subTest(changes=changes):
+                self.assertEqual(self.parse(product(**changes))["price"], 80)
+
     def test_product_and_offer_condition_must_agree(self):
         for value in ("NewCondition", "DamagedCondition", ""):
             with self.subTest(value=value):
