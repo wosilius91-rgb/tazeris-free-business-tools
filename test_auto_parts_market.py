@@ -157,6 +157,29 @@ class OriginalOfferTests(unittest.TestCase):
             with self.subTest(changes=changes):
                 self.assertEqual(self.parse(product(**changes))["price"], 80)
 
+    def test_nested_price_specification_must_describe_the_same_whole_purchase(self):
+        for spec in (
+                {"price": "8.00"},
+                {"priceCurrency": "USD"},
+                {"price": True},
+                {"validThrough": "2026-12-03"},
+                {"validFrom": "2026-12-05"},
+                {"@type": "CompoundPriceSpecification"},
+                {"@type": "DeliveryChargeSpecification"},
+                {"priceType": "https://schema.org/StrikethroughPrice"},
+                {"minPrice": 20, "maxPrice": 100},
+                {"priceComponent": {"price": 8}},
+                {"referenceQuantity": {"value": 1, "minValue": 1, "maxValue": 5}}):
+            with self.subTest(spec=spec):
+                self.assertIsNone(self.parse(product(priceSpecification=spec)))
+        for spec in (
+                {"@type": "UnitPriceSpecification", "price": "80.00", "priceCurrency": "EUR",
+                 "referenceQuantity": {"value": 1, "unitCode": "C62"}},
+                {"@type": "PriceSpecification", "price": 80, "priceCurrency": "eur",
+                 "validThrough": "2026-12-04"}):
+            with self.subTest(spec=spec):
+                self.assertEqual(self.parse(product(priceSpecification=spec))["price"], 80)
+
     def test_product_and_offer_condition_must_agree(self):
         for value in ("NewCondition", "DamagedCondition", ""):
             with self.subTest(value=value):

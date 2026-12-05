@@ -623,8 +623,10 @@ def _single_purchase_quantity(quantity, *, reference):
         return False
     if (lower is not None and lower > 1) or (upper is not None and upper < 1):
         return False
-    if reference and exact is None:
-        return lower == upper == 1
+    if reference:
+        # A reference price must refer to exactly one item, not an interval
+        # containing one alongside other possible quantities.
+        return (exact == 1 or lower == upper == 1) and all(v == 1 for v in values.values())
     return True
 
 
@@ -683,6 +685,20 @@ def _offer(offer, product, title, now):
             return None
         if not _piece_unit(part):
             return None
+        if part is not offer:
+            # Price specifications can carry a different amount/currency,
+            # time window, deposit or component price. An ambiguous price
+            # is not evidence of the full single-item purchase price.
+            if _types(part) - {"pricespecification", "unitpricespecification"}:
+                return None
+            if not _date_valid(part, now):
+                return None
+            if "price" in part and _cents(part["price"], max_amount=1000000 if currency == "EUR" else 1000000000000) != amount:
+                return None
+            if "priceCurrency" in part and str(part["priceCurrency"]).upper() != currency:
+                return None
+            if any(field in part for field in ("minPrice", "maxPrice", "priceComponent", "priceType")):
+                return None
         for field in ("referenceQuantity", "eligibleQuantity"):
             if field in part and not _single_purchase_quantity(part[field], reference=field == "referenceQuantity"):
                 return None
