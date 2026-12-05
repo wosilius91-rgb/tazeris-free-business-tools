@@ -12,6 +12,8 @@ import threading
 import unittest
 from contextlib import contextmanager
 
+from test_auto_parts_recognition_ui import browser_profile
+
 ROOT = pathlib.Path(__file__).resolve().parent
 CHROME = shutil.which("google-chrome") or shutil.which("chromium") or shutil.which("chromium-browser")
 NODE = shutil.which("node")
@@ -478,7 +480,7 @@ class WebsiteTests(unittest.TestCase):
         # deadline before those operations get CPU time. Keep real timers and
         # receive the complete result from the isolated parent page instead.
         report = {"event": threading.Event()}
-        with fixture_server(report) as base, tempfile.TemporaryDirectory() as profile, tempfile.TemporaryFile() as logs:
+        with fixture_server(report) as base, browser_profile() as profile, tempfile.TemporaryFile() as logs:
             browser = subprocess.Popen([
                 CHROME, "--headless=new", "--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu",
                 "--no-first-run", "--disable-background-networking", f"--user-data-dir={profile}",
@@ -525,7 +527,7 @@ class WebsiteTests(unittest.TestCase):
                 ("contact-mobile", "390,2400", "/svetaine/kontaktai"),
                 ("product-link-mobile", "390,1050", "/svetaine/dalys?fixture=public&preke=" + RADIO),
             ):
-                with self.subTest(view=name), tempfile.TemporaryDirectory() as profile:
+                with self.subTest(view=name), browser_profile() as profile:
                     output = target / (name + ".png")
                     run = subprocess.run([
                         CHROME, "--headless=new", "--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu",
