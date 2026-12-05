@@ -115,6 +115,26 @@ class OriginalOfferTests(unittest.TestCase):
         repeated[1] = {**copy.deepcopy(data), 'sku':'different-variant-456'}
         self.assertIsNone(self.parse(repeated))
 
+    def test_product_and_offer_condition_must_agree(self):
+        for value in ("NewCondition", "DamagedCondition", ""):
+            with self.subTest(value=value):
+                data = product()
+                data["itemCondition"] = "https://schema.org/" + value
+                self.assertIsNone(self.parse(data))
+        data = product()
+        data["itemCondition"] = "https://schema.org/UsedCondition"
+        self.assertEqual(self.parse(data)["condition"], "used")
+        del data["offers"]["itemCondition"]
+        self.assertEqual(self.parse(data)["condition"], "used")
+
+    def test_metadata_condition_cannot_contradict_original_offer(self):
+        for value in ("new", "https://schema.org/NewCondition", "damaged", ""):
+            with self.subTest(value=value):
+                self.assertIsNone(self.parse(extra='<meta property="product:condition" content="' + value + '">'))
+        for value in ("used", "https://schema.org/UsedCondition"):
+            with self.subTest(value=value):
+                self.assertEqual(self.parse(extra='<meta property="product:condition" content="' + value + '">')["condition"], "used")
+
     def test_contradictory_visible_condition_cannot_be_overridden_by_schema(self):
         for description,condition in (('Brand new in original box, never used.','UsedCondition'),
                                       ('Used in good condition.','NewCondition'),
