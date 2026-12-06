@@ -234,7 +234,7 @@ def _read_bounded(response, deadline, limit):
 def _request_model(config, messages):
     payload = {"messages": messages, "response_format": {"type": "json_object"},
                "chat_template_kwargs": {"enable_thinking": False},
-               "max_completion_tokens": 1200, "stream": False, "store": False, "temperature": 0.1}
+               "max_completion_tokens": 1200, "n": 1, "stream": False, "store": False, "temperature": 0.1}
     config = _validate_credentials(config.get("account_id"), config.get("token")) if isinstance(config, dict) else _validate_credentials(None, None)
     url = API_ROOT + config["account_id"] + "/ai/run/" + MODEL
     req = urllib.request.Request(url, data=json.dumps(payload, ensure_ascii=False).encode(),
@@ -248,21 +248,32 @@ def _request_model(config, messages):
         data = _strict_provider_json(raw)
         if not isinstance(data, dict):
             raise ValueError("Invalid provider envelope")
-        if data.get("success") is False:
+        if "success" in data and type(data["success"]) is not bool:
+            raise ValueError("Invalid provider success flag")
+        if data.get("success") is False or data.get("errors"):
+            # Never accept a usable-looking result alongside a provider error.
             raise _provider_failure(400, _provider_error_codes(data))
         result = data.get("result", data)
         if not isinstance(result, dict):
             raise ValueError("Invalid provider result")
-        if result.get("finish_reason") not in (None, "stop"):
+        if result.get("finish_reason") not in (None, "stop") or result.get("error"):
             raise ValueError("Incomplete model response")
+        if result.get("response") is not None and result.get("choices") is not None:
+            raise ValueError("Ambiguous model response")
         content = result.get("response")
         if content is None:
             choices = result.get("choices")
-            if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+            if not isinstance(choices, list) or len(choices) != 1 or not isinstance(choices[0], dict):
                 raise ValueError("Missing model response")
             message = choices[0].get("message")
             if not isinstance(message, dict) or choices[0].get("finish_reason") not in (None, "stop"):
                 raise ValueError("Incomplete model response")
+            if message.get("refusal") or message.get("tool_calls") or message.get("function_call"):
+                raise ValueError("Model did not return an identification")
+            if message.get("content") is not None and message.get("parsed") is not None:
+                # A single representation is expected. Do not select one of
+                # two conflicting or independently unvalidated objects.
+                raise ValueError("Ambiguous model content")
             content = message.get("content")
             if content is None:
                 content = message.get("parsed")
