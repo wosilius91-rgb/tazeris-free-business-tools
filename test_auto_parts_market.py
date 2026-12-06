@@ -676,6 +676,46 @@ class SafeFetchTests(unittest.TestCase):
                 market._fetch_page("https://arbitrary-product-store.com/product", time.monotonic() + 1)
             connection.assert_not_called()
 
+    def test_only_complete_unambiguous_http_bodies_become_price_evidence(self):
+        from io import BytesIO
+        from http.client import HTTPResponse
+
+        class Wire:
+            def __init__(self, data):
+                self.data = data
+            def makefile(self, *args, **kwargs):
+                return BytesIO(self.data)
+
+        body = page().encode("utf-8")
+        length = str(len(body)).encode("ascii")
+        chunk = format(len(body), "x").encode("ascii") + b"\r\n" + body + b"\r\n"
+        cases = [
+            (b"Content-Length: " + length, body, True),
+            (b"Content-Length: " + str(len(body) + 60).encode("ascii"), body, False),
+            (b"Content-Length: " + length + b"\r\nContent-Length: " + length, body, False),
+            (b"Transfer-Encoding: chunked\r\nContent-Length: " + length, chunk + b"0\r\n\r\n", False),
+            (b"Transfer-Encoding: gzip", body, False),
+            (b"Transfer-Encoding: chunked", chunk + b"0\r\n\r\n", True),
+            (b"Transfer-Encoding: chunked", chunk, False),
+            (b"Content-Length: ", body, False),
+        ]
+        for headers, payload, accepted in cases:
+            with self.subTest(headers=headers, accepted=accepted):
+                response = HTTPResponse(Wire(
+                    b"HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n"
+                    b"Connection: close\r\n" + headers + b"\r\n\r\n" + payload))
+                response.begin()
+                with patch.object(market, "_public_address", return_value="1.1.1.1"), patch.object(market, "_PinnedHTTPS") as connection:
+                    connection.return_value.sock = None
+                    connection.return_value.getresponse.return_value = response
+                    fetched = market._fetch_page(URL2, time.monotonic() + 1)
+                    if accepted:
+                        self.assertEqual(fetched, (URL2, body.decode("utf-8")))
+                    else:
+                        self.assertIsNone(fetched)
+                    connection.return_value.close.assert_called_once()
+                response.close()
+
     def test_challenge_and_oversized_responses_are_not_retried_or_parsed(self):
         class Response:
             def __init__(self, status, headers):
