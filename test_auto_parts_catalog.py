@@ -187,9 +187,16 @@ class CatalogPostgresTests(unittest.TestCase):
     def test_cursor_signature_filter_binding_expiry_and_query_bounds(self):
         page = catalog.page()
         cursor = page["next_cursor"]
+        encoded, signed = cursor.split(".")
+        alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+        # Flip a meaningful signature bit; never accidentally keep the original.
+        changed = alphabet[alphabet.index(signed[0]) ^ 1] + signed[1:]
+        # SHA-256 signatures have two unused bits in the last base64 character.
+        alias = signed[:-1] + alphabet[alphabet.index(signed[-1]) ^ 1]
         for query in ("limit=500", "kind=truck", "sort=cost", "q=a&q=b", "cursor=not-valid",
                       urlencode({"q": "x" * 201}), urlencode({"q": "nul\0text"}),
-                      urlencode({"cursor": cursor[:-2] + "XX"}),
+                      urlencode({"cursor": encoded + "." + changed}),
+                      urlencode({"cursor": encoded + "." + alias}),
                       urlencode({"cursor": cursor, "q": "Prekė"}),
                       urlencode({"cursor": cursor, "kind": "car"}),
                       urlencode({"cursor": cursor, "sort": "high"})):
