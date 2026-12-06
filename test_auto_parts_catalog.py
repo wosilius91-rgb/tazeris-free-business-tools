@@ -330,11 +330,12 @@ class CatalogPostgresTests(unittest.TestCase):
                 self.assertEqual(call("/api/website/items", owner=True)[0], 200)
                 self.assertEqual(call("/api/website/items/" + key(500), owner=True)[0], 200)
 
-    def test_calendar_month_boundary_not_fixed_thirty_days_and_malformed_date_safe(self):
+    def test_exact_thirty_day_boundary_and_malformed_date_safe(self):
         fixed_now = datetime(2026, 3, 31, 12, 0, tzinfo=timezone.utc)
-        cases = {2001: "2026-02-28T12:00:00+00:00", 2002: "2026-02-28T11:59:59+00:00",
-                 2003: "2026-03-01T14:00:00+02:00", 2004: "2026-03-31T12:00:01+00:00",
-                 2005: "2026-02-30T12:00:00Z", 2006: "2026-03-01T12:00:00", 2007: []}
+        cases = {2001: "2026-03-01T12:00:00+00:00", 2002: "2026-03-01T11:59:59+00:00",
+                 2003: "2026-03-01T14:00:01+02:00", 2004: "2026-03-31T12:00:01+00:00",
+                 2005: "2026-02-30T12:00:00Z", 2006: "2026-03-01T12:00:00", 2007: [],
+                 2008: "2026-02-28T12:00:00+00:00"}
         for number, sold_at in cases.items():
             self.insert(number, created=fixed_now - timedelta(days=40), name="Riba " + str(number), status="sold", sold_at=sold_at)
         with patch.object(catalog, "_now", return_value=fixed_now):
