@@ -357,16 +357,22 @@ class RecognitionPostgres(unittest.TestCase):
         store.approve_valuation(key,self.approval(key))
         self.assertEqual((store.list_items()[0]["market"],store.list_items()[0]["quick"]),(29,23))
 
-    def test_owner_draft_keeps_evidence_only_for_same_identity(self):
-        key=self.upload()
-        queue.process_recognition(lambda _:result())
-        job=self.job(key)
-        data={k:job["draft"][k] for k in ("name","description","market","quick")}
-        data["edit_revision"]=job["edit_revision"]
-        saved=queue.save_draft(key,dict(data,market=42,quick=31))
-        self.assertEqual(saved["draft"]["sources"],job["draft"]["sources"])
-        changed=queue.save_draft(key,dict(data,name="Visai kitas daiktas",edit_revision=saved["edit_revision"]))
-        self.assertEqual(changed["draft"]["sources"],[])
+    def test_owner_draft_keeps_evidence_only_for_unchanged_quote(self):
+        for changes in (dict(market=42,quick=31), dict(quick=31),
+                        dict(description="Kita komplektacija"), dict(name="Visai kitas daiktas")):
+            with self.subTest(changes=changes):
+                key=self.upload()
+                self.assertTrue(queue.process_recognition(lambda _:result()))
+                job=self.job(key)
+                data={k:job["draft"][k] for k in ("name","description","market","quick")}
+                data["edit_revision"]=job["edit_revision"]
+                self.assertTrue(job["draft"]["sources"])
+                saved=queue.save_draft(key,data)
+                self.assertEqual(saved["draft"]["sources"],job["draft"]["sources"])
+                changed=queue.save_draft(key,dict(data,**changes,edit_revision=saved["edit_revision"]))
+                self.assertEqual(changed["draft"]["sources"],[])
+                self.assertFalse(changed["draft"].get("reviewed_by_admin",False))
+                self.assertEqual(store.list_items(),[])
 
     def test_owner_confirmed_comparables_survive_private_save_and_approval(self):
         key=self.upload()
