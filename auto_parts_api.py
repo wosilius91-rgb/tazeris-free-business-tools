@@ -182,6 +182,13 @@ def handle(h):
                 else:
                     import auto_parts_settings as settings
                     reply(h,200,settings.read())
+            elif path=="/api/advertising/plan":
+                if not admin(h): reply(h,401,{"error":"Unauthorized"})
+                else:
+                    from auto_parts_advertising import plan
+                    from auto_parts_settings import read
+                    if urlparse(h.path).query: raise ValueError("Invalid advertising plan query")
+                    reply(h,200,plan(read()))
             elif path=="/api/finance":
                 if not admin(h): reply(h,401,{"error":"Unauthorized"})
                 else:

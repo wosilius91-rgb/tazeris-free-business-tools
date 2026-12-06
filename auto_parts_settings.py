@@ -7,7 +7,8 @@ import re
 
 DEFAULTS={"name":"AUTOVALTA","phone":"","email":"","operator_name":"","territory":"","purchase_budget_cents":100000,"transport_details":"",
           "buy_details":"","pickup_details":"","delivery_details":"","payment_details":"",
-          "services":{"buy":True,"transport":False,"parts":True}}
+          "services":{"buy":True,"transport":False,"parts":True},
+          "advertising_plan":{"buy":True,"transport":False}}
 SERVICES=frozenset(DEFAULTS["services"])
 CUSTOMER_TEXT_FIELDS=frozenset(("buy_details","pickup_details","delivery_details","payment_details"))
 
@@ -27,7 +28,7 @@ def customer_text(value):
 
 def validate(data):
     required={"name","phone","territory","purchase_budget","services","revision"}
-    if not isinstance(data,dict) or not required.issubset(data) or set(data)-required-{"transport_details","email","operator_name"}-CUSTOMER_TEXT_FIELDS:
+    if not isinstance(data,dict) or not required.issubset(data) or set(data)-required-{"transport_details","email","operator_name","advertising_plan"}-CUSTOMER_TEXT_FIELDS:
         raise ValueError("Invalid configuration fields")
     name=clean_text(data["name"],80)
     if not name: raise ValueError("Name required")
@@ -41,6 +42,11 @@ def validate(data):
     if type(data["revision"]) is not int or data["revision"]<0: raise ValueError("Invalid revision")
     result={"name":name,"phone":phone,"territory":clean_text(data["territory"],300),
             "purchase_budget_cents":budget,"services":dict(services)}
+    if "advertising_plan" in data:
+        plan=data["advertising_plan"]
+        if not isinstance(plan,dict) or set(plan)!={"buy","transport"} or any(type(v) is not bool for v in plan.values()):
+            raise ValueError("Invalid advertising plan")
+        result["advertising_plan"]=dict(plan)
     if "transport_details" in data:
         result["transport_details"]=clean_text(data["transport_details"],500)
     if "email" in data:
