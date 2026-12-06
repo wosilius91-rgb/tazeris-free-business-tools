@@ -5,6 +5,7 @@ encrypted at rest, never returned to a browser and excluded from normal backups.
 """
 import base64
 import hashlib
+import http.client
 from io import BytesIO
 import json
 import os
@@ -190,6 +191,18 @@ def _strict_provider_json(raw):
 def _read_bounded(response, deadline, limit):
     """Apply one wall-clock deadline to both successful and error bodies."""
     chunks, length = [], 0
+    # read1() may return EOF without raising when a declared HTTP body is
+    # truncated. Never accept a syntactically valid but incomplete response.
+    headers = getattr(response, "headers", None)
+    expected = None
+    if headers is not None and not headers.get("Transfer-Encoding"):
+        declared = headers.get("Content-Length")
+        if declared is not None:
+            if not re.fullmatch(r"[0-9]{1,12}", declared):
+                raise ValueError("Invalid response length")
+            expected = int(declared)
+            if expected > limit:
+                raise ValueError("Oversized response")
     while True:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
@@ -213,6 +226,8 @@ def _read_bounded(response, deadline, limit):
         length += len(chunk)
         if length > limit:
             raise ValueError("Oversized response")
+    if expected is not None and length != expected:
+        raise http.client.IncompleteRead(b"")
     return b"".join(chunks)
 
 
@@ -272,14 +287,14 @@ def _request_model(config, messages):
             if error.code in (400, 401, 403, 404, 408, 410, 413, 429):
                 raw_error = _read_bounded(error, deadline, 16_384)
                 codes = _provider_error_codes(_strict_provider_json(raw_error))
-        except (ValueError, TypeError, OSError, AttributeError, RecursionError):
+        except (ValueError, TypeError, OSError, AttributeError, RecursionError, http.client.HTTPException):
             pass
         finally:
             error.close()
         raise _provider_failure(error.code, codes) from None
     except RecognitionUnavailable:
         raise
-    except (TimeoutError, urllib.error.URLError, OSError):
+    except (TimeoutError, urllib.error.URLError, OSError, http.client.HTTPException):
         raise RecognitionUnavailable("Atpažinimo ryšys nutrūko. Užklausa bus pakartota; nuotraukos išsaugotos.", True) from None
     except (ValueError, KeyError, TypeError, IndexError, RecursionError):
         raise RecognitionUnavailable("Atpažinimo atsakymas netinkamas. Nuotraukos išsaugotos; bandykite dar kartą.") from None
