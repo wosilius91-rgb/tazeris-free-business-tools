@@ -294,6 +294,8 @@ class RecognitionPostgres(unittest.TestCase):
         self.assertTrue(queue.finish_recognition(key,claim["token"],result()))
         job=self.job(key)
         self.assertEqual((job["status"],job["recognition"]["state"]),("ready","ready"))
+        self.assertTrue(job["draft"]["sources"])
+        self.assertFalse({"admin_confirmed","verified_by"}&job["draft"]["sources"][0].keys())
         self.assertEqual(store.list_items(),[])
         changes=self.approval(key,market=45,quick=33,name="Savininko patikslinta racija")
         with ThreadPoolExecutor(max_workers=2) as pool:
@@ -305,7 +307,11 @@ class RecognitionPostgres(unittest.TestCase):
         self.assertEqual(item["photos"],[self.photo])
         self.assertTrue(item["user_price_override"])
         self.assertEqual(item["valuation_method"],"owner_confirmed")
-        self.assertFalse({"admin_confirmed","verified_by"}&item["sources"][0].keys())
+        # A changed identity and price must not inherit the original quote evidence.
+        self.assertEqual(item["sources"],[])
+        self.assertIsNone(item["suggested_market"])
+        self.assertIsNone(item["suggested_quick"])
+        self.assertEqual(item["suggestion_pricing_state"],"needs_price")
         self.assertEqual(self.job(key)["status"],"completed")
         self.assertFalse(queue.finish_recognition(key,claim["token"],result(market=500)))
         with self.assertRaises(store.InventoryConflict):
