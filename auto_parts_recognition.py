@@ -187,6 +187,35 @@ def _strict_provider_json(raw):
     return json.loads(raw, object_pairs_hook=unique_object, parse_constant=invalid_constant)
 
 
+def _read_bounded(response, deadline, limit):
+    """Apply one wall-clock deadline to both successful and error bodies."""
+    chunks, length = [], 0
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("Provider deadline")
+        # HTTPError wraps the normal HTTPResponse in another .fp layer.
+        stream = response
+        for _ in range(3):
+            sock = getattr(getattr(getattr(stream, "fp", None), "raw", None), "_sock", None)
+            if sock is not None:
+                sock.settimeout(remaining)
+                break
+            stream = getattr(stream, "fp", None)
+            if stream is None:
+                break
+        chunk = getattr(response, "read1", response.read)(min(65536, limit + 1 - length))
+        if not isinstance(chunk, bytes):
+            raise ValueError("Invalid provider body")
+        if not chunk:
+            break
+        chunks.append(chunk)
+        length += len(chunk)
+        if length > limit:
+            raise ValueError("Oversized response")
+    return b"".join(chunks)
+
+
 def _request_model(config, messages):
     payload = {"messages": messages, "response_format": {"type": "json_object"},
                "chat_template_kwargs": {"enable_thinking": False},
@@ -200,24 +229,7 @@ def _request_model(config, messages):
         with urllib.request.build_opener(_NoRedirect()).open(req, timeout=REQUEST_TIMEOUT) as response:
             if response.geturl() != url:
                 raise ValueError("Unexpected provider URL")
-            chunks, length = [], 0
-            while True:
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    raise TimeoutError("Provider deadline")
-                sock = getattr(getattr(getattr(response, "fp", None), "raw", None), "_sock", None)
-                if sock is not None:
-                    sock.settimeout(remaining)
-                chunk = getattr(response, "read1", response.read)(min(65536, MAX_REPLY + 1 - length))
-                if not chunk:
-                    break
-                if not isinstance(chunk, bytes):
-                    raise ValueError("Invalid provider body")
-                chunks.append(chunk)
-                length += len(chunk)
-                if length > MAX_REPLY:
-                    raise ValueError("Oversized response")
-        raw = b"".join(chunks)
+            raw = _read_bounded(response, deadline, MAX_REPLY)
         data = _strict_provider_json(raw)
         if not isinstance(data, dict):
             raise ValueError("Invalid provider envelope")
@@ -258,9 +270,8 @@ def _request_model(config, messages):
             # Read only bounded error bodies from documented statuses. Never
             # display provider text or follow an upgrade/redirect URL.
             if error.code in (400, 401, 403, 404, 408, 410, 413, 429):
-                raw_error = error.read(16_385)
-                if isinstance(raw_error, bytes) and len(raw_error) <= 16_384:
-                    codes = _provider_error_codes(_strict_provider_json(raw_error))
+                raw_error = _read_bounded(error, deadline, 16_384)
+                codes = _provider_error_codes(_strict_provider_json(raw_error))
         except (ValueError, TypeError, OSError, AttributeError, RecursionError):
             pass
         finally:
