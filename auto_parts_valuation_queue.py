@@ -154,6 +154,7 @@ def recognition_draft(result):
     if not isinstance(raw_sources,list) or len(raw_sources)>50: raise ValueError("Invalid sources")
     sources_by_key={}
     conflicting_keys=set()
+    rejected_page_keys=set()
     for source in raw_sources:
         if not isinstance(source,dict): continue
         url=source.get("url","")
@@ -167,17 +168,27 @@ def recognition_draft(result):
             if evidence is not None:
                 if previous and previous.get("verified") is True:
                     if (money(previous["price"])!=money(evidence["price"])
-                            or previous["condition"]!=evidence["condition"]):
+                            or previous["condition"]!=evidence["condition"]
+                            or " ".join(previous["title"].casefold().split())!=" ".join(evidence["title"].casefold().split())):
                         conflicting_keys.add(key)
                     continue
                 entry=evidence
-            elif previous is not None:
-                continue
+            else:
+                # An original-page observation that failed validation is not
+                # merely a search excerpt. Do not hide it behind an older
+                # verified alias of the same listing.
+                if source.get("source")=="product_page":
+                    rejected_page_keys.add(key)
+                if previous is not None:
+                    continue
             sources_by_key[key]=entry
         except (ValueError,TypeError): continue
     # Aliases, tracking parameters and different display languages are not
     # independent observations. Conflicting snapshots must not price a draft.
-    sources=list(sources_by_key.values())
+    conflicting_keys.update(key for key in rejected_page_keys
+                            if sources_by_key.get(key,{}).get("verified") is True)
+    sources=[{"url":source["url"],"title":source["title"]} if key in conflicting_keys else source
+             for key,source in sources_by_key.items()]
     verified=[source for source in sources if source.get("verified") is True]
     local_prices=sorted(money(source["price"]) for source in verified)
     mixed_conditions=len({source["condition"] for source in verified})>1
@@ -212,7 +223,7 @@ def recognition_draft(result):
     notice=result.get("notice","")
     if not isinstance(notice,str): notice=""
     if conflicting_keys:
-        notice="To paties skelbimo kainos arba būklė prieštarauja viena kitai. Kaina nepatvirtinta; patikrinkite šaltinį."
+        notice="To paties skelbimo duomenys prieštarauja vieni kitiems. Kaina nepatvirtinta; patikrinkite šaltinį."
     elif mixed_conditions:
         notice="Palyginimuose sumaišytos skirtingos prekių būklės. Kaina nepatvirtinta; patikslinkite būklę."
     elif wrong_condition and verified:
