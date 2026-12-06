@@ -131,6 +131,28 @@ class RecognitionDraftEvidenceTests(unittest.TestCase):
                 self.assertEqual(draft["pricing_state"], "needs_price")
                 self.assertIn("nepatvirtinta", draft["notice"])
 
+    def test_contradictory_original_page_alias_is_not_verified(self):
+        url = "https://www.skelbiu.lt/skelbimai/radija-12345678.html"
+        first = self.offer(url)
+        alias = "https://skelbiu.lt/skelbimai/kita-antraste-12345678.html?utm_source=fixture"
+        for conflicting in (
+            dict(self.offer(alias), title="Visai kitas modelis"),
+            dict(self.offer(alias), active=False),
+            dict(self.offer(alias), identity_match="different"),
+            dict(self.offer(alias), condition="new"),
+            self.offer(alias, 150),
+        ):
+            for sources in ([first, conflicting], [conflicting, first]):
+                with self.subTest(sources=sources):
+                    draft = self.draft(sources, 100)
+                    self.assertIsNone(draft["market"])
+                    self.assertIsNone(draft["quick"])
+                    self.assertEqual(draft["comparable_count"], 0)
+                    self.assertEqual(len(draft["sources"]), 1)
+                    self.assertNotIn("price", draft["sources"][0])
+                    self.assertNotIn("verified", draft["sources"][0])
+                    self.assertIn("prieštarauja", draft["notice"])
+
     def test_recognition_draft_rechecks_condition_against_target(self):
         new = self.offer("https://www.skelbiu.lt/skelbimai/radija-12345678.html", 100, "new")
         used = self.offer("https://www.skelbiu.lt/skelbimai/radija-87654321.html", 100, "used")
