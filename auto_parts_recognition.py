@@ -149,11 +149,17 @@ def _provider_error_codes(data):
 def _provider_failure(status, codes):
     # Workers AI distinguishes daily allocation (3036) from temporary capacity
     # (3040). Never return a raw provider message or request body to the client.
+    if 5035 in codes:
+        return RecognitionUnavailable("Šiam modeliui dabar reikia mokamo plano. AUTOVALTA jo neįjungs. Nuotraukos išsaugotos; naudokite modelio arba OEM paiešką.")
+    if status == 410 or 5028 in codes:
+        return RecognitionUnavailable("Atpažinimo modelis nebepalaikomas. Nuotraukos išsaugotos; naudokite modelio arba OEM paiešką.")
+    if status == 413 or 3006 in codes:
+        return RecognitionUnavailable("Atpažinimo užklausa per didelė. Pabandykite įkelti mažiau nuotraukų į naują juodraštį arba naudokite modelio paiešką.")
     if status in (401, 403):
         return RecognitionUnavailable("Atpažinimo prisijungimas atmestas. Patikrinkite paskyros ID ir Workers AI rakto teises Nustatymuose.")
     if status == 402 or 3036 in codes:
         return RecognitionUnavailable("Nemokama atpažinimo kvota pasiekta. Mokamas planas neįjungiamas. Nuotraukos išsaugotos.")
-    if status == 408 or 3007 in codes or 3040 in codes or status >= 500:
+    if status == 408 or codes.intersection({3007, 3008, 3040}) or status >= 500:
         return RecognitionUnavailable("Atpažinimo paslauga laikinai nepasiekiama. Užklausa bus pakartota.", True)
     if status == 429:
         return RecognitionUnavailable("Atpažinimo kvota arba užklausų dažnio riba pasiekta. Nuotraukos išsaugotos.")
@@ -249,7 +255,9 @@ def _request_model(config, messages):
     except urllib.error.HTTPError as error:
         codes = set()
         try:
-            if error.code == 429:
+            # Read only bounded error bodies from documented statuses. Never
+            # display provider text or follow an upgrade/redirect URL.
+            if error.code in (400, 401, 403, 404, 408, 410, 413, 429):
                 raw_error = error.read(16_385)
                 if isinstance(raw_error, bytes) and len(raw_error) <= 16_384:
                     codes = _provider_error_codes(_strict_provider_json(raw_error))

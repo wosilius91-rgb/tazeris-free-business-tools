@@ -283,6 +283,31 @@ class ProviderBoundaryTests(unittest.TestCase):
                     recognition._request_model(CONFIG, [])
                 self.assertEqual(caught.exception.retryable, retryable)
 
+    def test_documented_provider_errors_preserve_manual_fallback(self):
+        for status, code, phrase, retryable in (
+                (403, 5035, "mokamo plano", False),
+                (410, 5028, "nebepalaikomas", False),
+                (413, 3006, "per didelė", False),
+                (408, 3008, "laikinai", True),
+                (403, 5018, "prisijungimas atmestas", False)):
+            body = {"errors": [{"code": code, "message": TOKEN}]}
+            error = urllib.error.HTTPError("https://example.invalid", status, TOKEN, {},
+                                           BytesIO(json.dumps(body).encode()))
+            with self.subTest(status=status, code=code), provider(error=error):
+                with self.assertRaises(recognition.RecognitionUnavailable) as caught:
+                    recognition._request_model(CONFIG, [])
+                self.assertEqual(caught.exception.retryable, retryable)
+                self.assertIn(phrase, caught.exception.user_message)
+                self.assertNotIn(TOKEN, caught.exception.user_message)
+        # API can also report the provider code inside a failed JSON envelope.
+        for code, phrase in ((5035, "mokamo plano"), (5028, "nebepalaikomas"), (3006, "per didelė")):
+            with self.subTest(code=code), provider(raw={"success": False, "errors": [{"code": code, "message": TOKEN}]}):
+                with self.assertRaises(recognition.RecognitionUnavailable) as caught:
+                    recognition._request_model(CONFIG, [])
+                self.assertFalse(caught.exception.retryable)
+                self.assertIn(phrase, caught.exception.user_message)
+                self.assertNotIn(TOKEN, caught.exception.user_message)
+
     def test_probe_sends_only_synthetic_image_and_checks_the_observed_color(self):
         with patch.object(recognition.secrets, "choice", return_value="blue"), provider({"color": "blue"}) as calls:
             self.assertTrue(recognition._vision_probe(CONFIG))
