@@ -157,6 +157,26 @@ class OriginalOfferTests(unittest.TestCase):
         repeated[1] = {**copy.deepcopy(data), 'sku':'different-variant-456'}
         self.assertIsNone(self.parse(repeated))
 
+    def test_conflicting_current_product_records_cannot_hide_inactive_offer(self):
+        active = product()
+        active["url"] = URL1
+        for changes in ({"availability": "https://schema.org/SoldOut"},
+                        {"inventoryLevel": {"value": 0}},
+                        {"priceValidUntil": "2026-12-03"},
+                        {"price": "120.00"}):
+            inactive = copy.deepcopy(active)
+            inactive["offers"].update(changes)
+            for linked in (True, False):
+                if not linked:
+                    inactive.pop("url", None)
+                with self.subTest(changes=changes, linked=linked):
+                    self.assertIsNone(self.parse([active, inactive]))
+        identical = copy.deepcopy(active)
+        self.assertEqual(self.parse([active, identical])["price"], 80)
+        other_listing = product(availability="https://schema.org/SoldOut")
+        other_listing["url"] = URL2
+        self.assertEqual(self.parse([active, other_listing])["price"], 80)
+
     def test_only_single_whole_item_purchase_prices_are_comparable(self):
         for changes in (
                 {"unitCode": "MTR"}, {"unitText": "metras"},
