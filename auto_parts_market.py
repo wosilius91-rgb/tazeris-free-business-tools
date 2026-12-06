@@ -166,6 +166,10 @@ def _fetch_page(url, deadline, *, mime_types=("text/html", "application/xhtml+xm
             # Ambiguous framing must not become verified price evidence.
             if transfer is not None and (transfer.strip().lower() != "chunked" or length is not None):
                 return None
+            # A close-delimited body cannot distinguish a clean EOF from a
+            # dropped connection. It is not sufficient for verified pricing.
+            if length is None and transfer is None:
+                return None
             expected = None
             if length is not None:
                 if not re.fullmatch(r"[0-9]{1,12}", length):
@@ -201,8 +205,8 @@ def _fetch_page(url, deadline, *, mime_types=("text/html", "application/xhtml+xm
                 return None
             charset = re.search(r"charset=[\"']?([a-z0-9._-]+)", content_type)
             try:
-                html = b"".join(chunks).decode(charset.group(1) if charset else "utf-8", errors="replace")
-            except LookupError:
+                html = b"".join(chunks).decode(charset.group(1) if charset else "utf-8", errors="strict")
+            except (LookupError, UnicodeError):
                 return None
             return current, html
         finally:
