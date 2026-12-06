@@ -22,7 +22,7 @@ import auto_parts_storage as store
 
 STATUSES = ("new", "seen", "contacted", "dismissed")
 PAGE_SIZE = 24
-MAX_GROUPS = 50
+MAX_GROUPS = 500
 CURSOR_TTL = 1800
 MAX_PRICE = Decimal("1000000")
 _HOSTS = frozenset(("facebook.com", "www.facebook.com", "m.facebook.com", "mbasic.facebook.com"))
@@ -249,7 +249,7 @@ def _state(conn, config=None):
     counts = dict.fromkeys(STATUSES, 0)
     counts.update(dict(conn.execute("SELECT status,count(*) FROM auto_parts_radar_items GROUP BY status").fetchall()))
     return {"connection": "disconnected", "monitoring": False, "can_enable": False,
-            "notifications_active": False, "revision": config[1], "settings": config[0],
+            "notifications_active": False, "max_groups": MAX_GROUPS, "revision": config[1], "settings": config[0],
             "groups": [_group(row) for row in groups], "counts": {"all": sum(counts.values()), **counts},
             "last_checked_at": None}
 
@@ -296,7 +296,7 @@ def add_group(data):
             return _state(conn, current)
         _check_revision(expected, current[1])
         if conn.execute("SELECT count(*) FROM auto_parts_radar_groups WHERE deleted_at IS NULL").fetchone()[0] >= MAX_GROUPS:
-            raise RadarError("Galima paruošti ne daugiau kaip 50 grupių.")
+            raise RadarError(f"Galima paruošti ne daugiau kaip {MAX_GROUPS} grupių.")
         if conn.execute("SELECT 1 FROM auto_parts_radar_groups WHERE url=%s AND deleted_at IS NULL", (url,)).fetchone():
             raise RadarConflict("Ši grupė jau yra sąraše.")
         conn.execute("""INSERT INTO auto_parts_radar_groups (id,name,url,enabled,creation_hash)

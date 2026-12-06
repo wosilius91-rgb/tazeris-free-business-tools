@@ -24,7 +24,9 @@ Paieška ir filtrai neskiria didžiųjų bei mažųjų raidžių ir diakritinių
 
 Kiekviename frazių sąraše galima turėti iki **20 frazių po 80 simbolių**. Kainos ribos: **0–1 000 000 Eur**, daugiausia du skaitmenys po kablelio. Nulinė kaina reiškia pateiktą nulinę kainą; nežinoma kaina saugoma kaip `null`.
 
-Galima paruošti iki **50 grupių**. Grupės pavadinimas: 1–120 simbolių. Priimamos originalios HTTPS Facebook grupių nuorodos `/groups/<numeris-ar-pavadinimas>/` iš `facebook.com`, `www.facebook.com`, `m.facebook.com` arba `mbasic.facebook.com`. Sekimo parametrai pašalinami. Trumpos `/share/…` nuorodos nepriimamos ir neatveriamos jų galutiniam adresui nustatyti.
+Galima paruošti iki **500 grupių**. Grupės pavadinimas: 1–120 simbolių. Priimamos originalios HTTPS Facebook grupių nuorodos `/groups/<numeris-ar-pavadinimas>/` iš `facebook.com`, `www.facebook.com`, `m.facebook.com` arba `mbasic.facebook.com`. Sekimo parametrai pašalinami. Trumpos `/share/…` nuorodos nepriimamos ir neatveriamos jų galutiniam adresui nustatyti.
+
+Valdymo skiltyje grupės rodomos po **25**, o paieška pagal pavadinimą arba nuorodą apima visas išsaugotas grupes. API grąžina visą iki 500 aktyvių grupių sąrašą ir autoritetingą ribą `max_groups: 500`; grupių puslapiavimas ir paieška atliekami naršyklėje. Pasiekus ribą galima redaguoti esamas grupes ir saugiai kartoti anksčiau priimtą pridėjimą. Pašalinus grupę atsilaisvina vieta kitai. Grupės pasirinkimas vis tiek nepaleidžia Facebook stebėjimo.
 
 ## Privatus skelbimų sąrašas
 
@@ -44,7 +46,7 @@ Visiems veiksmams būtina galiojanti savininko sesija. Visiems keičiantiems vei
 
 | Metodas ir adresas | Turinys / rezultatas |
 | --- | --- |
-| `GET /api/radar/state` | Būsena, pilni nustatymai, konfigūracijos `revision`, grupės ir keturių būsenų skaičiai. |
+| `GET /api/radar/state` | Būsena, pilni nustatymai, konfigūracijos `revision`, `max_groups`, grupės ir keturių būsenų skaičiai. |
 | `POST /api/radar/settings` | `{revision, settings}`; būtinas pilnas aštuonių nustatymų objektas. Grąžina visą būseną. |
 | `POST /api/radar/groups` | `{revision, id, name, url, enabled}`; `id` yra kliento sugeneruotas UUID. Grąžina visą būseną. |
 | `POST /api/radar/groups/<uuid>` | `{revision, name, url, enabled}`. Grąžina visą būseną. |
@@ -65,6 +67,7 @@ Pradinės būsenos pavyzdys:
   "monitoring": false,
   "can_enable": false,
   "notifications_active": false,
+  "max_groups": 500,
   "revision": 1,
   "settings": {
     "include": [],
@@ -109,7 +112,7 @@ Vidinė funkcija `ingest(group_id, data)` apdoroja **jau gautą** normalizuotą 
 
 ## Patikra
 
-`test_auto_parts_radar.py` tikrina URL ir teksto ribas, išjungtą aktyvavimą, tikrą HTTP maršrutizavimą ir apsaugas, nustatymų išsaugojimą, versijų konfliktus, pakartotinio pridėjimo saugumą, filtrų taikymą, tikslų dublikatų atpažinimą, lygiagrečius rašymus ir 500 sintetinių įrašų puslapiavimą.
+`test_auto_parts_radar.py` tikrina URL ir teksto ribas, išjungtą aktyvavimą, tikrą HTTP maršrutizavimą ir apsaugas, nustatymų išsaugojimą, versijų konfliktus, pakartotinio pridėjimo saugumą, filtrų taikymą, tikslų dublikatų atpažinimą, lygiagrečius rašymus ir 500 sintetinių skelbimų puslapiavimą. Atskirai tikrinama 499 → 500 grupių riba, 501-os grupės atmetimas, esamų grupių redagavimas ir saugus pridėjimo kartojimas pasiekus ribą, vietos atlaisvinimas pašalinus grupę bei du lygiagretūs bandymai užimti paskutinę vietą. 499 pradinės grupės sukuriamos vienoje izoliuoto testo SQL transakcijoje; ribiniai veiksmai vykdomi tikrais HTTP ir PostgreSQL keliais.
 
 `test_auto_parts_radar_ui.py` tikrina tikrą naršyklę su sintetiniais atsakymais: grupes, formas, konfliktus tarp langų, ryšio vėlavimą, sesijos pasibaigimą, skelbimų žymas, paiešką ir puslapiavimą. Tikrinami 320 ir 390 px ekranai; CI išsaugoma mobiliojo vaizdo ekrano nuotrauka. Bendras savininko skilties testas radarą taip pat tikrina 1440 px ekrane. Esamas izoliuotas HTTP ciklo testas patikrina radaro lentelių įtraukimą į duomenų eksportą.
 

@@ -19,8 +19,9 @@ RADAR_MOCK = r'''<script>
  const fallback=window.fetch,clone=value=>JSON.parse(JSON.stringify(value));
  const response=(value,status=200)=>new Response(JSON.stringify(value),{status,headers:{'Content-Type':'application/json'}});
  window.__radarCalls=[];window.__radarWrites=[];window.__radarHolds=[];window.__radarPermissionCalls=0;window.__radarExternal=[];
- window.__radarState={connection:'disconnected',monitoring:false,can_enable:false,notifications_active:false,revision:1,settings:{include:[],exclude:[],locations:[],min_price:null,max_price:null,unknown_price:'include',unknown_location:'include',notifications:false},groups:[],counts:{all:0,new:0,seen:0,contacted:0,dismissed:0},last_checked_at:null};
+ window.__radarState={connection:'disconnected',monitoring:false,can_enable:false,notifications_active:false,max_groups:500,revision:1,settings:{include:[],exclude:[],locations:[],min_price:null,max_price:null,unknown_price:'include',unknown_location:'include',notifications:false},groups:[],counts:{all:0,new:0,seen:0,contacted:0,dismissed:0},last_checked_at:null};
  window.__radarItems=[];
+ window.__seedRadarGroups=(count=500)=>{window.__radarState.groups=Array.from({length:count},(_,index)=>({id:'44444444-4444-4444-8444-'+String(index+1).padStart(12,'0'),name:index===499?'ŠVĖKŠNOS ŪKININKŲ ĮRANGA':index===1?'Ilga testinė grupė '+ 'Č'.repeat(100):'Testinė grupė '+String(index+1).padStart(3,'0'),url:'https://www.facebook.com/groups/synthetic-'+String(index+1).padStart(3,'0')+'/',enabled:true,revision:1}))};
  if(window.Notification)Notification.requestPermission=async()=>{window.__radarPermissionCalls++;return 'denied'};
  const nativeTimeout=window.setTimeout.bind(window);window.setTimeout=(fn,ms,...args)=>nativeTimeout(fn,window.__radarFastTimeout&&ms===20000?120:ms,...args);
  function state(){const s=clone(window.__radarState);s.counts={all:window.__radarItems.length,new:0,seen:0,contacted:0,dismissed:0};for(const item of window.__radarItems)s.counts[item.status]++;return s}
@@ -50,7 +51,7 @@ RADAR_MOCK = r'''<script>
   }else if(key==='POST groups'){
    const existing=window.__radarState.groups.find(group=>group.id===data.id);
    if(existing){if(existing.name!==data.name||existing.url!==data.url||existing.enabled!==data.enabled)return response({error:'Šis veiksmas jau atliktas su kitais duomenimis.'},409);value=state()}
-   else{if(data.revision!==window.__radarState.revision)return response({error:'Grupės pasikeitė.'},409);window.__radarState.groups.push({id:data.id,name:data.name,url:data.url,enabled:data.enabled,revision:1});window.__radarState.revision++;value=state();code=201}
+   else{if(data.revision!==window.__radarState.revision)return response({error:'Grupės pasikeitė.'},409);if(window.__radarState.groups.length>=window.__radarState.max_groups)return response({error:'Pasiekta grupių riba.'},400);window.__radarState.groups.push({id:data.id,name:data.name,url:data.url,enabled:data.enabled,revision:1});window.__radarState.revision++;value=state();code=201}
   }else if(/^POST groups\/[a-f0-9-]{36}(\/delete)?$/.test(key)){
    if(data.revision!==window.__radarState.revision)return response({error:'Grupės pasikeitė.'},409);
    const id=path.pathname.split('/')[4],group=window.__radarState.groups.find(group=>group.id===id);if(!group)return response({error:'Grupė nerasta.'},404);
@@ -69,6 +70,7 @@ RADAR_MOCK = r'''<script>
   if(window.__radarHoldBody===key){window.__radarHoldBody=null;reply.json=async()=>{await new Promise(resolve=>window.__radarHolds.push({resolve,signal:options.signal,key}));return value}}
   return reply;
  };
+ if(new URLSearchParams(location.search).get('fixture')==='groups500')window.__seedRadarGroups();
  if(new URLSearchParams(location.search).get('fixture')==='prepared'){
   window.__radarState.groups=[{id:'33333333-3333-4333-8333-333333333333',name:'Testinė automobilių grupė',url:'https://www.facebook.com/groups/synthetic/',enabled:true,revision:1}];
   window.__radarState.settings.include=['Automobiliai','Dalys'];window.__radarState.settings.locations=['Testinė vietovė'];window.__radarState.settings.max_price=1000;
@@ -208,6 +210,87 @@ frame.addEventListener('load',async()=>{
 </script>'''
 
 
+GROUPS_PARENT = r'''<!doctype html><meta charset="utf-8"><title>AUTOVALTA isolated 500 saved groups</title>
+<style>body{margin:0}iframe{display:block;width:390px;height:1200px;border:0}</style>
+<div id="result">RUNNING</div><iframe id="workspace" src="/valdymas?skiltis=radaras&fixture=groups500"></iframe>
+<script>
+const frame=document.getElementById('workspace'),result=document.getElementById('result');let started=false,checks=0;
+function check(ok,label){if(!ok)throw Error(label);checks++}
+function wait(ms){return new Promise(resolve=>setTimeout(resolve,ms))}
+async function until(fn,label='500 groups'){for(let i=0;i<150;i++){if(fn())return;await wait(20)}throw Error('Timed out: '+label)}
+frame.addEventListener('load',async()=>{
+ if(started)return;started=true;
+ try{
+  const w=frame.contentWindow,d=w.document,$=id=>d.getElementById(id);
+  const field=(id,value)=>{$(id).value=value;$(id).dispatchEvent(new w.Event('input',{bubbles:true}))};
+  const cards=()=>$('radarGroups').querySelectorAll('article'),ready=()=>!$('radarSettingsFields').disabled&&!$('radarRefresh').disabled;
+  await until(()=>$('radarPanel')&&!$('radarPanel').hidden&&ready()&&cards().length===25,'initial page');
+  check(w.__radarState.groups.length===500&&$('radarGroupCount').textContent==='(500 / 500)','Server limit and all 500 metadata represented');
+  check(cards().length===25&&$('radarGroupRange').textContent==='1–25 iš 500','Only first 25 group cards rendered');
+  check($('radarGroupPrevious').disabled&&!$('radarGroupNext').disabled&&$('radarGroupRangeBottom').textContent==='1–25 iš 500','Pager range and boundaries at both ends');
+  check(!$('radarGroupEditor').open&&$('radarSavedGroups').open,'Existing groups open compactly with editor collapsed');
+  check($('radarGroupSave').disabled&&$('radarGroupCapacity').textContent.includes('500'),'New addition disabled with visible capacity explanation');
+  check($('radarGroupLimitNote').textContent.includes('500')&&$('radarGroupSearchHelp').textContent.includes('išsaugotose'),'Saved-group search and current limit explained');
+  const initialReads=w.__radarCalls.length;
+  for(const size of [320,390]){
+   frame.style.width=size+'px';await wait(30);
+   check(d.documentElement.scrollWidth<=d.documentElement.clientWidth+2,'500-group first page fits '+size);
+   for(const id of ['radarGroupSearch','radarGroupPrevious','radarGroupNext'])check($(id).getBoundingClientRect().height>=44,'Group tap target '+id+' '+size);
+  }
+  $('radarGroupNext').click();check(cards().length===25&&$('radarGroupRange').textContent==='26–50 iš 500'&&cards()[0].textContent.includes('026'),'Next page renders only next 25');
+  $('radarGroupPreviousBottom').click();check($('radarGroupRange').textContent==='1–25 iš 500'&&$('radarGroupPreviousBottom').disabled,'Bottom previous pager works');
+  field('radarGroupSearch','sveksnos ukininku iranga');
+  check(cards().length===1&&cards()[0].textContent.includes('ŠVĖKŠNOS ŪKININKŲ ĮRANGA')&&$('radarGroupRange').textContent==='1–1 iš 1','Global name search finds 500th group without case or accents');
+  check($('radarGroupPrevious').disabled&&$('radarGroupNext').disabled&&$('radarGroupPagerBottom').hidden,'Filtered single result has no extra pages');
+  field('radarGroupSearch','SYNTHETIC-487/');check(cards().length===1&&cards()[0].textContent.includes('487'),'Global URL search finds group beyond displayed page');
+  field('radarGroupSearch','neegzistuojanti testinė grupė');check(cards().length===0&&$('radarGroupRange').textContent==='0 iš 0'&&$('radarGroups').textContent.includes('Paiešką atitinkančių'),'No matches does not claim saved list is empty');
+  $('radarGroupSearchClear').click();check(cards().length===25&&$('radarGroupSearch').value===''&&$('radarGroupRange').textContent==='1–25 iš 500','Clear returns to first unfiltered page');
+  check(w.__radarCalls.length===initialReads,'Group search and paging make no network calls');
+  $('radarGroupEditor').open=true;field('radarGroupName','501 testinė grupė');field('radarGroupUrl','https://www.facebook.com/groups/over-capacity/');
+  const beforeFull=w.__radarWrites.length;$('radarGroupForm').requestSubmit();
+  check(w.__radarWrites.length===beforeFull&&$('radarGroupStatus').textContent.includes('500'),'Submit handler also rejects a new 501st group');
+  field('radarGroupSearch','sveksnos');const lastId=cards()[0].dataset.groupId;cards()[0].querySelector('button').click();
+  check($('radarGroupEditor').open&&!$('radarGroupSave').disabled&&$('radarGroupName').value==='ŠVĖKŠNOS ŪKININKŲ ĮRANGA','Editing existing 500th group is allowed at full capacity');
+  field('radarGroupName','Pakeista 500-oji grupė');field('radarInclude','Neišsaugota taisyklė');field('radarGroupSearch','synthetic-487/');
+  check($('radarGroupName').value==='Pakeista 500-oji grupė','Search does not replace opened group edit');
+  $('radarGroupSearchClear').click();$('radarGroupNext').click();
+  check($('radarGroupName').value==='Pakeista 500-oji grupė'&&$('radarInclude').value==='Neišsaugota taisyklė','Paging preserves both unsaved forms');
+  const expandedHeight=$('radarSavedGroups').getBoundingClientRect().height;$('radarSavedGroups').open=false;await wait(20);check($('radarGroupName').value==='Pakeista 500-oji grupė'&&$('radarInclude').value==='Neišsaugota taisyklė'&&$('radarSavedGroups').getBoundingClientRect().height<expandedHeight/2,'Collapsing long list preserves forms and frees layout space');
+  $('radarSavedGroups').open=true;$('radarGroupForm').requestSubmit();await until(()=>ready()&&w.__radarState.groups.at(-1).name==='Pakeista 500-oji grupė','existing edit saved');
+  check(w.__radarWrites.at(-1).key==='POST groups/'+lastId&&w.__radarState.groups.length===500,'Edit remains attached to correct off-page group without creating another');
+  check($('radarInclude').value==='Neišsaugota taisyklė'&&$('radarGroupSave').disabled&&!$('radarGroupEditor').open,'Edit completion preserves rule draft and restores add capacity guard');
+  for(let page=0;page<20&&!$('radarGroupNext').disabled;page++){$('radarGroupNext').click();check(cards().length<=25,'Every group page obeys DOM cap')}
+  check($('radarGroupRange').textContent==='476–500 iš 500'&&$('radarGroupNext').disabled&&$('radarGroupNextBottom').disabled,'Last full page stops at 500');
+  field('radarGroupSearch','Pakeista 500-oji');check($('radarGroupRange').textContent==='1–1 iš 1'&&cards()[0].dataset.groupId===lastId,'Search from last page resets offset');$('radarGroupSearchClear').click();
+  // Simulate another owner window reducing the saved list. Explicit reload must adopt it.
+  w.__seedRadarGroups(26);w.__radarState.revision++;$('radarRefresh').click();await until(()=>!$('radarConflict').hidden&&ready(),'cross-tab list change');
+  check($('radarInclude').value==='Neišsaugota taisyklė'&&$('radarSettingsSave').disabled,'Group-list refresh does not silently replace dirty rules or baseline');
+  $('radarReload').click();await until(()=>ready()&&$('radarGroupCount').textContent==='(26 / 500)','explicit 26-group reload');$('radarGroupNext').click();
+  check(cards().length===1&&$('radarGroupRange').textContent==='26–26 iš 26','Last partial page contains one group');
+  cards()[0].querySelectorAll('.radar-actions button')[1].click();cards()[0].querySelector('.radar-confirm button').click();await until(()=>ready()&&w.__radarState.groups.length===25,'last-page deletion');
+  check(cards().length===25&&$('radarGroupRange').textContent==='1–25 iš 25'&&$('radarGroupPrevious').disabled&&$('radarGroupNext').disabled,'Deleting last card clamps page to populated previous page');
+  check(!$('radarGroupSave').disabled&&$('radarGroupCapacity').hidden,'Deletion frees capacity for a new group');
+  // Large private cache must be cleared on 401, including an already pending state body.
+  w.__seedRadarGroups();w.__radarState.revision++;$('radarRefresh').click();await until(()=>!$('radarConflict').hidden&&ready(),'restore full fixture conflict');$('radarReload').click();await until(()=>ready()&&$('radarGroupCount').textContent==='(500 / 500)','full fixture restored');
+  field('radarGroupSearch','synthetic');$('radarGroupNext').click();check($('radarGroupRange').textContent==='26–50 iš 500','Nonfirst private page before expiry');
+  w.__radarHoldBody='GET state';$('radarRefresh').click();await until(()=>w.__radarHolds.length===1&&!$('radarRefresh').disabled,'pending private state');const pending=w.__radarHolds.shift();
+  w.__radarFail='GET items';w.__radarFailCode=401;$('radarRefresh').click();await until(()=>$('sharedAdmin').hidden,'expired owner session');pending.resolve();await wait(40);
+  check(pending.signal.aborted&&cards().length===0&&$('radarGroupSearch').value===''&&$('radarGroupRange').textContent===''&&$('radarGroupCount').textContent==='','401 and late 500-group response clear private search, range, counts and DOM');
+  check($('radarGroupRangeBottom').textContent===''&&$('radarGroupSearch').disabled&&$('radarGroupNext').disabled&&$('radarGroupPrevious').disabled,'Private group pager cleared and disabled after401');
+  $('radarGroupSearch').dispatchEvent(new w.Event('input',{bubbles:true}));$('radarGroupNext').click();check(cards().length===0,'Unauthenticated events cannot reveal cached groups');
+  // New successful session starts on first page with no previous private search.
+  $('sharedPassword').value='synthetic';$('sharedLogin').requestSubmit();await until(()=>!$('sharedAdmin').hidden&&ready()&&cards().length===25,'new owner session');
+  check($('radarGroupSearch').value===''&&$('radarGroupRange').textContent==='1–25 iš 500'&&$('radarGroupPrevious').disabled,'New session has fresh first page and no stale filter');
+  $('sharedLogout').click();await until(()=>$('sharedAdmin').hidden,'final logout');check(cards().length===0&&$('radarGroupSearch').value===''&&$('radarSavedGroupsSummary').textContent==='Išsaugotos grupės','Logout removes group totals and private controls again');
+  check(w.__radarExternal.length===0&&w.__radarPermissionCalls===0&&!w.__radarCalls.some(x=>x.key.includes('monitoring')),'500-group management remains disconnected without external calls or activation');
+  check(w.__errors.length===0&&w.__unexpected.length===0,'No unexpected browser errors: '+w.__errors.join(';')+' '+w.__unexpected.join(';'));
+  result.textContent='PASS '+checks+' radar500 browser assertions';
+ }catch(error){result.textContent='FAIL '+checks+' '+error.message;console.error(error)}
+ finally{await fetch('/test-result',{method:'POST',body:result.textContent})}
+});
+</script>'''
+
+
 @contextmanager
 def fixture_server(report=None):
     source = (ROOT / 'auto_parts.html').read_text(encoding='utf-8')
@@ -231,6 +314,8 @@ def fixture_server(report=None):
             parsed = urlparse(self.path)
             if parsed.path == '/test-radar':
                 content, kind = PARENT.encode(), 'text/html; charset=utf-8'
+            elif parsed.path == '/test-radar-500':
+                content, kind = GROUPS_PARENT.encode(), 'text/html; charset=utf-8'
             elif parsed.path == '/valdymas':
                 content, kind = page, 'text/html; charset=utf-8'
             elif parsed.path == '/autovalta-logo.webp':
@@ -263,7 +348,7 @@ class RadarUiTests(unittest.TestCase):
     def test_javascript_syntax(self):
         source = (ROOT / 'auto_parts.html').read_text(encoding='utf-8')
         scripts = re.findall(r'<script type="module">(.*?)</script>', source, re.S)
-        scripts += [re.search(r'<script>(.*?)</script>', text, re.S).group(1) for text in (RADAR_MOCK, PARENT)]
+        scripts += [re.search(r'<script>(.*?)</script>', text, re.S).group(1) for text in (RADAR_MOCK, PARENT, GROUPS_PARENT)]
         with tempfile.TemporaryDirectory() as temp:
             for index, script in enumerate(scripts):
                 with self.subTest(script=index):
@@ -272,14 +357,34 @@ class RadarUiTests(unittest.TestCase):
                     run = subprocess.run([NODE, '--check', str(path)], capture_output=True, text=True, timeout=10)
                     self.assertEqual(run.returncode, 0, run.stderr)
 
-    @unittest.skipUnless(CHROME, 'Chromium unavailable')
-    def test_disconnected_owner_radar_in_browser(self):
+    @unittest.skipUnless(NODE, 'Node unavailable')
+    def test_group_search_normalization_and_server_limit(self):
+        source = (ROOT / 'auto_parts.html').read_text(encoding='utf-8')
+        helpers = '\n'.join('const ' + name + '=' + re.search(r'const ' + name + r'=(.*?);', source).group(1) + ';' for name in ('text', 'groupSearchText', 'groupLimit'))
+        script = "import assert from 'node:assert/strict'; let state={max_groups:500};\n" + helpers + r"""
+assert.equal(groupLimit(),500);
+state.max_groups=37;assert.equal(groupLimit(),37);
+state={};assert.equal(groupLimit(),500);
+assert.equal(groupSearchText('  ŠVĖKŠNOS ŪKININKŲ ĮRANGA '),'sveksnos ukininku iranga');
+assert.equal(groupSearchText('ĄČĘĖĮŠŲŪŽ'),'aceeisuuz');
+assert.equal(groupSearchText('S\u030cVE\u0307KS\u030cNA'),'sveksna');
+const names=Array.from({length:500},(_,i)=>i===499?'ŠVĖKŠNOS ŪKININKŲ ĮRANGA':'Testinė grupė '+i);
+assert.deepEqual(names.map((name,index)=>({name,index})).filter(row=>groupSearchText(row.name).includes(groupSearchText('SVEKSNOS UKININKU IRANGA'))).map(row=>row.index),[499]);
+assert.equal(groupSearchText('https://www.facebook.com/groups/synthetic-487/').includes(groupSearchText('SYNTHETIC-487/')),true);
+"""
+        with tempfile.TemporaryDirectory() as temp:
+            path = pathlib.Path(temp) / 'radar-groups.mjs'
+            path.write_text(script)
+            run = subprocess.run([NODE, str(path)], capture_output=True, text=True, timeout=10)
+            self.assertEqual(run.returncode, 0, run.stderr)
+
+    def run_browser(self, path, label, minimum):
         report = {'event': threading.Event()}
         with fixture_server(report) as base, browser_profile() as profile, tempfile.TemporaryFile() as logs:
             browser = subprocess.Popen([
                 CHROME, '--headless=new', '--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu',
                 '--no-first-run', '--disable-background-networking', f'--user-data-dir={profile}',
-                '--window-size=1600,1300', base + '/test-radar',
+                '--window-size=1600,1300', base + path,
             ], stdout=logs, stderr=logs)
             try:
                 finished = report['event'].wait(45)
@@ -292,21 +397,36 @@ class RadarUiTests(unittest.TestCase):
                     browser.wait(timeout=5)
             logs.seek(0)
             self.assertTrue(finished, logs.read()[-4000:].decode('utf-8', 'replace'))
-            self.assertRegex(report['result'], r'^PASS \d+ radar browser assertions$', report['result'])
-            self.assertGreaterEqual(int(report['result'].split()[1]), 60)
+            self.assertRegex(report['result'], r'^PASS \d+ ' + label + r' browser assertions$', report['result'])
+            self.assertGreaterEqual(int(report['result'].split()[1]), minimum)
             print(report['result'], flush=True)
+
+    @unittest.skipUnless(CHROME, 'Chromium unavailable')
+    def test_disconnected_owner_radar_in_browser(self):
+        self.run_browser('/test-radar', 'radar', 60)
+
+    @unittest.skipUnless(CHROME, 'Chromium unavailable')
+    def test_500_saved_groups_in_browser(self):
+        self.run_browser('/test-radar-500', 'radar500', 45)
 
     @unittest.skipUnless(CHROME and os.getenv('AUTOVALTA_SCREENSHOT_DIR'), 'Screenshots requested separately')
     def test_capture_disconnected_radar_mobile(self):
+        self.capture_mobile('radar-mobile.png', 'prepared')
+
+    @unittest.skipUnless(CHROME and os.getenv('AUTOVALTA_SCREENSHOT_DIR'), 'Screenshots requested separately')
+    def test_capture_500_saved_groups_mobile(self):
+        self.capture_mobile('radar-500-mobile.png', 'groups500')
+
+    def capture_mobile(self, filename, fixture):
         target = pathlib.Path(os.environ['AUTOVALTA_SCREENSHOT_DIR']).resolve()
         target.mkdir(parents=True, exist_ok=True)
-        output = target / 'radar-mobile.png'
+        output = target / filename
         with fixture_server() as base, browser_profile() as profile:
             run = subprocess.run([
                 CHROME, '--headless=new', '--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu',
                 '--no-first-run', '--disable-background-networking', f'--user-data-dir={profile}',
                 '--hide-scrollbars', '--window-size=390,3300', '--virtual-time-budget=4000',
-                '--screenshot=' + str(output), base + '/valdymas?skiltis=radaras&fixture=prepared',
+                '--screenshot=' + str(output), base + '/valdymas?skiltis=radaras&fixture=' + fixture,
             ], capture_output=True, text=True, timeout=30)
             self.assertEqual(run.returncode, 0, run.stderr[-2000:])
             self.assertTrue(output.exists() and output.stat().st_size > 1000)

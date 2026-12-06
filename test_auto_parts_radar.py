@@ -227,6 +227,21 @@ class RadarPostgresTests(unittest.TestCase):
         state = radar.state()
         return radar.update_settings({"revision": state["revision"], "settings": {**state["settings"], **values}})
 
+    def seed_groups(self, count=499):
+        # Prepare capacity efficiently in this test's disposable schema. The
+        # boundary writes below still use the real API and transaction locks.
+        rows = []
+        for index in range(count):
+            name, url = "Paruošta grupė " + str(index + 1), "https://www.facebook.com/groups/" + str(700000 + index) + "/"
+            rows.append((str(uuid.uuid4()), name, url, False, radar._hash([name, url, False])))
+        with store.connection() as conn:
+            radar._config(conn, write=True)
+            with conn.cursor() as cursor:
+                cursor.executemany("""INSERT INTO auto_parts_radar_groups (id,name,url,enabled,creation_hash)
+                    VALUES (%s,%s,%s,%s,%s)""", rows)
+            conn.execute("UPDATE auto_parts_radar_config SET revision=revision+%s WHERE id=1", (count,))
+        return radar.state()
+
     def seed(self, count=65):
         state, data = self.group()
         group = state["groups"][0]
@@ -254,6 +269,7 @@ class RadarPostgresTests(unittest.TestCase):
             code, state, _ = call("/api/radar/state")
             self.assertEqual(code, 200)
             self.assertEqual(state["revision"], 1)
+            self.assertEqual(state["max_groups"], 500)
             self.assertEqual(state["groups"], [])
             self.assertEqual(state["counts"], {"all": 0, "new": 0, "seen": 0, "contacted": 0, "dismissed": 0})
             settings = {**state["settings"], "include": ["RACIJA"], "notifications": True}
@@ -304,15 +320,82 @@ class RadarPostgresTests(unittest.TestCase):
             fresh = {**data, "id": str(uuid.uuid4()), "revision": deleted["revision"]}
             self.assertEqual(call("/api/radar/groups", fresh)[0], 200)
 
-    def test_group_limit_and_racing_configuration_writes_are_atomic(self):
-        revision = 1
-        for index in range(radar.MAX_GROUPS):
-            result = radar.add_group({"revision": revision, "id": str(uuid.uuid4()), "name": "Grupė " + str(index),
-                                      "url": "https://www.facebook.com/groups/" + str(index + 1) + "/", "enabled": False})
-            revision = result["revision"]
-        with self.assertRaises(radar.RadarError):
-            radar.add_group({"revision": revision, "id": str(uuid.uuid4()), "name": "Virš ribos", "url": GROUP_URL, "enabled": False})
-        self.assertEqual(len(radar.state()["groups"]), radar.MAX_GROUPS)
+    def test_500_group_http_capacity_keeps_retries_edits_and_released_slot(self):
+        initial = self.seed_groups()
+        self.assertEqual(len(initial["groups"]), 499)
+        self.assertEqual(initial["max_groups"], 500)
+        added_data = {"revision": initial["revision"], "id": str(uuid.uuid4()), "name": "Penki šimtai",
+                      "url": GROUP_URL, "enabled": True}
+        with self.http() as call:
+            code, full, _ = call("/api/radar/groups", added_data)
+            self.assertEqual(code, 200)
+            self.assertEqual(len(full["groups"]), 500)
+            self.assertEqual(full["max_groups"], 500)
+            self.assertIs(full["monitoring"], False)
+            self.assertEqual(call("/api/radar/state")[1], full)
+            self.assertEqual(len({group["id"] for group in full["groups"]}), 500)
+
+            overflow = {"revision": full["revision"], "id": str(uuid.uuid4()), "name": "Virš ribos",
+                        "url": "https://www.facebook.com/groups/999999/", "enabled": False}
+            code, problem, _ = call("/api/radar/groups", overflow)
+            self.assertEqual(code, 400)
+            self.assertIn("500", problem["error"])
+            self.assertEqual(radar.state(), full)
+            self.assertEqual(call("/api/radar/groups", added_data)[1], full)
+
+            edit = {"revision": full["revision"], "name": "Pataisyta penki šimtai", "url": GROUP_URL, "enabled": False}
+            code, edited, _ = call("/api/radar/groups/" + added_data["id"], edit)
+            self.assertEqual(code, 200)
+            self.assertEqual(len(edited["groups"]), 500)
+            current = next(group for group in edited["groups"] if group["id"] == added_data["id"])
+            self.assertEqual(current["name"], edit["name"])
+            self.assertIs(current["enabled"], False)
+            self.assertEqual(call("/api/radar/groups", added_data)[1], edited)
+
+            code, available, _ = call("/api/radar/groups/" + added_data["id"] + "/delete", {"revision": edited["revision"]})
+            self.assertEqual(code, 200)
+            self.assertEqual(len(available["groups"]), 499)
+            self.assertEqual(call("/api/radar/groups", added_data)[0], 409)
+            code, refilled, _ = call("/api/radar/groups", {**overflow, "revision": available["revision"]})
+            self.assertEqual(code, 200)
+            self.assertEqual(len(refilled["groups"]), 500)
+            self.assertIn(overflow["id"], {group["id"] for group in refilled["groups"]})
+            with store.connection() as conn:
+                active, total = conn.execute("SELECT count(*) FILTER (WHERE deleted_at IS NULL),count(*) FROM auto_parts_radar_groups").fetchone()
+                self.assertEqual((active, total), (500, 501))
+
+    def test_two_concurrent_adds_at_499_leave_exactly_500_groups(self):
+        initial = self.seed_groups()
+        candidates = [{"revision": initial["revision"], "id": str(uuid.uuid4()), "name": "Lygiagreti " + str(index),
+                       "url": "https://www.facebook.com/groups/" + str(900000 + index) + "/", "enabled": False}
+                      for index in range(2)]
+        gate = threading.Barrier(2)
+        def add(data):
+            gate.wait(timeout=5)
+            try:
+                radar.add_group(data)
+                return data["id"], 200
+            except radar.RadarError as error:
+                return data["id"], error.status
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            outcomes = dict(pool.map(add, candidates))
+        self.assertCountEqual(outcomes.values(), [200, 409])
+        current = radar.state()
+        self.assertEqual(len(current["groups"]), 500)
+        self.assertEqual(current["max_groups"], 500)
+        self.assertEqual(current["revision"], initial["revision"] + 1)
+        saved = {group["id"] for group in current["groups"]}
+        for candidate in candidates:
+            self.assertEqual(candidate["id"] in saved, outcomes[candidate["id"]] == 200)
+        rejected = next(data for data in candidates if outcomes[data["id"]] == 409)
+        with self.assertRaises(radar.RadarError) as rejected_at_capacity:
+            radar.add_group({**rejected, "revision": current["revision"]})
+        self.assertEqual(rejected_at_capacity.exception.status, 400)
+        with store.connection() as conn:
+            self.assertEqual(conn.execute("SELECT count(*) FROM auto_parts_radar_groups WHERE deleted_at IS NULL").fetchone()[0], 500)
+
+    def test_racing_configuration_writes_are_atomic(self):
+        revision = radar.state()["revision"]
         gate = threading.Barrier(2)
         def save(word):
             gate.wait(timeout=5)
