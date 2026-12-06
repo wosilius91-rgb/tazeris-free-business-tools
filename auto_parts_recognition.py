@@ -250,12 +250,16 @@ def _request_model(config, messages):
             raise ValueError("Invalid provider envelope")
         if "success" in data and type(data["success"]) is not bool:
             raise ValueError("Invalid provider success flag")
-        if data.get("success") is False or data.get("errors"):
+        if data.get("success") is False or data.get("errors") or data.get("error"):
             # Never accept a usable-looking result alongside a provider error.
             raise _provider_failure(400, _provider_error_codes(data))
         result = data.get("result", data)
         if not isinstance(result, dict):
             raise ValueError("Invalid provider result")
+        if result is not data and (result.get("errors") or result.get("error") or result.get("success") is False):
+            raise _provider_failure(400, _provider_error_codes(result))
+        if "success" in result and type(result["success"]) is not bool:
+            raise ValueError("Invalid model success flag")
         if result.get("finish_reason") not in (None, "stop") or result.get("error"):
             raise ValueError("Incomplete model response")
         if result.get("response") is not None and result.get("choices") is not None:
@@ -419,7 +423,10 @@ def normalize_identity(value):
     clean = {}
     for key, limit in (("name", 200), ("description", 3000), ("search_query", 200)):
         clean[key] = normalized(value.get(key, ""), limit, multiline=key == "description", minimum=3)
-    clean["kind"] = "car" if value.get("kind") == "car" else "part"
+    # Never silently classify an unrecognized category as a spare part.
+    if value.get("kind") not in ("car", "part"):
+        raise ValueError("Invalid identity category")
+    clean["kind"] = value["kind"]
     clean["confidence"] = value.get("confidence") if value.get("confidence") in ("high", "medium", "low") else "low"
     clean["condition"] = value.get("condition") if value.get("condition") in ("new", "used", "used_unknown", "unknown") else "unknown"
     for key, limit, length in (("visible_codes", 8, 80), ("uncertainties", 6, 250)):
