@@ -210,6 +210,7 @@ class ProviderBoundaryTests(unittest.TestCase):
                 self.assertEqual(timeout, recognition.REQUEST_TIMEOUT)
                 self.assertTrue(any(isinstance(handler, recognition._NoRedirect) for handler in opener.handlers))
                 data = json.loads(request.data)
+                self.assertEqual(data["n"], 1)
                 self.assertFalse(data["stream"])
                 self.assertFalse(data["store"])
                 self.assertFalse(data["chat_template_kwargs"]["enable_thinking"])
@@ -244,6 +245,26 @@ class ProviderBoundaryTests(unittest.TestCase):
             {"result": {"finish_reason": "length", "response": {"ok": True}}},
             {"result": {"choices": [{"finish_reason": "stop",
                                      "message": {"content": '{"name":"first","name":"second"}'}}]}},
+        ]
+        for payload in cases:
+            with self.subTest(payload=payload), provider(raw=payload):
+                with self.assertRaises(recognition.RecognitionUnavailable) as caught:
+                    recognition._request_model(CONFIG, [])
+                self.assertFalse(caught.exception.retryable)
+                self.assertNotIn(TOKEN, caught.exception.user_message + str(caught.exception))
+
+    def test_conflicting_model_envelopes_never_select_a_first_answer(self):
+        choice = {"finish_reason": "stop", "message": {"content": '{"ok":true}'}}
+        cases = [
+            {"success": "true", "result": {"response": {"ok": True}}},
+            {"success": True, "errors": [{"message": TOKEN}], "result": {"response": {"ok": True}}},
+            {"result": {"error": TOKEN, "response": {"ok": True}}},
+            {"result": {"response": {"ok": True}, "choices": [choice]}},
+            {"result": {"choices": [choice, choice]}},
+            {"result": {"choices": [{"message": {"content": '{"ok":true}', "parsed": {"ok": False}}}]}},
+            {"result": {"choices": [{"message": {"content": '{"ok":true}', "refusal": TOKEN}}]}},
+            {"result": {"choices": [{"message": {"content": '{"ok":true}', "tool_calls": [{"id": TOKEN}]}}]}},
+            {"result": {"choices": [{"message": {"content": '{"ok":true}', "function_call": {"name": TOKEN}}}]}},
         ]
         for payload in cases:
             with self.subTest(payload=payload), provider(raw=payload):
