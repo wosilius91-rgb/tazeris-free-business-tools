@@ -806,6 +806,26 @@ def parse_product_page(url, html, identity, *, now=None):
         # records describe one offer; conflicting records remain ambiguous.
         products = list({json.dumps(node, sort_keys=True): node for node in nodes
                          if _types(node) & {"product", "car", "vehicle"}}.values())
+        # A page may contain two non-identical records for the same product,
+        # e.g. one stale InStock record and one current SoldOut record. An
+        # invalid offer must not disappear before ambiguity is checked.
+        matching_records = []
+        for product in products:
+            title = product.get("name", "")
+            if not isinstance(title, str) or not _matching(identity, title, canonical):
+                continue
+            links = []
+            for link in (product.get("url"), product.get("mainEntityOfPage")):
+                if isinstance(link, dict):
+                    link = link.get("@id", link.get("url"))
+                if isinstance(link, str):
+                    links.append(_key(urljoin(canonical, link)))
+            # Explicitly unrelated recommendations are not the current offer.
+            # An unlinked record could still be a competing version of it.
+            if not links or any(link in target_keys for link in links):
+                matching_records.append(product)
+        if len(matching_records) > 1:
+            return None
         candidates = []
         for product in products:
             title = product.get("name", "")
