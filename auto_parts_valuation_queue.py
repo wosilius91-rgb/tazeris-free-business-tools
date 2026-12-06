@@ -69,7 +69,7 @@ def enqueue_recognition(key, expected_revision):
     if type(expected_revision) is not int or expected_revision<0: raise ValueError("Missing draft revision")
     with store.connection() as conn:
         initialize(conn)
-        row=conn.execute("""SELECT status,rejected_at,edit_revision,identity_payload,recognition_payload,search_payload
+        row=conn.execute("""SELECT status,rejected_at,edit_revision,identity_payload,recognition_payload,search_payload,draft_payload
             FROM auto_parts_valuation_queue WHERE id=%s FOR UPDATE""",(key,)).fetchone()
         if not row: return None
         check_edit_revision(expected_revision,row[2])
@@ -78,12 +78,17 @@ def enqueue_recognition(key, expected_revision):
             raise store.InventoryConflict("Draft is no longer editable")
         previous=row[4] or {}
         if row[5] is None and previous.get("state") in ("pending","running"):
-            return dict(recognition={k:v for k,v in previous.items() if k!="token"},edit_revision=row[2])
+            return dict(recognition={k:v for k,v in previous.items() if k not in ("token","prior_draft")},edit_revision=row[2])
         payload=new_recognition((row[3] or {}).get("name",""))
+        # A retry is not consent to lose the owner's saved description, quote
+        # or acquisition fields if the provider is unavailable. Keep a private
+        # recovery copy while the active draft is fenced against approval.
+        if isinstance(row[6],dict):
+            payload["prior_draft"]=row[6]
         conn.execute("""UPDATE auto_parts_valuation_queue SET status='pending',note=NULL,
             recognition_payload=%s::jsonb,search_payload=NULL,draft_payload=NULL,
             edit_revision=edit_revision+1,updated_at=now() WHERE id=%s""",(json.dumps(payload),key))
-        return dict(recognition=payload,edit_revision=row[2]+1)
+        return dict(recognition={k:v for k,v in payload.items() if k!="prior_draft"},edit_revision=row[2]+1)
 
 def claim_recognition(target_id=None):
     """Lease one photo recognition, including untouched legacy pending uploads."""
@@ -120,9 +125,13 @@ def claim_recognition(target_id=None):
             if payload.get("attempts",0)>=3:
                 payload={k:v for k,v in payload.items() if k not in ("token","retry_after")}
                 payload.update(state="error",error="Atpažinimas nutrūko po 3 bandymų. Galite pakartoti.",finished_at=now)
+                prior=payload.pop("prior_draft",None)
+                if isinstance(prior,dict):
+                    payload["restored_draft"]=True
                 conn.execute("""UPDATE auto_parts_valuation_queue SET status='needs_review',recognition_payload=%s::jsonb,
-                    note=%s,edit_revision=edit_revision+1,updated_at=now() WHERE id=%s""",
-                    (json.dumps(payload,ensure_ascii=False),payload["error"],key))
+                    draft_payload=%s::jsonb,note=%s,edit_revision=edit_revision+1,updated_at=now() WHERE id=%s""",
+                    (json.dumps(payload,ensure_ascii=False),json.dumps(prior,ensure_ascii=False) if isinstance(prior,dict) else None,
+                     payload["error"],key))
                 continue
             token=str(uuid.uuid4())
             payload={k:v for k,v in payload.items() if k not in ("retry_after","error","finished_at")}
@@ -252,10 +261,21 @@ def finish_recognition(key, token, result=None, *, error=None, retryable=False):
                     note=%s,updated_at=now() WHERE id=%s""",(json.dumps(saved,ensure_ascii=False),message,key))
             else:
                 saved.update(state="error",error=message,finished_at=now)
+                prior=saved.pop("prior_draft",None)
+                if isinstance(prior,dict):
+                    saved["restored_draft"]=True
                 conn.execute("""UPDATE auto_parts_valuation_queue SET status='needs_review',recognition_payload=%s::jsonb,
-                    note=%s,edit_revision=edit_revision+1,updated_at=now() WHERE id=%s""",
-                    (json.dumps(saved,ensure_ascii=False),message,key))
+                    draft_payload=%s::jsonb,note=%s,edit_revision=edit_revision+1,updated_at=now() WHERE id=%s""",
+                    (json.dumps(saved,ensure_ascii=False),json.dumps(prior,ensure_ascii=False) if isinstance(prior,dict) else None,
+                     message,key))
             return True
+        prior=saved.pop("prior_draft",None)
+        if isinstance(prior,dict):
+            # The vision provider never determines a real acquisition cost.
+            # Keep the existing owner-entered factual purchase transaction.
+            for field in ("purchase_cost_cents","purchased_on"):
+                if field in prior:
+                    draft[field]=prior[field]
         saved.update(state="ready",pricing_state=draft["pricing_state"],finished_at=now)
         saved.pop("error",None)
         conn.execute("""UPDATE auto_parts_valuation_queue SET status='needs_review',note=NULL,
@@ -303,7 +323,7 @@ def enqueue_details(key, photos, hint="", *, mode=None):
                     queued_at=datetime.now(timezone.utc).timestamp())
     query="""SELECT photos,CASE WHEN rejected_at IS NOT NULL THEN 'rejected'
         WHEN status='needs_review' AND draft_payload IS NOT NULL THEN 'ready'
-        ELSE status END,identity_payload,search_payload - 'token',label_payload,draft_payload,edit_revision,recognition_payload - 'token',upload_intent
+        ELSE status END,identity_payload,search_payload - 'token',label_payload,draft_payload,edit_revision,recognition_payload - 'token' - 'prior_draft',upload_intent
         FROM auto_parts_valuation_queue WHERE id=%s"""
     def response(row):
         if row[0]!=photos: raise store.InventoryConflict("Different photos for same request")
@@ -374,7 +394,7 @@ def list_requests(focus=None):
                 CASE WHEN i.id IS NULL AND q.rejected_at IS NULL THEN q.draft_payload ELSE NULL END AS draft,
                 CASE WHEN i.id IS NULL AND q.rejected_at IS NULL THEN q.identity_payload ELSE NULL END AS identity,
                 CASE WHEN i.id IS NULL AND q.rejected_at IS NULL THEN q.label_payload ELSE NULL END AS labels,
-                CASE WHEN i.id IS NULL AND q.rejected_at IS NULL THEN q.recognition_payload - 'token' ELSE NULL END AS recognition
+                CASE WHEN i.id IS NULL AND q.rejected_at IS NULL THEN q.recognition_payload - 'token' - 'prior_draft' ELSE NULL END AS recognition
             FROM auto_parts_valuation_queue q LEFT JOIN auto_parts_inventory i ON i.id=q.id
         ), ranked AS (
             SELECT *,ROW_NUMBER() OVER (PARTITION BY status ORDER BY

@@ -737,6 +737,60 @@ class ProviderPostgresTests(unittest.TestCase):
         self.assertNotIn(TOKEN, json.dumps(job))
         self.assertEqual(store.list_items(), [])
 
+    def test_recognition_retry_preserves_private_draft_on_terminal_failure(self):
+        key = self.upload()
+        original = queue.save_draft(key, {"name": "Savininko detalė", "description": "Patikrinta",
+            "market": 100, "quick": 80, "edit_revision": 0, "kind": "part",
+            "purchase_cost": 35, "purchased_on": "2026-01-01"})
+        retry = queue.enqueue_recognition(key, original["edit_revision"])
+        self.assertNotIn("prior_draft", retry["recognition"])
+        self.assertEqual(queue.enqueue_recognition(key, retry["edit_revision"]), retry)
+        self.assertIsNone(self.job(key)["draft"])
+        self.assertNotIn("prior_draft", self.job(key)["recognition"])
+        repeated = queue.enqueue_details(key, [self.photo])
+        self.assertNotIn("prior_draft", repeated["recognition"])
+        claim = queue.claim_recognition(key)
+        self.assertTrue(queue.finish_recognition(key, claim["token"], error="Provider unavailable"))
+        restored = self.job(key)
+        self.assertEqual(restored["status"], "ready")
+        self.assertEqual(restored["draft"], original["draft"])
+        self.assertTrue(restored["recognition"]["restored_draft"])
+        self.assertNotIn("prior_draft", restored["recognition"])
+        self.assertEqual(store.list_items(), [])
+
+    def test_recognition_retry_recovers_draft_after_expired_final_lease(self):
+        key = self.upload()
+        original = queue.save_draft(key, {"name": "Savininko detalė", "description": "",
+            "market": 70, "quick": 56, "edit_revision": 0})
+        queue.enqueue_recognition(key, original["edit_revision"])
+        queue.claim_recognition(key)
+        with store.connection() as conn:
+            conn.execute("""UPDATE auto_parts_valuation_queue SET recognition_payload=
+                recognition_payload || '{"attempts":3,"started_at":0}'::jsonb WHERE id=%s""", (key,))
+        self.assertIsNone(queue.claim_recognition(key))
+        restored = self.job(key)
+        self.assertEqual(restored["draft"], original["draft"])
+        self.assertTrue(restored["recognition"]["restored_draft"])
+        self.assertEqual(store.list_items(), [])
+
+    def test_successful_recognition_retry_keeps_factual_acquisition_cost(self):
+        key = self.upload()
+        original = queue.save_draft(key, {"name": "Savininko detalė", "description": "",
+            "market": 70, "quick": 56, "edit_revision": 0, "kind": "part",
+            "purchase_cost": 35, "purchased_on": "2026-01-01"})
+        queue.enqueue_recognition(key, original["edit_revision"])
+        claim = queue.claim_recognition(key)
+        self.assertTrue(queue.finish_recognition(key, claim["token"], {"name": "Patikslinta detalė",
+            "description": "Patikslintas aprašymas", "confidence": 0.6,
+            "market": None, "quick": None, "sources": [], "pricing_state": "needs_price"}))
+        updated = self.job(key)
+        self.assertEqual(updated["draft"]["name"], "Patikslinta detalė")
+        self.assertEqual(updated["draft"]["purchase_cost_cents"], 3500)
+        self.assertEqual(updated["draft"]["purchased_on"], "2026-01-01")
+        self.assertIsNone(updated["draft"]["market"])
+        self.assertNotIn("prior_draft", updated["recognition"])
+        self.assertEqual(store.list_items(), [])
+
     def test_worker_services_both_queues_and_unconfigured_jobs_finish_with_clear_error(self):
         from auto_parts_server import run_private_search_worker, run_private_recognition_worker, wake_private_workers
         keys = [self.upload() for _ in range(3)]
