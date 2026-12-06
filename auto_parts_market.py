@@ -162,21 +162,42 @@ def _fetch_page(url, deadline, *, mime_types=("text/html", "application/xhtml+xm
             if response.getheader("Content-Encoding", "identity").lower() not in ("", "identity"):
                 return None
             length = response.getheader("Content-Length")
-            if length and (not length.isdigit() or int(length) > max_bytes):
+            transfer = response.getheader("Transfer-Encoding")
+            # Ambiguous framing must not become verified price evidence.
+            if transfer is not None and (transfer.strip().lower() != "chunked" or length is not None):
                 return None
+            expected = None
+            if length is not None:
+                if not re.fullmatch(r"[0-9]{1,12}", length):
+                    return None
+                expected = int(length)
+                if expected > max_bytes:
+                    return None
             chunks, size = [], 0
             while size <= max_bytes:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     return None
-                if connection.sock:
-                    connection.sock.settimeout(min(3, remaining))
-                chunk = response.read(min(65536, max_bytes + 1 - size))
+                # HTTPConnection may detach its socket when Connection: close
+                # is advertised; the response still owns the live stream.
+                sock = connection.sock or getattr(getattr(getattr(response, "fp", None), "raw", None), "_sock", None)
+                if sock is not None:
+                    sock.settimeout(min(3, remaining))
+                # read1 returns after a bounded underlying read; read(size)
+                # can wait for many small chunks and exceed the wall deadline.
+                try:
+                    chunk = response.read1(min(65536, max_bytes + 1 - size))
+                except (OSError, http.client.HTTPException):
+                    return None
+                if time.monotonic() > deadline:
+                    return None
                 if not chunk:
                     break
                 chunks.append(chunk)
                 size += len(chunk)
-            if size > max_bytes:
+            # A syntactically valid prefix may contain a price but omit a
+            # later sold-out marker. Never parse an incomplete declared body.
+            if size > max_bytes or (expected is not None and size != expected):
                 return None
             charset = re.search(r"charset=[\"']?([a-z0-9._-]+)", content_type)
             try:
