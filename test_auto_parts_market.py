@@ -177,6 +177,21 @@ class OriginalOfferTests(unittest.TestCase):
         other_listing["url"] = URL2
         self.assertEqual(self.parse([active, other_listing])["price"], 80)
 
+    def test_conflicting_current_listing_records_with_different_or_missing_title(self):
+        active = product()
+        active["url"] = URL1
+        for title in ("President Teddy III CB radijo stotelė", "", None):
+            conflicting = product(title=title, availability="https://schema.org/SoldOut")
+            for link in ("url", "mainEntityOfPage"):
+                conflicting[link] = URL1
+                with self.subTest(title=title, link=link):
+                    self.assertIsNone(self.parse([active, conflicting]))
+                    self.assertIsNone(self.parse([conflicting, active]))
+                conflicting.pop(link)
+        unrelated = product(title="President Teddy III CB radijo stotelė")
+        unrelated["url"] = URL2
+        self.assertEqual(self.parse([active, unrelated])["price"], 80)
+
     def test_only_single_whole_item_purchase_prices_are_comparable(self):
         for changes in (
                 {"unitCode": "MTR"}, {"unitText": "metras"},
