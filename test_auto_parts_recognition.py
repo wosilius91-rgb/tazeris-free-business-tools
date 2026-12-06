@@ -232,6 +232,26 @@ class ProviderBoundaryTests(unittest.TestCase):
                 self.assertFalse(caught.exception.retryable)
                 self.assertNotIn(TOKEN, caught.exception.user_message + str(caught.exception))
 
+    def test_ambiguous_or_incomplete_model_response_fails_closed(self):
+        cases = [
+            b'{"success":false,"success":true,"result":{"response":{"ok":true}}}',
+            b'{"result":{"response":{"confidence":"low","confidence":"high"}}}',
+            b'{"result":{"response":{"name":"first","name":"second"}}}',
+            {"result": {"response": '{"confidence":"low","confidence":"high"}'}},
+            {"result": {"response": '{"name":"first","name":"second"}'}},
+            {"result": {"response": '{"value":NaN}'}},
+            b'{"result":{"response":{"value":Infinity}}}',
+            {"result": {"finish_reason": "length", "response": {"ok": True}}},
+            {"result": {"choices": [{"finish_reason": "stop",
+                                     "message": {"content": '{"name":"first","name":"second"}'}}]}},
+        ]
+        for payload in cases:
+            with self.subTest(payload=payload), provider(raw=payload):
+                with self.assertRaises(recognition.RecognitionUnavailable) as caught:
+                    recognition._request_model(CONFIG, [])
+                self.assertFalse(caught.exception.retryable)
+                self.assertNotIn(TOKEN, caught.exception.user_message + str(caught.exception))
+
     def test_transport_quota_auth_and_timeout_errors_are_redacted(self):
         for code, retryable in ((301, False), (307, False), (400, False), (401, False), (403, False),
                                 (402, False), (408, True), (429, False), (500, True), (503, True)):

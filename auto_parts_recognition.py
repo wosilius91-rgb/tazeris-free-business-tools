@@ -165,6 +165,22 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+def _strict_provider_json(raw):
+    """Reject ambiguous JSON rather than letting the last key silently win."""
+    def unique_object(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("Repeated provider JSON key")
+            result[key] = value
+        return result
+
+    def invalid_constant(_):
+        raise ValueError("Non-finite provider JSON constant")
+
+    return json.loads(raw, object_pairs_hook=unique_object, parse_constant=invalid_constant)
+
+
 def _request_model(config, messages):
     payload = {"messages": messages, "response_format": {"type": "json_object"},
                "chat_template_kwargs": {"enable_thinking": False},
@@ -196,7 +212,7 @@ def _request_model(config, messages):
                 if length > MAX_REPLY:
                     raise ValueError("Oversized response")
         raw = b"".join(chunks)
-        data = json.loads(raw)
+        data = _strict_provider_json(raw)
         if not isinstance(data, dict):
             raise ValueError("Invalid provider envelope")
         if data.get("success") is False:
@@ -204,6 +220,8 @@ def _request_model(config, messages):
         result = data.get("result", data)
         if not isinstance(result, dict):
             raise ValueError("Invalid provider result")
+        if result.get("finish_reason") not in (None, "stop"):
+            raise ValueError("Incomplete model response")
         content = result.get("response")
         if content is None:
             choices = result.get("choices")
@@ -224,7 +242,7 @@ def _request_model(config, messages):
         content = content.strip()
         if content.startswith("```"):
             content = re.sub(r"^```(?:json)?\s*|\s*```$", "", content, flags=re.I)
-        parsed = json.loads(content)
+        parsed = _strict_provider_json(content)
         if not isinstance(parsed, dict):
             raise ValueError("Invalid model object")
         return parsed
@@ -234,7 +252,7 @@ def _request_model(config, messages):
             if error.code == 429:
                 raw_error = error.read(16_385)
                 if isinstance(raw_error, bytes) and len(raw_error) <= 16_384:
-                    codes = _provider_error_codes(json.loads(raw_error))
+                    codes = _provider_error_codes(_strict_provider_json(raw_error))
         except (ValueError, TypeError, OSError, AttributeError, RecursionError):
             pass
         finally:
