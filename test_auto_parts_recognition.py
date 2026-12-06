@@ -283,6 +283,30 @@ class ProviderBoundaryTests(unittest.TestCase):
                     recognition._request_model(CONFIG, [])
                 self.assertEqual(caught.exception.retryable, retryable)
 
+    def test_provider_error_body_respects_remaining_deadline_and_size(self):
+        class NeverRead(BytesIO):
+            def read(self, *args):
+                raise AssertionError("Expired provider body must not be read")
+            read1 = read
+
+        # Opening the request has already consumed the entire time budget.
+        # The HTTP status still gives a safe fallback, without reading its body.
+        error = urllib.error.HTTPError("https://example.invalid", 429, TOKEN, {}, NeverRead())
+        with provider(error=error), patch.object(recognition.time, "monotonic", side_effect=[0, 56]):
+            with self.assertRaises(recognition.RecognitionUnavailable) as caught:
+                recognition._request_model(CONFIG, [])
+        self.assertFalse(caught.exception.retryable)
+        self.assertIn("kvota", caught.exception.user_message)
+        self.assertNotIn(TOKEN, caught.exception.user_message)
+
+        # A long error envelope cannot bypass the smaller error-body budget.
+        error = urllib.error.HTTPError("https://example.invalid", 403, TOKEN, {}, BytesIO(b"x" * 16385))
+        with provider(error=error):
+            with self.assertRaises(recognition.RecognitionUnavailable) as caught:
+                recognition._request_model(CONFIG, [])
+        self.assertIn("prisijungimas atmestas", caught.exception.user_message)
+        self.assertNotIn(TOKEN, caught.exception.user_message)
+
     def test_documented_provider_errors_preserve_manual_fallback(self):
         for status, code, phrase, retryable in (
                 (403, 5035, "mokamo plano", False),
