@@ -22,6 +22,18 @@ class InventoryRulesTests(unittest.TestCase):
         self.assertFalse(public_visible({"status": "sold", "sold_at": old}, NOW))
         self.assertFalse(public_visible({"status": "draft"}, NOW))
 
+    def test_public_sold_visibility_exactly_thirty_days_across_month_lengths(self):
+        for now in (datetime(2026, 3, 31, 12, tzinfo=timezone.utc),
+                    datetime(2026, 8, 31, 12, tzinfo=timezone.utc),
+                    datetime(2026, 4, 30, 12, tzinfo=timezone.utc)):
+            with self.subTest(now=now):
+                cutoff = now - timedelta(days=30)
+                for sold, expected in ((cutoff - timedelta(microseconds=1), False),
+                                       (cutoff, True),
+                                       (cutoff + timedelta(microseconds=1), True),
+                                       (now + timedelta(seconds=1), False)):
+                    self.assertEqual(public_visible({"status": "sold", "sold_at": sold.isoformat()}, now), expected)
+
     def test_month_end(self):
         self.assertEqual(month_ago(datetime(2026, 3, 31, tzinfo=timezone.utc), 1).day, 28)
 

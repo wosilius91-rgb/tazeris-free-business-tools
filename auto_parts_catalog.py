@@ -172,8 +172,8 @@ def page(query=""):
     include_featured = not options["q"] and options["kind"] == "all" and options["sort"] == "default" and after is None
     store.initialize()
     with store.connection() as conn:
-        # Use the Python domain date parser, including month-end clamping and
-        # invalid-date rejection. Casting arbitrary legacy JSON dates in SQL
+        # Use the Python domain date parser, including the exact 30-day
+        # sold-item cutoff and invalid-date rejection. Casting arbitrary legacy JSON dates in SQL
         # can fail the complete page or subtly change public visibility.
         text_columns = ",payload->'name',payload->'description'" if options["q"] else ",payload->'name',NULL"
         rows = conn.execute("SELECT id,created_at,payload->'status',payload->'sold_at',"

@@ -13,7 +13,6 @@ from urllib.parse import urlencode, urlparse
 import uuid
 
 import auto_parts_catalog as catalog
-from auto_parts_domain import month_ago
 import auto_parts_metadata as metadata
 import auto_parts_storage as store
 import auto_parts_website as website
@@ -64,8 +63,8 @@ class CatalogPostgresTests(unittest.TestCase):
             501: {"website_visible": False, "name": "PRIVATE_HIDDEN_NAME"},
             502: {"status": "draft", "name": "PRIVATE_DRAFT_NAME"},
             503: {"status": "sold", "sold_at": (self.now - timedelta(days=3)).isoformat()},
-            504: {"status": "sold", "sold_at": (month_ago(self.now, 1) + timedelta(minutes=1)).isoformat()},
-            505: {"status": "sold", "sold_at": (month_ago(self.now, 1) - timedelta(days=1)).isoformat()},
+            504: {"status": "sold", "sold_at": (self.now - timedelta(days=30) + timedelta(minutes=1)).isoformat()},
+            505: {"status": "sold", "sold_at": (self.now - timedelta(days=30) - timedelta(seconds=1)).isoformat()},
             506: {"status": "sold", "sold_at": (self.now + timedelta(days=1)).isoformat()},
             507: {"status": "sold", "sold_at": "not a date"},
             508: {"status": "sold", "sold_at": "2026-99-99T12:00:00+00:00"},

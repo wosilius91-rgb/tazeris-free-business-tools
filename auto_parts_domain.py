@@ -43,7 +43,7 @@ def public_visible(item, now):
     if item.get("status") != "sold" or not item.get("sold_at"):
         return False
     sold = timestamp(item["sold_at"])
-    return month_ago(now, 1) <= sold <= now
+    return now - timedelta(days=30) <= sold <= now
 
 def sales_report(items, period, now):
     start = now - timedelta(days=7) if period == "7d" else month_ago(now, {"1m":1,"3m":3,"6m":6,"12m":12}[period])
