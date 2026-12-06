@@ -149,12 +149,20 @@ def approve_valuation(key, data):
         photos=row[0]
         if not isinstance(photos,list) or not 1<=len(photos)<=6: raise ValueError("Invalid photos")
         lock_image_references(conn, photos)
-        payload=dict(fields,photo=photos[0],photos=photos,status="available",sources=draft.get("sources",[]),
+        # Approval may contain edits made since the draft was saved. As in
+        # save_draft, evidence belongs to the exact reviewed quote, not merely
+        # the same upload. Never attach old comparable sources to changed data.
+        same_identity=all(fields[field]==draft.get(field) for field in ("name","description"))
+        price_override=any(fields[field]!=draft.get(field) for field in ("market","quick"))
+        same_quote=same_identity and not price_override
+        payload=dict(fields,photo=photos[0],photos=photos,status="available",
+            sources=draft.get("sources",[]) if same_quote else [],
             valuation_method="owner_confirmed",approval_fingerprint=fingerprint,
             approved_at=datetime.now(timezone.utc).isoformat(),
-            suggested_market=draft.get("market"),suggested_quick=draft.get("quick"),
-            suggestion_pricing_state=draft.get("pricing_state","priced"),
-            user_price_override=fields["market"]!=draft.get("market") or fields["quick"]!=draft.get("quick"))
+            suggested_market=draft.get("market") if same_identity else None,
+            suggested_quick=draft.get("quick") if same_identity else None,
+            suggestion_pricing_state=draft.get("pricing_state","priced") if same_identity else "needs_price",
+            user_price_override=price_override)
         conn.execute("INSERT INTO auto_parts_inventory (id,payload) VALUES (%s,%s::jsonb)",(key,json.dumps(payload,ensure_ascii=False)))
         if "purchase_cost_cents" in payload: cost_audit(conn,key,1,payload)
         import auto_parts_publication as publication

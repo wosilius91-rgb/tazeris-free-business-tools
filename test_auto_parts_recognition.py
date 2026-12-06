@@ -733,6 +733,35 @@ class ProviderPostgresTests(unittest.TestCase):
                 self.assertFalse(revised["draft"].get("reviewed_by_admin", False))
                 self.assertEqual(store.list_items(), [])
 
+    def test_approval_edits_cannot_inherit_evidence_for_a_different_quote(self):
+        for changed in ({}, {"market": 120, "quick": 96},
+                        {"name": "Kitas modelis"}, {"description": "Kita komplektacija"}):
+            with self.subTest(changed=changed):
+                key = self.upload()
+                claim = queue.claim_recognition(key)
+                offers = [RecognitionDraftEvidenceTests.offer("https://example.lt/used/president-teddy-ii")]
+                self.assertTrue(queue.finish_recognition(key, claim["token"], dict(
+                    name=IDENTITY["name"], description=IDENTITY["description"],
+                    sources=offers, condition="used_unknown", market=100, pricing_state="ready")))
+                job = self.job(key)
+                draft = job["draft"]
+                self.assertTrue(draft["sources"])
+                approval = {field: draft[field] for field in ("review_id", "name", "description", "market", "quick")}
+                approval.update(changed, edit_revision=job["edit_revision"])
+                self.assertFalse(store.approve_valuation(key, approval)["duplicate"])
+                self.assertTrue(store.approve_valuation(key, approval)["duplicate"])
+                item = next(item for item in store.list_items() if item["id"] == key)
+                self.assertEqual(item["sources"], [] if changed else draft["sources"])
+                if "name" in changed or "description" in changed:
+                    self.assertIsNone(item["suggested_market"])
+                    self.assertIsNone(item["suggested_quick"])
+                    self.assertEqual(item["suggestion_pricing_state"], "needs_price")
+                else:
+                    self.assertEqual(item["suggested_market"], 100)
+                    self.assertEqual(item["suggested_quick"], 80)
+                self.assertEqual(item["market"], approval["market"])
+                self.assertEqual(item["quick"], approval["quick"])
+
     def test_explicit_recognition_with_short_hint_reaches_provider_pipeline_draft_and_owner_approval(self):
         self.connect()
         key = str(uuid.uuid4())
