@@ -698,6 +698,8 @@ class SafeFetchTests(unittest.TestCase):
             (b"Transfer-Encoding: chunked", chunk + b"0\r\n\r\n", True),
             (b"Transfer-Encoding: chunked", chunk, False),
             (b"Content-Length: ", body, False),
+            (b"X-Test: close-delimited", body, False),
+            (b"Content-Length: " + str(len(body) + 1).encode("ascii"), body + b"\xff", False),
         ]
         for headers, payload, accepted in cases:
             with self.subTest(headers=headers, accepted=accepted):
