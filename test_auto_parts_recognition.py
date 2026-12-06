@@ -259,6 +259,10 @@ class ProviderBoundaryTests(unittest.TestCase):
             {"success": "true", "result": {"response": {"ok": True}}},
             {"success": True, "errors": [{"message": TOKEN}], "result": {"response": {"ok": True}}},
             {"result": {"error": TOKEN, "response": {"ok": True}}},
+            {"success": True, "error": TOKEN, "result": {"response": {"ok": True}}},
+            {"result": {"errors": [{"message": TOKEN}], "response": {"ok": True}}},
+            {"result": {"success": False, "response": {"ok": True}}},
+            {"result": {"success": "true", "response": {"ok": True}}},
             {"result": {"response": {"ok": True}, "choices": [choice]}},
             {"result": {"choices": [choice, choice]}},
             {"result": {"choices": [{"message": {"content": '{"ok":true}', "parsed": {"ok": False}}}]}},
@@ -439,7 +443,10 @@ class ProviderBoundaryTests(unittest.TestCase):
                    {**IDENTITY, "search_query": "x"}, {**IDENTITY, "name": "x" * 201},
                    {**IDENTITY, "description": "aprašymas\x00"}, {**IDENTITY, "name": "Racija\u202e"},
                    {**IDENTITY, "visible_codes": [None]}, {**IDENTITY, "visible_codes": ["OEM\x7f"]},
-                   {**IDENTITY, "uncertainties": ["x"] * 7}]
+                   {**IDENTITY, "uncertainties": ["x"] * 7},
+                   {**IDENTITY, "kind": "unknown"}, {**IDENTITY, "kind": None},
+                   {**IDENTITY, "kind": ["car", "part"]},
+                   {k: v for k, v in IDENTITY.items() if k != "kind"}]
         for value in invalid:
             with self.subTest(value=value), self.assertRaises(ValueError):
                 recognition.normalize_identity(value)
