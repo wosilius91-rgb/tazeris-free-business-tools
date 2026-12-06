@@ -375,6 +375,60 @@ class ProviderBoundaryTests(unittest.TestCase):
         self.assertIn("kvota", caught.exception.user_message)
         self.assertNotIn(TOKEN, caught.exception.user_message)
 
+    def test_ambiguous_provider_http_framing_is_rejected(self):
+        from email.message import Message
+        raw = json.dumps({"result": {"response": {"ok": True}}}).encode()
+        length = str(len(raw))
+        cases = [
+            [("Content-Length", length), ("Content-Length", str(len(raw) + 10))],
+            [("Content-Length", length), ("Content-Length", length)],
+            [("Content-Length", length), ("Transfer-Encoding", "chunked")],
+            [("Transfer-Encoding", "chunked"), ("Transfer-Encoding", "chunked")],
+            [("Transfer-Encoding", "gzip, chunked")],
+            [("Content-Length", length + ", " + length)],
+            [("Content-Encoding", "gzip")],
+            [("Content-Encoding", "identity"), ("Content-Encoding", "gzip")],
+        ]
+        for fields in cases:
+            with self.subTest(fields=fields):
+                response = Reply(raw, recognition.API_ROOT + ACCOUNT + "/ai/run/" + recognition.MODEL)
+                response.headers = Message()
+                for name, value in fields:
+                    response.headers[name] = value
+                with patch.object(urllib.request.OpenerDirector, "open", return_value=response):
+                    with self.assertRaises(recognition.RecognitionUnavailable) as caught:
+                        recognition._request_model(CONFIG, [])
+                self.assertFalse(caught.exception.retryable)
+                self.assertNotIn(TOKEN, caught.exception.user_message)
+
+    def test_unambiguous_provider_http_framing_remains_supported(self):
+        from email.message import Message
+        raw = json.dumps({"result": {"response": {"ok": True}}}).encode()
+        for fields in ([], [("Content-Length", str(len(raw)))],
+                       [("Transfer-Encoding", "chunked")],
+                       [("Content-Encoding", "identity")]):
+            with self.subTest(fields=fields):
+                response = Reply(raw, recognition.API_ROOT + ACCOUNT + "/ai/run/" + recognition.MODEL)
+                response.headers = Message()
+                for name, value in fields:
+                    response.headers[name] = value
+                with patch.object(urllib.request.OpenerDirector, "open", return_value=response):
+                    self.assertEqual(recognition._request_model(CONFIG, []), {"ok": True})
+
+    def test_ambiguous_error_body_cannot_override_http_status(self):
+        from email.message import Message
+        raw = json.dumps({"errors": [{"code": 3040, "message": TOKEN}]}).encode()
+        headers = Message()
+        headers["Content-Length"] = str(len(raw))
+        headers["Transfer-Encoding"] = "chunked"
+        error = urllib.error.HTTPError("https://example.invalid", 429, TOKEN, headers, BytesIO(raw))
+        with provider(error=error):
+            with self.assertRaises(recognition.RecognitionUnavailable) as caught:
+                recognition._request_model(CONFIG, [])
+        self.assertFalse(caught.exception.retryable)
+        self.assertIn("kvota", caught.exception.user_message)
+        self.assertNotIn(TOKEN, caught.exception.user_message)
+
     def test_protocol_errors_are_redacted_and_retried(self):
         for error in (http.client.IncompleteRead(TOKEN.encode()),
                       http.client.BadStatusLine(TOKEN),

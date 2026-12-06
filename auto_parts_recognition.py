@@ -195,10 +195,31 @@ def _read_bounded(response, deadline, limit):
     # truncated. Never accept a syntactically valid but incomplete response.
     headers = getattr(response, "headers", None)
     expected = None
-    if headers is not None and not headers.get("Transfer-Encoding"):
-        declared = headers.get("Content-Length")
-        if declared is not None:
-            if not re.fullmatch(r"[0-9]{1,12}", declared):
+    if headers is not None:
+        def values(name):
+            # HTTPMessage.get() silently returns the first duplicate field.
+            # A mapping is also supported by the isolated transport fixtures.
+            get_all = getattr(headers, "get_all", None)
+            if callable(get_all):
+                return get_all(name, [])
+            value = headers.get(name)
+            return [] if value is None else [value]
+
+        lengths = values("Content-Length")
+        transfers = values("Transfer-Encoding")
+        encodings = values("Content-Encoding")
+        if (len(lengths) > 1 or len(transfers) > 1 or len(encodings) > 1
+                or (lengths and transfers)):
+            raise ValueError("Ambiguous response framing")
+        if transfers and (not isinstance(transfers[0], str)
+                          or transfers[0].strip().lower() != "chunked"):
+            raise ValueError("Unsupported transfer encoding")
+        if encodings and (not isinstance(encodings[0], str)
+                          or encodings[0].strip().lower() != "identity"):
+            raise ValueError("Unsupported response encoding")
+        if lengths:
+            declared = lengths[0]
+            if not isinstance(declared, str) or not re.fullmatch(r"[0-9]{1,12}", declared):
                 raise ValueError("Invalid response length")
             expected = int(declared)
             if expected > limit:
