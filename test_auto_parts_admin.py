@@ -11,6 +11,9 @@ import tempfile
 import threading
 import unittest
 from contextlib import contextmanager
+from datetime import datetime, timezone
+from auto_parts_advertising import plan as advertising_plan
+from auto_parts_settings import DEFAULTS
 
 ROOT = pathlib.Path(__file__).resolve().parent
 CHROME = shutil.which('google-chrome') or shutil.which('chromium') or shutil.which('chromium-browser')
@@ -20,10 +23,13 @@ CLIENTS = [
     {'id': 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', 'reference': 'AV-TEST-1002', 'service': 'transport', 'mode': 'public', 'status': 'contacted', 'revision': 7, 'name': 'Testinė Rasa', 'phone': '+37060000003', 'email': '', 'vehicle': 'BMW 320', 'place': 'Klaipėda → Švėkšna', 'notes': 'Ilga žyma: ' + 'X' * 100, 'created_at': '2026-12-04T13:00:00+00:00'},
 ]
 
+ADVERTISING = advertising_plan(dict(DEFAULTS, phone="+37060000001", territory="Klaipėda ir Švėkšna"),
+                               datetime(2026, 12, 6, tzinfo=timezone.utc))
+
 MOCK = r'''<script>
 window.__errors=[];window.__unexpected=[];window.__queries=[];window.__clientWrites=[];window.__settingsWrites=[];
 window.__session=true;window.__clients=CLIENTS;window.__deferWrite=false;window.__resolveWrite=null;window.__failWrite=false;
-window.__deferRead=false;window.__resolveRead=null;
+window.__deferRead=false;window.__resolveRead=null;window.__adReads=0;window.__deferAdRead=false;window.__resolveAdRead=null;
 window.__settings={name:'AUTOVALTA',phone:'+37060000001',email:'kontaktas@example.test',operator_name:'Testinis vykdytojas',territory:'Klaipėda ir Švėkšna',transport_details:'Testinis tralas',pickup_details:'Tik testinis atsiėmimas.',purchase_budget_cents:100000,services:{buy:true,transport:false,parts:true},revision:4,public_launch:false};
 window.addEventListener('error',e=>{if(e.message)window.__errors.push(e.message)});
 window.addEventListener('unhandledrejection',e=>window.__errors.push(String(e.reason)));
@@ -38,6 +44,14 @@ window.fetch=async (url,options={})=>{
  if(path.pathname==='/api/notifications/config'&&method==='GET')return response({public_key:'synthetic-fixture-key',active_devices:0,max_devices:5,pending:0,failed:0,last_sent_at:null});
  if(path.pathname==='/api/radar/state'&&method==='GET')return response({connection:'disconnected',monitoring:false,can_enable:false,notifications_active:false,max_groups:500,revision:1,settings:{include:[],exclude:[],locations:[],min_price:null,max_price:null,unknown_price:'include',unknown_location:'include',notifications:false},groups:[],counts:{all:0,new:0,seen:0,contacted:0,dismissed:0},last_checked_at:null});
  if(path.pathname==='/api/radar/items'&&method==='GET')return response({items:[],total:0,has_more:false,next_cursor:null});
+ if(path.pathname==='/api/advertising/plan'&&method==='GET'){
+  window.__adReads++;
+  if(!window.__session)return response({error:'Unauthorized'},401);
+  const plan=JSON.parse(JSON.stringify(ADVERTISING_FIXTURE));
+  if(window.__settings.advertising_plan?.buy===false){plan.services.buy.enabled=false;plan.services.buy.drafts=[];plan.services.buy.notice='Privatus planavimas išjungtas.'}
+  if(window.__deferAdRead){window.__deferAdRead=false;await new Promise(resolve=>window.__resolveAdRead=resolve)}
+  return response(plan);
+ }
  if(path.pathname==='/api/settings'&&method==='GET')return response(window.__settings);
  if(path.pathname==='/api/settings'&&method==='POST'){
   window.__settingsWrites.push(data);
@@ -70,7 +84,7 @@ window.addEventListener('load',()=>{
  const view=new URLSearchParams(location.search).get('view');
  if(view){let tries=0;const timer=setInterval(()=>{const admin=document.getElementById('sharedAdmin');if(admin&&!admin.hidden){clearInterval(timer);document.querySelector('[data-admin-page="'+view+'"]').click()}else if(++tries>100)clearInterval(timer)},30)}
 });
-</script>'''.replace('CLIENTS', json.dumps(CLIENTS, ensure_ascii=False))
+</script>'''.replace('CLIENTS', json.dumps(CLIENTS, ensure_ascii=False)).replace('ADVERTISING_FIXTURE', json.dumps(ADVERTISING, ensure_ascii=False))
 
 PARENT = r'''<!doctype html><meta charset="utf-8"><title>AUTOVALTA isolated owner workspace test</title>
 <style>body{margin:0}iframe{display:block;width:390px;height:1100px;border:0}</style>
@@ -97,17 +111,31 @@ frame.addEventListener('load',async()=>{
    frame.style.width=size+'px';await wait(40);
    for(const name of ['valuation','stock','buy','transport','ads','radar','clients','finance','settings']){
     nav(name);await wait(35);
+    if(name==='ads'){
+     await until(()=>$('adPlanList').querySelector('.ad-plan-card'));
+     $('adPlanList').querySelector('details').open=true;await wait(20);
+     check($('adPlanList').querySelectorAll('.ad-plan-card').length===7,'Seven private drafts at width '+size);
+     check($('adPlanList').querySelectorAll('img').length===7&&Array.from($('adPlanList').querySelectorAll('img')).every(img=>img.getAttribute('src')==='/autovalta-logo.webp?w=520'),'Advertising previews use only the approved logo');
+     check($('adPlanList').querySelectorAll('section')[1].querySelectorAll('.ad-plan-card').length===0,'Transport drafts remain disabled');
+    }
     check(shown(name),'Owner panel '+name+' '+size);
     check(d.querySelectorAll('[data-admin-panel]:not([hidden])').length===1,'One owner panel '+name+' '+size);
     check(d.documentElement.scrollWidth<=d.documentElement.clientWidth+2,'Owner horizontal overflow '+name+' '+size+' '+d.documentElement.scrollWidth+'/'+d.documentElement.clientWidth);
    }
   }
-  frame.style.width='390px';nav('settings');
+  frame.style.width='390px';nav('ads');
+  await until(()=>$('adPlanList').querySelectorAll('.ad-plan-card').length===7&&!$('adPlanRefresh').disabled);
+  check($('adPlanStatus').textContent.includes('Nepaskelbtas'),'Advertising status never claims publication');
+  check($('adPlanList').textContent.includes('+37060000001')&&!$('adPlanList').textContent.includes('100000'),'Private plan uses configured contact, not budget');
+  const adReads=w.__adReads;$('adPlanRefresh').click();await until(()=>w.__adReads>adReads&&!$('adPlanRefresh').disabled);
+  $('adPlanSettings').click();
+  check(shown('settings'),'Advertising settings shortcut opens the central configuration');
   await until(()=>$('settingsEmail').value==='kontaktas@example.test'&&!$('settingsSave').disabled);
   check($('settingsOperator').value==='Testinis vykdytojas','Operator setting loaded');
   check($('settingsPhone').value==='+37060000001','Phone setting loaded');
   check($('settingsTerritory').value==='Klaipėda ir Švėkšna','Territory loaded');
   check($('settingsTransport').checked===false,'Transport stays inactive');
+  check($('settingsAdBuy').checked===true&&$('settingsAdTransport').checked===false,'Only private buy planning defaults on');
   await until(()=>$('websiteReadiness').textContent.includes('Privatus režimas'));
   check($('websiteReadiness').textContent.includes('Viešas paleidimas dar neįjungtas'),'Private launch readiness explained');
   check($('settingsPickupDetails').value==='Tik testinis atsiėmimas.','Configured customer information loaded');
@@ -121,6 +149,7 @@ frame.addEventListener('load',async()=>{
   check(w.__settingsWrites[0].revision===4,'Settings update uses current revision');
   check(w.__settingsWrites[0].email==='naujas@example.test'&&w.__settingsWrites[0].phone==='+37060000001','Contact edit normalized and submitted');
   check(!Object.hasOwn(w.__settingsWrites[0],'public_launch')&&!Object.hasOwn(w.__settingsWrites[0],'public_enabled'),'Saving contacts never launches website');
+  check(w.__settingsWrites[0].advertising_plan.buy===true&&w.__settingsWrites[0].advertising_plan.transport===false,'Private planning switches saved without publication permission');
   check(w.__settingsWrites[0].pickup_details==='Tik testinis atsiėmimas.'&&w.__settingsWrites[0].delivery_details==='Tik testinis pristatymas.\nSuderinama iš anksto.','Customer information and paragraphs saved with settings');
   nav('clients');await until(()=>$('customerList').querySelectorAll('article').length===2&&!$('customerRefresh').disabled);
   check($('customerList').textContent.includes('Testinis Jonas')&&$('customerList').textContent.includes('Testinė Rasa'),'Real customer records visible');
@@ -165,9 +194,11 @@ frame.addEventListener('load',async()=>{
   check(Array.from(card.querySelectorAll('button')).every(b=>!b.disabled),'Conflict re-enables actions and shows error');
   check(card.querySelector('.customer-badge').textContent==='Užbaigta','Failed update does not invent a status change');
   w.__deferRead=true;$('customerRefresh').click();await until(()=>!!w.__resolveRead);
+  w.__deferAdRead=true;nav('ads');await until(()=>!!w.__resolveAdRead);
   nav('settings');await until(()=>!$('settingsSave').disabled&&$('settingsEmail').value==='naujas@example.test');
   $('sharedLogout').click();await until(()=>$('sharedAdmin').hidden&&!$('loginPanel').hidden&&!w.__session);
-  w.__resolveRead();await wait(70);
+  w.__resolveRead();w.__resolveAdRead();await wait(70);
+  check($('adPlanList').children.length===0&&$('adPlanStatus').textContent==='','Logout clears private advertising previews and fences late responses');
   check($('customerList').children.length===0,'Logout clears customer records');
   check($('customerSearch').value===''&&$('customerStatusFilter').value===''&&$('customerServiceFilter').value==='','Logout clears customer filters');
   check($('settingsPhone').value===''&&$('settingsEmail').value===''&&$('settingsOperator').value==='','Logout clears private contact fields');
@@ -266,6 +297,7 @@ class OwnerWebsiteTests(unittest.TestCase):
             for name, size, path in (
                 ('admin-mobile', '390,1200', '/valdymas?view=clients'),
                 ('admin-settings-mobile', '390,2800', '/valdymas?skiltis=nustatymai'),
+                ('admin-advertising-mobile', '390,1800', '/valdymas?view=ads'),
             ):
                 with self.subTest(view=name), tempfile.TemporaryDirectory() as profile:
                     output = target / (name + '.png')
