@@ -469,12 +469,11 @@ def save_draft(key, data):
             acquisition.update({field:previous[field] for field in ("purchase_cost_cents","purchased_on")
                                 if field in previous})
         same_identity=previous.get("name")==name.strip()
-        sources=previous.get("sources",[]) if same_identity else []
-        # An owner override is allowed but is not the previous reviewed quote.
+        # A manual override must not inherit evidence for a different quote,
+        # regardless of whether the old quote came from the owner or recognition.
         same_quote=(same_identity and previous.get("description")==description.strip()
                     and all(previous.get(field)==amounts[field] for field in amounts))
-        if previous.get("reviewed_by_admin") and not same_quote:
-            sources=[]
+        sources=previous.get("sources",[]) if same_quote else []
         if reviewed_sources is not None:
             sources=reviewed_sources
         draft=dict(name=name.strip(),description=description.strip(),**amounts,

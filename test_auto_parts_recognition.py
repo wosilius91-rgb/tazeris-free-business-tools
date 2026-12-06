@@ -582,6 +582,27 @@ class ProviderPostgresTests(unittest.TestCase):
         self.assertNotIn("/api/image/", json.dumps(payload))
         self.assertNotIn(key, json.dumps(payload))
 
+    def test_manual_override_does_not_inherit_automatic_quote_evidence(self):
+        for changed in ({"market": 120, "quick": 96}, {"description": "Kita komplektacija"}):
+            with self.subTest(changed=changed):
+                key = self.upload()
+                claim = queue.claim_recognition(key)
+                offers = [RecognitionDraftEvidenceTests.offer("https://example.lt/used/president-teddy-ii")]
+                self.assertTrue(queue.finish_recognition(key, claim["token"], dict(
+                    name=IDENTITY["name"], description=IDENTITY["description"],
+                    sources=offers, condition="used_unknown", market=100, pricing_state="ready")))
+                job = self.job(key)
+                draft = job["draft"]
+                self.assertTrue(draft["sources"])
+                same = {field: draft[field] for field in ("name", "description", "market", "quick")}
+                same["edit_revision"] = job["edit_revision"]
+                saved = queue.save_draft(key, same)
+                self.assertEqual(saved["draft"]["sources"], draft["sources"])
+                revised = queue.save_draft(key, {**same, **changed, "edit_revision": saved["edit_revision"]})
+                self.assertEqual(revised["draft"]["sources"], [])
+                self.assertFalse(revised["draft"].get("reviewed_by_admin", False))
+                self.assertEqual(store.list_items(), [])
+
     def test_explicit_recognition_with_short_hint_reaches_provider_pipeline_draft_and_owner_approval(self):
         self.connect()
         key = str(uuid.uuid4())
