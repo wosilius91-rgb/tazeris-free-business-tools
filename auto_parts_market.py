@@ -812,8 +812,9 @@ def parse_product_page(url, html, identity, *, now=None):
         matching_records = []
         for product in products:
             title = product.get("name", "")
-            if not isinstance(title, str) or not _matching(identity, title, canonical):
-                continue
+            # A record explicitly identifying this listing is relevant even
+            # when its title is missing or contradicts the requested model.
+            # Otherwise a stale matching record could conceal a newer offer.
             links = []
             for link in (product.get("url"), product.get("mainEntityOfPage")):
                 if isinstance(link, dict):
@@ -822,7 +823,8 @@ def parse_product_page(url, html, identity, *, now=None):
                     links.append(_key(urljoin(canonical, link)))
             # Explicitly unrelated recommendations are not the current offer.
             # An unlinked record could still be a competing version of it.
-            if not links or any(link in target_keys for link in links):
+            if any(link in target_keys for link in links) or (
+                    not links and isinstance(title, str) and _matching(identity, title, canonical)):
                 matching_records.append(product)
         if len(matching_records) > 1:
             return None
