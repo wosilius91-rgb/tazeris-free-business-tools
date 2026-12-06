@@ -539,7 +539,8 @@ class ProviderPostgresTests(unittest.TestCase):
         self.base = patch.dict(os.environ, {"AUTO_PARTS_DATABASE_URL": self.url,
             "AUTO_PARTS_SESSION_SECRET": "synthetic-recognition-secret-" * 3,
             "AUTO_PARTS_PUBLIC_ORIGIN": ORIGIN, "AUTO_PARTS_WEBSITE_PUBLIC": "0",
-            "CLOUDFLARE_ACCOUNT_ID": "", "CLOUDFLARE_AUTH_TOKEN": ""})
+            "CLOUDFLARE_ACCOUNT_ID": "", "CLOUDFLARE_AUTH_TOKEN": "",
+            "CLOUDFLARE_WORKERS_FREE_CONFIRMED": ""})
         self.base.start()
         self.schema = "provider_fixture_" + uuid.uuid4().hex
         with store.connection() as conn:
@@ -677,11 +678,30 @@ class ProviderPostgresTests(unittest.TestCase):
                 recognition.credentials()
             with self.assertRaises(ValueError):
                 recognition.save_configuration({"action": "disconnect"})
-        with patch.dict(os.environ, {"CLOUDFLARE_ACCOUNT_ID": "a" * 32, "CLOUDFLARE_AUTH_TOKEN": TOKEN}):
+        with patch.dict(os.environ, {"CLOUDFLARE_ACCOUNT_ID": "a" * 32, "CLOUDFLARE_AUTH_TOKEN": TOKEN,
+                                     "CLOUDFLARE_WORKERS_FREE_CONFIRMED": "1"}):
             self.assertEqual(recognition.credentials()["account_id"], "a" * 32)
             self.assertTrue(recognition.configuration()["managed_by_host"])
             with self.assertRaises(ValueError):
                 recognition.save_configuration(CONNECT)
+        self.assertEqual(recognition.credentials(), CONFIG)
+
+    def test_unconfirmed_host_plan_blocks_provider_without_fallback_or_consuming_attempts(self):
+        self.connect()
+        for flag in ("", "0", "true", "yes", " 1 "):
+            with self.subTest(flag=flag), patch.dict(os.environ, {
+                    "CLOUDFLARE_ACCOUNT_ID": "a" * 32, "CLOUDFLARE_AUTH_TOKEN": TOKEN,
+                    "CLOUDFLARE_WORKERS_FREE_CONFIRMED": flag}), provider({"color": "blue"}) as calls:
+                config = recognition.configuration()
+                self.assertTrue(config["managed_by_host"])
+                self.assertFalse(config["configured"])
+                self.assertIn("Workers Free", config["notice"])
+                self.assertEqual(config["account_hint"], "")
+                self.assertNotIn(TOKEN, json.dumps(config))
+                with self.assertRaises(recognition.RecognitionUnavailable):
+                    recognition.recognise({"previews": []})
+                self.assertEqual(calls, [])
+                self.assertEqual(recognition.configuration()["attempts_today"], 1)
         self.assertEqual(recognition.credentials(), CONFIG)
 
     def test_atomic_daily_limit_includes_connection_probes(self):

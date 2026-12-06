@@ -26,6 +26,7 @@ MAX_REPLY = 256_000
 DAILY_ATTEMPTS = 60
 REQUEST_TIMEOUT = 55
 _CREDENTIALS_ERROR = "Nepavyko perskaityti atpažinimo prijungimo. Patikrinkite jį Nustatymuose."
+_HOST_FREE_ERROR = "Hostingo atpažinimas sustabdytas: paskyros savininkas turi patvirtinti Workers Free planą hostingo nustatymuose. Mokamo plano naudojimas neleidžiamas."
 
 
 class RecognitionUnavailable(Exception):
@@ -71,6 +72,10 @@ def _environment_credentials():
     account = os.getenv("CLOUDFLARE_ACCOUNT_ID", "").strip()
     token = os.getenv("CLOUDFLARE_AUTH_TOKEN", "").strip()
     if account or token:
+        # An environment token alone is not consent to use a potentially billed
+        # account. Never silently fall back to another account, or send a probe.
+        if os.getenv("CLOUDFLARE_WORKERS_FREE_CONFIRMED", "") != "1":
+            raise RecognitionUnavailable(_HOST_FREE_ERROR)
         return _validate_credentials(account, token)
     return None
 
@@ -102,6 +107,8 @@ def credentials():
             row = conn.execute("SELECT encrypted_credentials FROM auto_parts_recognition_config WHERE singleton").fetchone()
         if row:
             return _unseal(row[0])
+    except RecognitionUnavailable:
+        raise
     except Exception:
         raise RecognitionUnavailable(_CREDENTIALS_ERROR) from None
     raise RecognitionUnavailable("Automatinis atpažinimas dar neprijungtas. Nustatymuose prijunkite nemokamą Cloudflare Workers AI paskyrą. Nuotraukos išsaugotos.")
@@ -115,6 +122,8 @@ def configuration():
     managed, config, notice = _host_managed(), None, ""
     try:
         config = _environment_credentials() if managed else _unseal(row[0]) if row else None
+    except RecognitionUnavailable as error:
+        notice = error.user_message
     except Exception:
         notice = _CREDENTIALS_ERROR
     return {"configured": bool(config), "managed_by_host": managed,
