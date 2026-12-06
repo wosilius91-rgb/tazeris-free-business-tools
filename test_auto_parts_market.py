@@ -405,6 +405,19 @@ class OriginalOfferTests(unittest.TestCase):
         self.assertEqual(result["url"], URL1)
         self.assertIsNone(self.parse(canonical=URL2))
 
+    def test_multiple_canonical_declarations_cannot_hide_conflicting_listing(self):
+        same_host_other = URL1.replace("12345678", "12345679")
+        for conflicting in (same_host_other, URL2, "", "javascript:alert(1)"):
+            for first, second in ((URL1, conflicting), (conflicting, URL1)):
+                with self.subTest(first=first, second=second):
+                    extra = '<link rel="canonical" href="' + html.escape(second, quote=True) + '">'
+                    document = page(canonical=first, extra=extra)
+                    if not first:
+                        document = document.replace("<head>", '<head><link rel="canonical" href="">')
+                    self.assertIsNone(market.parse_product_page(URL1, document, IDENTITY, now=NOW))
+        document = page(canonical=URL1, extra='<link rel="canonical" href="' + URL1 + '?utm_source=fixture">')
+        self.assertEqual(market.parse_product_page(URL1, document, IDENTITY, now=NOW)["price"], 80)
+
     def test_no_per_metre_or_net_price_substitution(self):
         self.assertIsNone(self.parse(product(priceSpecification={"referenceQuantity": {"value": 1, "unitCode": "MTR"}})))
         self.assertIsNone(self.parse(product(priceSpecification={"valueAddedTaxIncluded": False})))

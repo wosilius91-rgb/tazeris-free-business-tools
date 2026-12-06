@@ -355,7 +355,7 @@ class _Page(HTMLParser):
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.meta = {}
-        self.canonical = None
+        self.canonicals = []
         self.json = []
         self.h1 = []
         self.title = []
@@ -386,7 +386,7 @@ class _Page(HTMLParser):
             if key and a.get("content") is not None:
                 self.meta.setdefault(key, []).append(a["content"].strip())
         elif tag == "link" and "canonical" in a.get("rel", "").lower().split():
-            self.canonical = a.get("href")
+            self.canonicals.append(a.get("href"))
 
     def handle_endtag(self, tag):
         if tag in self._STATUS_BREAKS:
@@ -789,9 +789,21 @@ def parse_product_page(url, html, identity, *, now=None):
         page.feed(html)
         if page.sold or page.ambiguous_json:
             return None
-        canonical = _url(urljoin(url, page.canonical)) if page.canonical else url
-        if urlsplit(canonical).hostname.removeprefix("www.") != urlsplit(url).hostname.removeprefix("www."):
-            return None
+        # Conflicting canonical declarations must not silently select the last
+        # listing. Equivalent tracking/slug aliases are still one listing.
+        canonical = url
+        canonical_keys = set()
+        for link in page.canonicals:
+            if not isinstance(link, str) or not link.strip():
+                return None
+            candidate = _url(urljoin(url, link))
+            if urlsplit(candidate).hostname.removeprefix("www.") != urlsplit(url).hostname.removeprefix("www."):
+                return None
+            canonical_keys.add(_key(candidate))
+            if len(canonical_keys) > 1:
+                return None
+            if len(page.canonicals) == 1 or canonical == url:
+                canonical = candidate
         target_keys = {_key(url), _key(canonical)}
         page_title = " ".join(page.h1).strip() or next(iter(page.meta.get("og:title", [])), "") or " ".join(page.title).strip()
         if page_title and _unsuitable(page_title):
