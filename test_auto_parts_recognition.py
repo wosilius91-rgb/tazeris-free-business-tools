@@ -307,6 +307,37 @@ class ProviderBoundaryTests(unittest.TestCase):
         self.assertIn("prisijungimas atmestas", caught.exception.user_message)
         self.assertNotIn(TOKEN, caught.exception.user_message)
 
+    def test_truncated_provider_body_cannot_be_accepted_as_valid_json(self):
+        raw = json.dumps({"result": {"response": {"ok": True}}}).encode()
+        response = Reply(raw, recognition.API_ROOT + ACCOUNT + "/ai/run/" + recognition.MODEL)
+        response.headers = {"Content-Length": str(len(raw) + 10)}
+        with patch.object(urllib.request.OpenerDirector, "open", return_value=response):
+            with self.assertRaises(recognition.RecognitionUnavailable) as caught:
+                recognition._request_model(CONFIG, [])
+        self.assertTrue(caught.exception.retryable)
+
+        # A truncated error body may contain valid-looking provider codes.
+        # The HTTP status alone must determine the safe fallback.
+        raw = json.dumps({"errors": [{"code": 3040, "message": TOKEN}]}).encode()
+        error = urllib.error.HTTPError("https://example.invalid", 429, TOKEN,
+            {"Content-Length": str(len(raw) + 10)}, BytesIO(raw))
+        with provider(error=error):
+            with self.assertRaises(recognition.RecognitionUnavailable) as caught:
+                recognition._request_model(CONFIG, [])
+        self.assertFalse(caught.exception.retryable)
+        self.assertIn("kvota", caught.exception.user_message)
+        self.assertNotIn(TOKEN, caught.exception.user_message)
+
+    def test_protocol_errors_are_redacted_and_retried(self):
+        for error in (http.client.IncompleteRead(TOKEN.encode()),
+                      http.client.BadStatusLine(TOKEN),
+                      http.client.RemoteDisconnected(TOKEN)):
+            with self.subTest(kind=type(error).__name__), provider(error=error):
+                with self.assertRaises(recognition.RecognitionUnavailable) as caught:
+                    recognition._request_model(CONFIG, [])
+                self.assertTrue(caught.exception.retryable)
+                self.assertNotIn(TOKEN, caught.exception.user_message + str(caught.exception))
+
     def test_documented_provider_errors_preserve_manual_fallback(self):
         for status, code, phrase, retryable in (
                 (403, 5035, "mokamo plano", False),
