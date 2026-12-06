@@ -133,7 +133,7 @@ def configuration():
             "attempts_today": usage[0] if usage else 0, "daily_attempt_limit": DAILY_ATTEMPTS,
             "notice": notice,
             "setup_url": "https://dash.cloudflare.com/?to=/:account/ai/workers-ai",
-            "privacy_note": "Atpažinimui siunčiamos tik jūsų įkeltų prekių nuotraukų sumažintos kopijos. Klientų kontaktai ir finansai nesiunčiami."}
+            "privacy_note": "Atpažinimui siunčiamos jūsų įkeltų prekių nuotraukų sumažintos kopijos ir įvestas prekės pavadinimas ar modelis. Klientų ir finansų įrašai nesiunčiami. Nuotraukose bei pavadinime venkite asmens duomenų."}
 
 
 def _reserve_attempt():

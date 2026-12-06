@@ -167,8 +167,9 @@ frame.addEventListener('load',async()=>{
   check(!$('shared').querySelector('[data-admin-panel="valuation"]').hidden,'Owner starts on valuation');
   check(w.__items.length===0&&w.__approveWrites.length===0,'Fresh fixture has no stock or approval');
   check($('sharedHint').value==='','Identification can begin without a typed product name');
-  choosePhoto();$('sharedUpload').click();
-  await until(()=>w.__queueWrites.length===1&&!$('sharedUpload').disabled&&!$('sharedValuation').hidden,'photo upload and private pending draft');
+  check($('sharedAutoRecognize').checked,'Immediate recognition is enabled by default');
+  choosePhoto();
+  await until(()=>w.__queueWrites.length===1&&!$('sharedUpload').disabled&&!$('sharedValuation').hidden,'automatic photo upload and private pending draft without another tap');
   const id=w.__queueWrites[0].request_id;
   check(w.__uploads.length===1&&w.__uploads[0].mime==='image/png'&&w.__uploads[0].data.length>0,'Real File is sent to the upload API');
   check(w.__queueWrites[0].photo==='/api/image/'+'d'.repeat(64)&&w.__queueWrites[0].photos.length===1,'Saved image path is queued for recognition');
@@ -313,6 +314,9 @@ frame.addEventListener('load',async()=>{
   w=frame.contentWindow;d=w.document;$=id=>d.getElementById(id);
   await until(()=>$('sharedAdmin')&&!$('sharedAdmin').hidden&&w.__recognitionReads>0&&!$('recognitionOpenSettings').hidden,'unconfigured recognition notice');
   check($('recognitionBanner').textContent.trim().length>20,'Missing connection is clearly explained');
+  choosePhoto();await wait(60);
+  check(w.__uploads.length===0&&w.__queueWrites.length===0,'Without provider authorization selection never starts recognition automatically');
+  check(!$('sharedUploadSearch').disabled,'Manual model search remains available without provider authorization');
   check(/prijung|atpažin/i.test($('recognitionOpenSettings').textContent),'Missing connection offers a settings action');
   $('recognitionOpenSettings').click();
   await until(()=>!d.querySelector('[data-admin-panel="settings"]').hidden,'recognition settings panel');
@@ -332,11 +336,11 @@ UPLOAD_PARENT = r"""<!doctype html><meta charset="utf-8"><title>Explicit owner u
 <script>
 const frame=document.getElementById('workspace'),result=document.getElementById('result');let started=false,checks=0,w,d,sequence=0;
 const $=id=>d.getElementById(id),wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
-const controls=['sharedPhoto','sharedHint','sharedUpload','sharedUploadSearch'];
+const controls=['sharedPhoto','sharedHint','sharedAutoRecognize','sharedUpload','sharedUploadSearch'];
 function check(ok,label){if(!ok)throw Error(label);checks++}
 async function until(fn,label){for(let i=0;i<180;i++){if(fn())return;await wait(30)}throw Error('Timeout: '+label+'; status='+$('sharedUploadStatus')?.textContent+'; errors='+w.__errors?.join(';'))}
 function field(value){$('sharedHint').value=value;$('sharedHint').dispatchEvent(new w.Event('input',{bubbles:true}))}
-function photo(){const bytes=Uint8Array.from(w.atob(FIXTURE_PNG),value=>value.charCodeAt(0)),transfer=new w.DataTransfer();transfer.items.add(new w.File([bytes],'synthetic-mode-'+(++sequence)+'.png',{type:'image/png'}));$('sharedPhoto').files=transfer.files;$('sharedPhoto').dispatchEvent(new w.Event('change',{bubbles:true}))}
+function photo(){$('sharedAutoRecognize').checked=false;const bytes=Uint8Array.from(w.atob(FIXTURE_PNG),value=>value.charCodeAt(0)),transfer=new w.DataTransfer();transfer.items.add(new w.File([bytes],'synthetic-mode-'+(++sequence)+'.png',{type:'image/png'}));$('sharedPhoto').files=transfer.files;$('sharedPhoto').dispatchEvent(new w.Event('change',{bubbles:true}))}
 async function idle(label){await until(()=>controls.every(id=>!$(id).disabled),label)}
 async function poll(){const reads=w.__requestReads;$('sharedRequestsRefresh').click();await until(()=>w.__requestReads>reads,'poll');await wait(40)}
 async function fresh(){const ready=new Promise(resolve=>frame.addEventListener('load',resolve,{once:true}));frame.src='/valdymas?case='+Date.now();await ready;w=frame.contentWindow;d=w.document;await until(()=>$('sharedAdmin')&&!$('sharedAdmin').hidden&&w.__recognitionReads>0,'fresh owner')}
