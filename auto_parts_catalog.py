@@ -94,6 +94,9 @@ def _decode_cursor(options, now):
         encoded, signed = value.split(".")
         raw = base64.b64decode(encoded + "=" * (-len(encoded) % 4), altchars=b"-_", validate=True)
         signature = base64.b64decode(signed + "=", altchars=b"-_", validate=True)
+        # Reject alternate encodings of the same bytes (non-zero unused pad bits).
+        if _b64(raw) != encoded or _b64(signature) != signed:
+            raise ValueError("Non-canonical catalog cursor")
         if not hmac.compare_digest(_signature(raw), signature):
             raise ValueError("Invalid catalog signature")
         data = json.loads(raw)
