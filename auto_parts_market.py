@@ -385,7 +385,7 @@ class _Page(HTMLParser):
             self._status_text = ""
         if tag == "script":
             self._skip += 1
-            if a.get("type", "").lower().split(";")[0] == "application/ld+json":
+            if (a.get("type") or "").lower().split(";")[0].strip() == "application/ld+json":
                 self._script = []
         elif tag in ("style", "noscript"):
             self._skip += 1
@@ -412,7 +412,9 @@ class _Page(HTMLParser):
                     except _DuplicateStructuredKey:
                         self.ambiguous_json = True
                     except (ValueError, RecursionError):
-                        pass
+                        self.ambiguous_json = True
+                else:
+                    self.ambiguous_json = True
                 self._script = None
             self._skip = max(0, self._skip - 1)
         elif tag in ("style", "noscript"):
@@ -835,7 +837,9 @@ def parse_product_page(url, html, identity, *, now=None):
             return None
         page = _Page()
         page.feed(html)
-        if page.sold or page.ambiguous_json:
+        # Never let active OpenGraph or another valid record override a
+        # declared structured record that could not be fully interpreted.
+        if page.sold or page.ambiguous_json or page._script is not None:
             return None
         canonical = _canonical_offer_url(url, page)
         target_keys = {_key(url), _key(canonical)}
