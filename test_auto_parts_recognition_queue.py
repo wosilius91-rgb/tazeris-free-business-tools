@@ -36,6 +36,23 @@ def result(**changes):
 
 
 class RecognitionRules(unittest.TestCase):
+    def test_dispatch_checks_lease_again_after_database_round_trip(self):
+        from unittest.mock import MagicMock
+        key=str(uuid.uuid4())
+        token=str(uuid.uuid4())
+        started=1000.0
+        connection=MagicMock()
+        connection.__enter__.return_value.execute.return_value.fetchone.return_value=(started,)
+        claim={"id":key,"token":token,"edit_revision":0}
+        for check in (lambda: queue.recognition_claim_current(claim),
+                      lambda: queue.search_claim_current(key,"Testinis OEM",token)):
+            for elapsed,expected in ((179,True),(180,False),(181,False)):
+                with self.subTest(check=check,elapsed=elapsed), \
+                     patch.object(store,"connection",return_value=connection), \
+                     patch.object(queue,"initialize"), \
+                     patch("time.time",side_effect=[started+179,started+elapsed]):
+                    self.assertIs(check(),expected)
+
     def test_manual_search_runs_while_photo_provider_is_busy(self):
         import auto_parts_server as server
         stop=threading.Event()

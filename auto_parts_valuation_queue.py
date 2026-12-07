@@ -166,7 +166,8 @@ def recognition_claim_current(claim):
     import time
     with store.connection() as conn:
         initialize(conn)
-        row=conn.execute("""SELECT 1 FROM auto_parts_valuation_queue q
+        row=conn.execute("""SELECT (q.recognition_payload->>'started_at')::double precision
+            FROM auto_parts_valuation_queue q
             WHERE q.id=%s AND q.status='pending' AND q.rejected_at IS NULL
               AND q.draft_payload IS NULL AND q.search_payload IS NULL
               AND q.edit_revision=%s AND q.recognition_payload->>'state'='running'
@@ -175,7 +176,8 @@ def recognition_claim_current(claim):
               AND (q.recognition_payload->>'started_at')::double precision > %s
               AND NOT EXISTS (SELECT 1 FROM auto_parts_inventory i WHERE i.id=q.id)""",
             (key,revision,token,str(revision),time.time()-_LEASE_SECONDS)).fetchone()
-        return row is not None
+        # The database round-trip itself may have crossed the lease deadline.
+        return row is not None and _lease_live({"started_at":row[0]},time.time())
 
 def recognition_draft(result):
     """Keep identification even when actual comparable prices could not be found."""
@@ -714,14 +716,16 @@ def search_claim_current(key, name, token):
         return False
     import time
     with store.connection() as conn:
-        row=conn.execute("""SELECT 1 FROM auto_parts_valuation_queue q
+        row=conn.execute("""SELECT (q.search_payload->>'started_at')::double precision
+            FROM auto_parts_valuation_queue q
             WHERE q.id=%s AND q.status='needs_review' AND q.rejected_at IS NULL
               AND q.search_payload->>'state'='evaluating'
               AND q.search_payload->>'token'=%s AND q.search_payload->>'name'=%s
               AND (q.search_payload->>'started_at')::double precision > %s
               AND NOT EXISTS (SELECT 1 FROM auto_parts_inventory i WHERE i.id=q.id)""",
             (key,token,name,time.time()-_LEASE_SECONDS)).fetchone()
-        return row is not None
+        # Do not dispatch a search whose lease expired during the query.
+        return row is not None and _lease_live({"started_at":row[0]},time.time())
 
 def process_async_search(lookup):
     job=claim_async_search()
