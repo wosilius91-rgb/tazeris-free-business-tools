@@ -1002,6 +1002,41 @@ class ProviderPostgresTests(unittest.TestCase):
             self.assertIsNone(self.job(key)["draft"]["quick"])
         self.assertEqual(store.list_items(), [])
 
+    def test_rejected_or_changed_claim_during_preview_does_not_send_photos(self):
+        self.connect()
+        for action in ("reject", "manual"):
+            with self.subTest(action=action):
+                key = self.upload()
+                claim = queue.claim_recognition(key)
+                original = queue.preview
+                def cancel_during_preview(raw):
+                    if action == "reject":
+                        queue.reject(key, expected_revision=claim["edit_revision"])
+                    else:
+                        queue.enqueue_search(key, "Savininko modelis", "", expected_revision=claim["edit_revision"])
+                    return original(raw)
+                with patch.object(queue, "preview", side_effect=cancel_during_preview), provider(IDENTITY) as calls:
+                    with self.assertRaises(recognition.RecognitionUnavailable):
+                        recognition.recognise(claim)
+                self.assertEqual(calls, [])
+                self.assertFalse(queue.recognition_claim_current(claim))
+        self.assertEqual(store.list_items(), [])
+
+    def test_disconnected_account_during_preview_does_not_send_photos(self):
+        self.connect()
+        key = self.upload()
+        claim = queue.claim_recognition(key)
+        original = queue.preview
+        def disconnect_during_preview(raw):
+            recognition.save_configuration({"action": "disconnect"})
+            return original(raw)
+        with patch.object(queue, "preview", side_effect=disconnect_during_preview), provider(IDENTITY) as calls:
+            with self.assertRaises(recognition.RecognitionUnavailable):
+                recognition.recognise(claim)
+        self.assertEqual(calls, [])
+        self.assertFalse(recognition.configuration()["configured"])
+        self.assertEqual(store.list_items(), [])
+
     def test_legacy_preview_metadata_never_leaves_for_recognition_provider(self):
         self.connect()
         marker = b"private_fixture_metadata"

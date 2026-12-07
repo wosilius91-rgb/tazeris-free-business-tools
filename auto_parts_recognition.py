@@ -516,6 +516,15 @@ def recognise(claim):
         except (ValueError, OSError, Image.DecompressionBombError):
             raise RecognitionUnavailable("Atpažinimo nuotrauka netinkama.") from None
         content.append({"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + sanitized, "detail": "high"}})
+    # Preparing multiple previews can take time. Recheck the owner's draft
+    # and account authorization before sending any bytes to the provider.
+    # An already dispatched HTTP request cannot be recalled.
+    if "id" in claim or "token" in claim:
+        from auto_parts_valuation_queue import recognition_claim_current
+        if not recognition_claim_current(claim):
+            raise RecognitionUnavailable("Juodraštis pakeistas arba atmestas. Atpažinimo užklausa atšaukta.")
+    if credentials() != config:
+        raise RecognitionUnavailable("Atpažinimo paskyra pakeista. Pakartokite užklausą.")
     _reserve_attempt()
     result = _request_model(config, [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": content}])
     try:

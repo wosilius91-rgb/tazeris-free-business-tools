@@ -145,6 +145,30 @@ def claim_recognition(target_id=None):
             return dict(id=str(key),token=token,photos=photos,previews=previews,
                         hint=payload.get("hint",""),edit_revision=revision)
 
+def recognition_claim_current(claim):
+    """Check that the owner still permits this leased private recognition."""
+    if not isinstance(claim,dict):
+        return False
+    try:
+        key=request_id(claim.get("id"))
+    except ValueError:
+        return False
+    token=claim.get("token")
+    revision=claim.get("edit_revision")
+    if not isinstance(token,str) or not token or type(revision) is not int:
+        return False
+    with store.connection() as conn:
+        initialize(conn)
+        row=conn.execute("""SELECT 1 FROM auto_parts_valuation_queue q
+            WHERE q.id=%s AND q.status='pending' AND q.rejected_at IS NULL
+              AND q.draft_payload IS NULL AND q.search_payload IS NULL
+              AND q.edit_revision=%s AND q.recognition_payload->>'state'='running'
+              AND q.recognition_payload->>'token'=%s
+              AND q.recognition_payload->>'edit_revision'=%s
+              AND NOT EXISTS (SELECT 1 FROM auto_parts_inventory i WHERE i.id=q.id)""",
+            (key,revision,token,str(revision))).fetchone()
+        return row is not None
+
 def recognition_draft(result):
     """Keep identification even when actual comparable prices could not be found."""
     from auto_parts_market import _url, validated_local_offer_evidence
