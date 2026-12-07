@@ -778,6 +778,42 @@ def _offer(offer, product, title, now):
     return amount, currency, condition
 
 
+def _canonical_offer_url(url, page):
+    """Use a unique, same-host canonical offer; aliases are not new offers."""
+    canonical = url
+    canonical_keys = set()
+    for link in page.canonicals:
+        if not isinstance(link, str) or not link.strip():
+            raise ValueError("Invalid canonical URL")
+        candidate = _url(urljoin(url, link))
+        if urlsplit(candidate).hostname.removeprefix("www.") != urlsplit(url).hostname.removeprefix("www."):
+            raise ValueError("Cross-host canonical URL")
+        canonical_keys.add(_key(candidate))
+        if len(canonical_keys) > 1:
+            raise ValueError("Conflicting canonical URLs")
+        if len(page.canonicals) == 1 or canonical == url:
+            canonical = candidate
+    return canonical
+
+
+def _rejected_snapshot_key(url, html):
+    """Identify a fetched but unverified alias without promoting its contents.
+
+    A blocked or missing response is not a contradictory observation. A fetched
+    document identifying the same listing, but failing the offer checks, must
+    not be hidden behind another apparently active snapshot of that listing.
+    """
+    try:
+        if not isinstance(html, str) or len(html) > MAX_PAGE_BYTES or re.search(r"cf-chl-", html[:100000], re.I):
+            return None
+        page = _Page()
+        page.feed(html)
+        canonical = _canonical_offer_url(_url(url), page)
+        return _key(canonical)
+    except (ValueError, TypeError, RecursionError, AttributeError):
+        return None
+
+
 def parse_product_page(url, html, identity, *, now=None):
     """Extract one current original Product offer; unsupported/ambiguous = None."""
     try:
@@ -789,21 +825,7 @@ def parse_product_page(url, html, identity, *, now=None):
         page.feed(html)
         if page.sold or page.ambiguous_json:
             return None
-        # Conflicting canonical declarations must not silently select the last
-        # listing. Equivalent tracking/slug aliases are still one listing.
-        canonical = url
-        canonical_keys = set()
-        for link in page.canonicals:
-            if not isinstance(link, str) or not link.strip():
-                return None
-            candidate = _url(urljoin(url, link))
-            if urlsplit(candidate).hostname.removeprefix("www.") != urlsplit(url).hostname.removeprefix("www."):
-                return None
-            canonical_keys.add(_key(candidate))
-            if len(canonical_keys) > 1:
-                return None
-            if len(page.canonicals) == 1 or canonical == url:
-                canonical = candidate
+        canonical = _canonical_offer_url(url, page)
         target_keys = {_key(url), _key(canonical)}
         page_title = " ".join(page.h1).strip() or next(iter(page.meta.get("og:title", [])), "") or " ".join(page.title).strip()
         if page_title and _unsuitable(page_title):
@@ -1005,6 +1027,7 @@ def estimate(identity):
     pages = _run([(_fetch_page, (url, min(deadline, time.monotonic() + 8))) for url in urls[:MAX_PAGES]], deadline)
     sources, observed = [], {}
     conflicting_keys = set()
+    rejected_keys = set()
     for page in pages:
         if not isinstance(page, tuple) or len(page) != 2:
             continue
@@ -1014,6 +1037,9 @@ def estimate(identity):
             continue
         source = parse_product_page(page[0], page[1], identity)
         if not source or source["currency"] != "EUR" or not lithuanian_offer_url(source["url"]):
+            rejected = _rejected_snapshot_key(page[0], page[1])
+            if rejected is not None:
+                rejected_keys.add(rejected)
             continue
         key = _key(source["url"])
         snapshot = (_cents(source["price"]), source["condition"],
@@ -1027,6 +1053,10 @@ def estimate(identity):
             conflicting_keys.add(key)
         earlier.add(snapshot)
         sources.append(_eur_source(source, deadline))
+    # A rejected snapshot of an otherwise verified listing (for example
+    # SoldOut, wrong currency or ambiguous price) also invalidates the quote.
+    # This is independent of the order in which the requests completed.
+    conflicting_keys.update(rejected_keys.intersection(observed))
     if conflicting_keys:
         # Keep links for review, but a contradictory original listing is
         # not verified evidence. Do not pass either observed price to callers.

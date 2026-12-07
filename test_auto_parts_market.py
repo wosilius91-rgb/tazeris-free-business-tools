@@ -575,6 +575,33 @@ class EstimateTests(unittest.TestCase):
                     self.assertIs(independent[0]["verified"], True)
                     self.assertIn("prieštarauja", result["notice"])
 
+    def test_rejected_canonical_snapshot_cannot_hide_behind_active_alias(self):
+        alias = URL1.replace("12345678", "12345679")
+        original = page(product("80"), canonical=URL1)
+        for rejected in (page(product("80", availability="https://schema.org/SoldOut"), canonical=URL1),
+                         page(product("80", priceCurrency="USD"), canonical=URL1),
+                         page(product("80"), canonical=URL1, extra="<p>Parduota</p>")):
+            for pages in ({URL1: original, alias: rejected},
+                          {alias: rejected, URL1: original}):
+                with self.subTest(pages=list(pages), rejected=rejected):
+                    result = self.estimate_pages({**pages, URL2: page(product("100"))})
+                    self.assertIsNone(result["market"])
+                    self.assertIsNone(result["quick"])
+                    self.assertEqual(result["pricing_state"], "needs_price")
+                    disputed = [s for s in result["sources"] if market._key(s["url"]) == market._key(URL1)]
+                    self.assertEqual(len(disputed), 1)
+                    self.assertFalse(disputed[0]["verified"])
+                    self.assertNotIn("price", disputed[0])
+                    self.assertIn("prieštarauja", result["notice"])
+
+    def test_unavailable_alias_does_not_invalidate_independent_verified_offers(self):
+        alias = URL1.replace("12345678", "12345679")
+        result = self.estimate_pages({URL1: page(product("80")),
+                                      alias: '<html>cf-chl-challenge</html>',
+                                      URL2: page(product("100"))})
+        self.assertEqual((result["market"], result["quick"]), (90, 72))
+        self.assertEqual(result["comparable_count"], 2)
+
     def test_fetched_identical_canonical_snapshots_count_once(self):
         alias = URL1.replace("12345678", "12345679")
         result = self.estimate_pages({URL1: page(product("80")),
