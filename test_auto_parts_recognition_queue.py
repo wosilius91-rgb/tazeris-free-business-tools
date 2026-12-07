@@ -561,6 +561,38 @@ class RecognitionPostgres(unittest.TestCase):
         self.assertFalse(queue.finish_recognition(key,old["token"],result()))
         self.assertTrue(queue.finish_recognition(key,replacement["token"],result()))
 
+    def test_expired_leases_cannot_dispatch_or_finish_before_reclaim(self):
+        key=self.upload()
+        claim=queue.claim_recognition()
+        self.assertTrue(queue.recognition_claim_current(claim))
+        with store.connection() as conn:
+            conn.execute("UPDATE auto_parts_valuation_queue SET recognition_payload=recognition_payload || '{\"started_at\":0}'::jsonb WHERE id=%s",(key,))
+        self.assertFalse(queue.recognition_claim_current(claim))
+        self.assertFalse(queue.finish_recognition(key,claim["token"],result()))
+        self.assertFalse(queue.finish_recognition(key,claim["token"],error="Expired"))
+        replacement=queue.claim_recognition()
+        self.assertNotEqual(claim["token"],replacement["token"])
+        self.assertTrue(queue.finish_recognition(key,replacement["token"],result()))
+
+        manual=str(uuid.uuid4())
+        queue.enqueue_details(manual,[self.photo],"Testinis OEM 123")
+        lease=queue.claim_async_search()
+        self.assertEqual(lease[0],manual)
+        self.assertTrue(queue.search_claim_current(*lease))
+        with store.connection() as conn:
+            conn.execute("UPDATE auto_parts_valuation_queue SET search_payload=search_payload || '{\"started_at\":0}'::jsonb WHERE id=%s",(manual,))
+        self.assertFalse(queue.search_claim_current(*lease))
+        self.assertFalse(queue.finish_search(manual,lease[2],200,{"prices":[],"candidates":[]}))
+        with patch.object(queue,"claim_async_search",return_value=lease):
+            from unittest.mock import Mock
+            lookup=Mock()
+            self.assertTrue(queue.process_async_search(lookup))
+            lookup.assert_not_called()
+        replacement=queue.claim_async_search()
+        self.assertNotEqual(lease[2],replacement[2])
+        self.assertTrue(queue.finish_search(manual,replacement[2],200,{"prices":[],"candidates":[]}))
+        self.assertEqual(store.list_items(),[])
+
     def test_real_http_upload_poll_approve_keeps_auth_and_revision_guards(self):
         import auto_parts_api as api
         import auto_parts_auth as auth

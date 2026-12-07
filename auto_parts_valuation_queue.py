@@ -7,6 +7,12 @@ import auto_parts_storage as store
 from auto_parts_domain import money, comparable_listing_key, validate_valuation, quick_sale_cents
 
 _UNCHANGED = object()
+_LEASE_SECONDS = 180
+
+
+def _lease_live(payload, now):
+    started=payload.get("started_at")
+    return type(started) in (int,float) and started > now-_LEASE_SECONDS
 
 def initialize(conn):
     columns = ("draft_payload", "rejected_at", "identity_payload", "search_payload", "label_payload", "edit_revision", "recognition_payload", "upload_intent")
@@ -121,7 +127,7 @@ def claim_recognition(target_id=None):
                       COALESCE((recognition_payload->>'retry_after')::double precision,0)<=%s)
                   OR (recognition_payload->>'state'='running' AND
                       (recognition_payload->>'started_at')::double precision<=%s))
-                ORDER BY created_at,id LIMIT 1 FOR UPDATE SKIP LOCKED""",(target_id,target_id,now,now-180)).fetchone()
+                ORDER BY created_at,id LIMIT 1 FOR UPDATE SKIP LOCKED""",(target_id,target_id,now,now-_LEASE_SECONDS)).fetchone()
             if not row: return None
             key,photos,previews,identity,payload,revision=row
             payload=payload or new_recognition((identity or {}).get("name",""))
@@ -157,6 +163,7 @@ def recognition_claim_current(claim):
     revision=claim.get("edit_revision")
     if not isinstance(token,str) or not token or type(revision) is not int:
         return False
+    import time
     with store.connection() as conn:
         initialize(conn)
         row=conn.execute("""SELECT 1 FROM auto_parts_valuation_queue q
@@ -165,8 +172,9 @@ def recognition_claim_current(claim):
               AND q.edit_revision=%s AND q.recognition_payload->>'state'='running'
               AND q.recognition_payload->>'token'=%s
               AND q.recognition_payload->>'edit_revision'=%s
+              AND (q.recognition_payload->>'started_at')::double precision > %s
               AND NOT EXISTS (SELECT 1 FROM auto_parts_inventory i WHERE i.id=q.id)""",
-            (key,revision,token,str(revision))).fetchone()
+            (key,revision,token,str(revision),time.time()-_LEASE_SECONDS)).fetchone()
         return row is not None
 
 def recognition_draft(result):
@@ -300,6 +308,7 @@ def finish_recognition(key, token, result=None, *, error=None, retryable=False):
         state=row[2] or {}
         if (row[0]=="completed" or row[1] is not None or row[4] is not None or state.get("state")!="running"
                 or not isinstance(token,str) or not token or state.get("token")!=token
+                or not _lease_live(state,now)
                 or state.get("edit_revision")!=row[3] or conn.execute(
                     "SELECT 1 FROM auto_parts_inventory WHERE id=%s",(key,)).fetchone()):
             return False
@@ -671,7 +680,7 @@ def claim_async_search():
                      (search_payload->>'started_at')::double precision <= %s))
                   AND NOT EXISTS (SELECT 1 FROM auto_parts_inventory i WHERE i.id=auto_parts_valuation_queue.id)
                 ORDER BY (search_payload->>'queued_at')::double precision ASC,id
-                LIMIT 1 FOR UPDATE SKIP LOCKED""",(now,now-180)).fetchone()
+                LIMIT 1 FOR UPDATE SKIP LOCKED""",(now,now-_LEASE_SECONDS)).fetchone()
             if not row: return None
             key,payload=row
             # A crash consumes an attempt too. Never reclaim a fourth lease
@@ -699,13 +708,15 @@ def search_claim_current(key, name, token):
     key=request_id(key)
     if not isinstance(token,str) or not token or not isinstance(name,str):
         return False
+    import time
     with store.connection() as conn:
         row=conn.execute("""SELECT 1 FROM auto_parts_valuation_queue q
             WHERE q.id=%s AND q.status='needs_review' AND q.rejected_at IS NULL
               AND q.search_payload->>'state'='evaluating'
               AND q.search_payload->>'token'=%s AND q.search_payload->>'name'=%s
+              AND (q.search_payload->>'started_at')::double precision > %s
               AND NOT EXISTS (SELECT 1 FROM auto_parts_inventory i WHERE i.id=q.id)""",
-            (key,token,name)).fetchone()
+            (key,token,name,time.time()-_LEASE_SECONDS)).fetchone()
         return row is not None
 
 def process_async_search(lookup):
@@ -736,7 +747,8 @@ def finish_search(key, token, status, result, retry_transient=False):
         if not row or row[0]=="completed" or row[1] is not None:
             return False
         previous=row[2] or {}
-        if previous.get("state")!="evaluating" or previous.get("token")!=token:
+        if (previous.get("state")!="evaluating" or previous.get("token")!=token
+                or not _lease_live(previous,datetime.now(timezone.utc).timestamp())):
             return False
         if conn.execute("SELECT 1 FROM auto_parts_inventory WHERE id=%s",(key,)).fetchone():
             return False
