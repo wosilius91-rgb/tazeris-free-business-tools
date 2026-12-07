@@ -51,6 +51,9 @@ def preview(data):
         image=ImageOps.exif_transpose(original)
         image.thumbnail((768,768))
         image=image.convert("RGB")
+        # Drop all inherited metadata before encoding the reduced private copy.
+        # EXIF orientation has already been applied; the original is untouched.
+        image.info.clear()
         for size in (768,600,480,360):
             image.thumbnail((size,size))
             out=BytesIO()

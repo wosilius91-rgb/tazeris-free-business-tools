@@ -508,9 +508,14 @@ def recognise(claim):
                 if photo.format != "JPEG" or not 0 < photo.width <= 768 or not 0 < photo.height <= 768:
                     raise ValueError("Not a bounded preview")
                 photo.load()
+            # Rebuild even legacy queue previews from pixels before sending.
+            # Never forward EXIF, XMP, comments, ICC or trailing bytes from
+            # a stored JPEG to the external provider.
+            from auto_parts_valuation_queue import preview as safe_preview
+            sanitized = safe_preview(raw)
         except (ValueError, OSError, Image.DecompressionBombError):
             raise RecognitionUnavailable("Atpažinimo nuotrauka netinkama.") from None
-        content.append({"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + preview, "detail": "high"}})
+        content.append({"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + sanitized, "detail": "high"}})
     _reserve_attempt()
     result = _request_model(config, [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": content}])
     try:

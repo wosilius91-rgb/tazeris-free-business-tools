@@ -1002,6 +1002,35 @@ class ProviderPostgresTests(unittest.TestCase):
             self.assertIsNone(self.job(key)["draft"]["quick"])
         self.assertEqual(store.list_items(), [])
 
+    def test_legacy_preview_metadata_never_leaves_for_recognition_provider(self):
+        self.connect()
+        marker = b"private_fixture_metadata"
+        exif = Image.Exif()
+        exif[270] = marker.decode()
+        exif[274] = 6
+        source = BytesIO()
+        Image.new("RGB", (96, 48), "red").save(source, "JPEG", exif=exif,
+                                               comment=marker)
+        raw = source.getvalue() + marker
+        self.assertIn(marker, raw)
+        for encoded in (queue.preview(raw), base64.b64encode(raw).decode()):
+            with self.subTest(legacy=encoded != queue.preview(raw)), \
+                 provider({**IDENTITY, "confidence": "low"}) as calls:
+                result = recognition.recognise({"previews": [encoded]})
+                self.assertIsNone(result["market"])
+                self.assertEqual(len(calls), 1)
+                content = json.loads(calls[0][1].data)["messages"][1]["content"]
+                sent = base64.b64decode(content[1]["image_url"]["url"].split(",", 1)[1])
+                self.assertNotIn(marker, sent)
+                self.assertLessEqual(len(sent), 45000)
+                with Image.open(BytesIO(sent)) as image:
+                    self.assertEqual(image.size, (48, 96))
+                    self.assertFalse(image.getexif())
+                    self.assertNotIn("comment", image.info)
+                    self.assertNotIn("icc_profile", image.info)
+                    self.assertNotIn("xmp", image.info)
+        self.assertEqual(store.list_items(), [])
+
     def test_invalid_preview_and_model_schema_fail_without_exposing_raw_response(self):
         self.connect()
         for previews in ([], [None], ["not-base64"], [base64.b64encode(b"\xff\xd8" + TOKEN.encode()).decode()]):
