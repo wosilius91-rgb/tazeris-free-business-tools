@@ -486,6 +486,16 @@ def normalize_identity(value):
     return clean
 
 
+def _check_recognition_permission(claim, config):
+    """Fence stale private jobs before each new external processing stage."""
+    if "id" in claim or "token" in claim:
+        from auto_parts_valuation_queue import recognition_claim_current
+        if not recognition_claim_current(claim):
+            raise RecognitionUnavailable("Juodraštis pakeistas arba atmestas. Atpažinimo užklausa atšaukta.")
+    if credentials() != config:
+        raise RecognitionUnavailable("Atpažinimo paskyra pakeista. Pakartokite užklausą.")
+
+
 def recognise(claim):
     config = credentials()
     if not isinstance(claim, dict):
@@ -519,14 +529,15 @@ def recognise(claim):
     # Preparing multiple previews can take time. Recheck the owner's draft
     # and account authorization before sending any bytes to the provider.
     # An already dispatched HTTP request cannot be recalled.
-    if "id" in claim or "token" in claim:
-        from auto_parts_valuation_queue import recognition_claim_current
-        if not recognition_claim_current(claim):
-            raise RecognitionUnavailable("Juodraštis pakeistas arba atmestas. Atpažinimo užklausa atšaukta.")
-    if credentials() != config:
-        raise RecognitionUnavailable("Atpažinimo paskyra pakeista. Pakartokite užklausą.")
+    _check_recognition_permission(claim, config)
     _reserve_attempt()
+    # Quota accounting can wait on another transaction. Check again before
+    # sending any image bytes; an already reserved attempt remains counted.
+    _check_recognition_permission(claim, config)
     result = _request_model(config, [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": content}])
+    # A provider response may arrive after the owner changed their mind.
+    # Do not send derived identity to the separate market search service.
+    _check_recognition_permission(claim, config)
     try:
         identity = normalize_identity(result)
     except ValueError:
@@ -553,6 +564,9 @@ def recognise(claim):
                     prices.update(market=cents / 100, quick=quick_sale_cents(cents) / 100, pricing_state="priced")
         except Exception:
             prices = {"market": None, "quick": None, "sources": [], "pricing_state": "needs_price", "notice": "Atpažinimas parengtas, tačiau rinkos kainų šaltiniai dabar nepasiekiami. Aprašymas išsaugotas; kainą galite įvesti arba pakartoti paiešką."}
+    # A market search already in flight cannot be recalled, but its result
+    # must not replace a draft after revocation or a newer owner's edit.
+    _check_recognition_permission(claim, config)
     notices = identity["uncertainties"] + ([prices.get("notice", "")] if prices.get("notice") else [])
     return dict(identity, **{k: prices.get(k) for k in ("market", "quick", "sources", "pricing_state")},
                 confidence={"high": 0.9, "medium": 0.6, "low": 0.2}[identity["confidence"]],

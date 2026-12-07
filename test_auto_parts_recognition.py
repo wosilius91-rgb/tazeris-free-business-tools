@@ -1037,6 +1037,43 @@ class ProviderPostgresTests(unittest.TestCase):
         self.assertFalse(recognition.configuration()["configured"])
         self.assertEqual(store.list_items(), [])
 
+    def test_rejection_during_quota_accounting_does_not_send_photos(self):
+        self.connect()
+        key = self.upload()
+        claim = queue.claim_recognition(key)
+        reserve = recognition._reserve_attempt
+        def reserve_and_reject():
+            reserve()
+            queue.reject(key, expected_revision=claim["edit_revision"])
+        with patch.object(recognition, "_reserve_attempt", side_effect=reserve_and_reject), provider(IDENTITY) as calls:
+            with self.assertRaises(recognition.RecognitionUnavailable):
+                recognition.recognise(claim)
+        self.assertEqual(calls, [])
+        self.assertFalse(queue.recognition_claim_current(claim))
+        self.assertEqual(store.list_items(), [])
+
+    def test_cancelled_recognition_response_does_not_start_market_search(self):
+        self.connect()
+        for action in ("reject", "manual", "disconnect"):
+            with self.subTest(action=action):
+                key = self.upload()
+                claim = queue.claim_recognition(key)
+                def respond(config, messages):
+                    if action == "reject":
+                        queue.reject(key, expected_revision=claim["edit_revision"])
+                    elif action == "manual":
+                        queue.enqueue_search(key, "Savininko modelis", "", expected_revision=claim["edit_revision"])
+                    else:
+                        recognition.save_configuration({"action": "disconnect"})
+                    return IDENTITY
+                with patch.object(recognition, "_request_model", side_effect=respond) as request, \
+                     patch("auto_parts_market.estimate") as estimate:
+                    with self.assertRaises(recognition.RecognitionUnavailable):
+                        recognition.recognise(claim)
+                    request.assert_called_once()
+                    estimate.assert_not_called()
+        self.assertEqual(store.list_items(), [])
+
     def test_legacy_preview_metadata_never_leaves_for_recognition_provider(self):
         self.connect()
         marker = b"private_fixture_metadata"
