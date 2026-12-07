@@ -578,7 +578,13 @@ class InquiryPostgres(unittest.TestCase):
                     self.assertEqual(len(catalogue), 1)
                     self.assertEqual((catalogue[0]["id"], catalogue[0]["quick"]), (item_id, 12))
                     self.assertFalse({"market", "purchase_cost_cents", "sources"} & catalogue[0].keys())
-                    self.assertEqual(call(photos[0][0])[:2], (200, photos[0][1]))
+                    status, photo_bytes, photo_headers = call(photos[0][0])
+                    self.assertEqual((status, photo_headers["Content-Type"]), (200, "image/webp"))
+                    self.assertNotEqual(photo_bytes, photos[0][1])
+                    with Image.open(BytesIO(photo_bytes)) as public_photo:
+                        self.assertEqual(public_photo.size, (12, 12))
+                        self.assertFalse(public_photo.getexif())
+                    self.assertEqual(call(photos[0][0], owner=True)[:2], (200, photos[0][1]))
                     self.assertEqual(call(photos[1][0])[0], 404)
                     self.assertEqual(call(photos[1][0], owner=True)[:2], (200, photos[1][1]))
 
