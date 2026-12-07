@@ -269,6 +269,31 @@ class RecognitionPostgres(unittest.TestCase):
         self.assertIsNone(self.job(key)["search"])
         self.assertIsNotNone(queue.claim_recognition(key))
 
+    def test_cancelled_or_replaced_manual_search_never_dispatches_stale_query(self):
+        for action in ("reject","replace"):
+            with self.subTest(action=action):
+                key=str(uuid.uuid4())
+                queue.enqueue_details(key,[self.photo],"Testinis OEM 123")
+                lease=queue.claim_async_search()
+                self.assertEqual(lease[0],key)
+                self.assertTrue(queue.search_claim_current(*lease))
+                revision=self.job(key)["edit_revision"]
+                if action=="reject":
+                    queue.reject(key,revision)
+                else:
+                    queue.enqueue_search(key,"Kitas OEM 456","",revision)
+                self.assertFalse(queue.search_claim_current(*lease))
+                with patch.object(queue,"claim_async_search",return_value=lease), patch.object(queue,"finish_search") as finish:
+                    from unittest.mock import Mock
+                    lookup=Mock()
+                    self.assertTrue(queue.process_async_search(lookup))
+                    lookup.assert_not_called()
+                    finish.assert_not_called()
+                if action=="replace":
+                    self.assertTrue(queue.process_async_search(lambda name:(200,{"prices":[],"candidates":[],"notice":name})))
+                    self.assertEqual(self.job(key)["search"]["notice"],"Kitas OEM 456")
+                self.assertEqual(store.list_items(),[])
+
     def test_explicit_mode_migration_preserves_legacy_retries_without_reinterpreting_them(self):
         key=str(uuid.uuid4())
         original=queue.enqueue_details(key,[self.photo],"Testinis senas OEM")

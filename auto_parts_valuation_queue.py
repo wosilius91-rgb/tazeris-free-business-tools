@@ -694,10 +694,29 @@ def claim_async_search():
                 updated_at=now() WHERE id=%s""",(json.dumps(payload,ensure_ascii=False),key))
             return str(key),payload["name"],token
 
+def search_claim_current(key, name, token):
+    """Fence cancelled or superseded manual jobs before sending a search query."""
+    key=request_id(key)
+    if not isinstance(token,str) or not token or not isinstance(name,str):
+        return False
+    with store.connection() as conn:
+        row=conn.execute("""SELECT 1 FROM auto_parts_valuation_queue q
+            WHERE q.id=%s AND q.status='needs_review' AND q.rejected_at IS NULL
+              AND q.search_payload->>'state'='evaluating'
+              AND q.search_payload->>'token'=%s AND q.search_payload->>'name'=%s
+              AND NOT EXISTS (SELECT 1 FROM auto_parts_inventory i WHERE i.id=q.id)""",
+            (key,token,name)).fetchone()
+        return row is not None
+
 def process_async_search(lookup):
     job=claim_async_search()
     if job is None: return False
     key,name,token=job
+    # The administrator may have rejected or replaced a draft after it was
+    # leased. Do not send its obsolete identity to external search providers.
+    # An already dispatched request cannot be recalled.
+    if not search_claim_current(key,name,token):
+        return True
     try:
         status,result=lookup(name)
         if not isinstance(result,dict): raise ValueError("Invalid search result")
