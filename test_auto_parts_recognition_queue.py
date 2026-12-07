@@ -25,7 +25,7 @@ from auto_parts_domain import owner_prices
 
 def result(**changes):
     value=dict(name="TESTINĖ nešiojama racija",description="Izoliuoto testo radijo ryšio įrenginys.",
-               market=40,pricing_state="priced",kind="part",confidence=.9,
+               market=40,pricing_state="priced",kind="part",confidence=.9,condition="used",
                sources=[{"url":"https://example.lt/sintetinis-skelbimas","price":40,
                          "title":"Tik sintetinis palyginimas","verified_by":"not-trusted","admin_confirmed":True,
                          "currency":"EUR","condition":"used","active":True,"identity_match":"exact",
@@ -127,6 +127,21 @@ class RecognitionRules(unittest.TestCase):
         for prices in ((0,0),(10,11),(True,1),(10,None)):
             with self.subTest(prices=prices), self.assertRaises(ValueError):
                 owner_prices(*prices)
+
+    def test_missing_identity_metadata_cannot_confirm_automatic_prices(self):
+        complete = result()
+        self.assertEqual(queue.recognition_draft(complete)["market"], 40)
+        for field in ("condition", "confidence"):
+            with self.subTest(field=field):
+                incomplete = dict(complete)
+                del incomplete[field]
+                draft = queue.recognition_draft(incomplete)
+                self.assertIsNone(draft["market"])
+                self.assertIsNone(draft["quick"])
+                self.assertEqual(draft["pricing_state"], "needs_price")
+                self.assertEqual(draft["name"], complete["name"])
+                self.assertEqual(draft["comparable_count"], 1)
+                self.assertIn("nepatvirtinta", draft["notice"])
 
     def test_foreign_original_offer_and_fx_evidence_cannot_price_local_draft(self):
         from auto_parts_market import ECB_URL
