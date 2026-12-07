@@ -78,7 +78,7 @@ class RecognitionDraftEvidenceTests(unittest.TestCase):
     def draft(self, sources, market, condition="used_unknown"):
         return queue.recognition_draft(dict(name=IDENTITY["name"],
             description=IDENTITY["description"], sources=sources,
-            condition=condition, market=market, pricing_state="ready"))
+            condition=condition, confidence=0.9, market=market, pricing_state="ready"))
 
     def test_listing_aliases_do_not_inflate_comparable_count(self):
         first=self.offer("https://www.skelbiu.lt/skelbimai/radija-12345678.html")
@@ -125,7 +125,7 @@ class RecognitionDraftEvidenceTests(unittest.TestCase):
                 ("ready", [{"url":first["url"], "title":"Search excerpt"}], 100, "įrodymų")):
             with self.subTest(state=state, sources=sources):
                 draft=queue.recognition_draft(dict(name=IDENTITY["name"],
-                    description=IDENTITY["description"], condition="used",
+                    description=IDENTITY["description"], condition="used", confidence=0.9,
                     sources=sources, market=amount, pricing_state=state,
                     notice="Kaina patvirtinta."))
                 self.assertIsNone(draft["market"])
@@ -212,6 +212,24 @@ class RecognitionDraftEvidenceTests(unittest.TestCase):
                 condition="used", confidence=confidence, sources=[first, second], market=125, pricing_state="ready"))
             self.assertEqual(draft["market"], 125)
             self.assertEqual(draft["quick"], 100)
+
+    def test_missing_identity_metadata_cannot_confirm_automatic_prices(self):
+        offer = self.offer("https://www.skelbiu.lt/skelbimai/radija-12345678.html")
+        complete = dict(name=IDENTITY["name"], description=IDENTITY["description"],
+                        condition="used", confidence=0.9, sources=[offer],
+                        market=100, pricing_state="ready", notice="Kaina patvirtinta.")
+        for field in ("condition", "confidence"):
+            with self.subTest(field=field):
+                incomplete = dict(complete)
+                del incomplete[field]
+                draft = queue.recognition_draft(incomplete)
+                self.assertIsNone(draft["market"])
+                self.assertIsNone(draft["quick"])
+                self.assertEqual(draft["pricing_state"], "needs_price")
+                self.assertEqual(draft["name"], complete["name"])
+                self.assertEqual(draft["comparable_count"], 1)
+                self.assertIn("nepatvirtinta", draft["notice"])
+        self.assertEqual(queue.recognition_draft(complete)["market"], 100)
 
     def test_unverified_search_leads_survive_private_draft_without_a_price(self):
         url="https://www.skelbiu.lt/skelbimai/radija-12345678.html"
@@ -837,7 +855,7 @@ class ProviderPostgresTests(unittest.TestCase):
                 offers = [RecognitionDraftEvidenceTests.offer("https://example.lt/used/president-teddy-ii")]
                 self.assertTrue(queue.finish_recognition(key, claim["token"], dict(
                     name=IDENTITY["name"], description=IDENTITY["description"],
-                    sources=offers, condition="used_unknown", market=100, pricing_state="ready")))
+                    sources=offers, condition="used_unknown", confidence=0.9, market=100, pricing_state="ready")))
                 job = self.job(key)
                 draft = job["draft"]
                 self.assertTrue(draft["sources"])
@@ -859,7 +877,7 @@ class ProviderPostgresTests(unittest.TestCase):
                 offers = [RecognitionDraftEvidenceTests.offer("https://example.lt/used/president-teddy-ii")]
                 self.assertTrue(queue.finish_recognition(key, claim["token"], dict(
                     name=IDENTITY["name"], description=IDENTITY["description"],
-                    sources=offers, condition="used_unknown", market=100, pricing_state="ready")))
+                    sources=offers, condition="used_unknown", confidence=0.9, market=100, pricing_state="ready")))
                 job = self.job(key)
                 draft = job["draft"]
                 self.assertTrue(draft["sources"])

@@ -234,15 +234,15 @@ def recognition_draft(result):
     # An inconsistent intermediate result must not become a priced private draft.
     target_condition=result.get("condition")
     wanted={"new":"new","used":"used","used_unknown":"used"}.get(target_condition) if isinstance(target_condition,str) else None
-    wrong_condition=("condition" in result and
-                     (wanted is None or any(source["condition"]!=wanted for source in verified)))
+    # The current recognizer always supplies condition. Missing metadata
+    # must not silently bypass this persistence-boundary check.
+    wrong_condition=(wanted is None or any(source["condition"]!=wanted for source in verified))
     excessive_spread=bool(local_prices and local_prices[-1]*2>local_prices[0]*5)
     # The provider maps low/medium/high confidence to 0.2/0.6/0.9.
     # Keep identification and evidence, but do not price a low-confidence
     # or explicitly malformed identification even if a stale quote is attached.
     confidence=result.get("confidence")
-    uncertain_identity=("confidence" in result and
-                        (type(confidence) not in (int,float) or not 0.5<=confidence<=1))
+    uncertain_identity=(type(confidence) not in (int,float) or not 0.5<=confidence<=1)
     market=quick=None
     proposed_price=result.get("market") is not None
     invalid_median=False
