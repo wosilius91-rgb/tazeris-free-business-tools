@@ -316,6 +316,10 @@ def finish_recognition(key, token, result=None, *, error=None, retryable=False):
                 or state.get("edit_revision")!=row[3] or conn.execute(
                     "SELECT 1 FROM auto_parts_inventory WHERE id=%s",(key,)).fetchone()):
             return False
+        # The inventory query may itself have crossed the lease deadline.
+        now=time.time()
+        if not _lease_live(state,now):
+            return False
         saved={k:v for k,v in state.items() if k not in ("token","started_at","retry_after","edit_revision")}
         if error is not None:
             message=error if isinstance(error,str) and 0<len(error)<=500 else "Atpažinti nepavyko. Galite pakartoti."
@@ -745,6 +749,7 @@ def process_async_search(lookup):
     return True
 
 def finish_search(key, token, status, result, retry_transient=False):
+    import time
     from datetime import datetime, timezone
     key=request_id(key)
     if not isinstance(token,str) or not token:
@@ -756,9 +761,11 @@ def finish_search(key, token, status, result, retry_transient=False):
             return False
         previous=row[2] or {}
         if (previous.get("state")!="evaluating" or previous.get("token")!=token
-                or not _lease_live(previous,datetime.now(timezone.utc).timestamp())):
+                or not _lease_live(previous,time.time())):
             return False
         if conn.execute("SELECT 1 FROM auto_parts_inventory WHERE id=%s",(key,)).fetchone():
+            return False
+        if not _lease_live(previous,time.time()):
             return False
         # Treat malformed responses as transient upstream failures, not evidence.
         # A non-success response must never leave price candidates in a draft.

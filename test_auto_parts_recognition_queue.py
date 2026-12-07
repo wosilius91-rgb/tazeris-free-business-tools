@@ -53,6 +53,34 @@ class RecognitionRules(unittest.TestCase):
                      patch("time.time",side_effect=[started+179,started+elapsed]):
                     self.assertIs(check(),expected)
 
+    def test_completion_checks_lease_again_after_inventory_lookup(self):
+        from unittest.mock import MagicMock
+        key=str(uuid.uuid4())
+        token=str(uuid.uuid4())
+        started=1000.0
+        recognition={"state":"running","token":token,"started_at":started,"edit_revision":0}
+        search={"state":"evaluating","token":token,"started_at":started,"name":"Testinis OEM"}
+        for row,finish in (
+            (("pending",None,recognition,0,None),
+             lambda: queue.finish_recognition(key,token,error="Testinis sutrikimas",retryable=True)),
+            (("needs_review",None,search),
+             lambda: queue.finish_search(key,token,200,{"prices":[],"candidates":[]})),
+        ):
+            for elapsed in (180,181):
+                with self.subTest(finish=finish,elapsed=elapsed):
+                    connection=MagicMock()
+                    conn=connection.__enter__.return_value
+                    first=MagicMock()
+                    first.fetchone.return_value=row
+                    second=MagicMock()
+                    second.fetchone.return_value=None
+                    conn.execute.side_effect=[first,second]
+                    with patch.object(store,"connection",return_value=connection), \
+                         patch.object(queue,"initialize"), \
+                         patch("time.time",side_effect=[started+179,started+elapsed]):
+                        self.assertFalse(finish())
+                    self.assertEqual(conn.execute.call_count,2)
+
     def test_manual_search_runs_while_photo_provider_is_busy(self):
         import auto_parts_server as server
         stop=threading.Event()
