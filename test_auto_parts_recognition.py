@@ -7,6 +7,7 @@ against disposable local storage.
 import base64
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from datetime import datetime, timezone, timedelta
 import http.client
 import http.server
 from io import BytesIO
@@ -72,7 +73,7 @@ class RecognitionDraftEvidenceTests(unittest.TestCase):
         return dict(url=url, title=IDENTITY["name"], price=price, currency="EUR",
                     condition=condition, source="product_page", evidence="jsonld_offer",
                     verified=True, active=True, identity_match="exact",
-                    observed_at="2026-12-05T00:00:00+00:00")
+                    observed_at=datetime.now(timezone.utc).isoformat())
 
     def draft(self, sources, market, condition="used_unknown"):
         return queue.recognition_draft(dict(name=IDENTITY["name"],
@@ -88,6 +89,22 @@ class RecognitionDraftEvidenceTests(unittest.TestCase):
         self.assertTrue(draft["preliminary"])
         self.assertEqual(draft["market"], 100)
         self.assertEqual(draft["quick"], 80)
+
+    def test_stale_or_future_offer_cannot_price_new_recognition_draft(self):
+        fresh=self.offer("https://www.skelbiu.lt/skelbimai/radija-12345678.html")
+        other=self.offer("https://www.skelbiu.lt/skelbimai/radija-87654321.html")
+        for age in (timedelta(minutes=16), timedelta(minutes=-2)):
+            with self.subTest(age=age):
+                stale=dict(other, observed_at=(datetime.now(timezone.utc)-age).isoformat())
+                for sources in ([stale], [fresh, stale], [stale, fresh]):
+                    draft=self.draft(sources, 100)
+                    self.assertIsNone(draft["market"])
+                    self.assertIsNone(draft["quick"])
+                    self.assertEqual(draft["pricing_state"], "needs_price")
+                    rejected=next(s for s in draft["sources"] if s["url"]==stale["url"])
+                    self.assertNotIn("price", rejected)
+                    self.assertIn("patikrinimo laikas", draft["notice"])
+        self.assertEqual(self.draft([fresh, other], 100)["market"], 100)
 
     def test_duplicate_cannot_bias_median(self):
         first=self.offer("https://www.skelbiu.lt/skelbimai/radija-12345678.html")

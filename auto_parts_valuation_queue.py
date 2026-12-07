@@ -172,6 +172,7 @@ def recognition_claim_current(claim):
 def recognition_draft(result):
     """Keep identification even when actual comparable prices could not be found."""
     from auto_parts_market import _url, validated_local_offer_evidence
+    from datetime import datetime, timezone
     if not isinstance(result,dict): raise ValueError("Invalid recognition result")
     name=result.get("name")
     description=result.get("description")
@@ -182,6 +183,8 @@ def recognition_draft(result):
     sources_by_key={}
     conflicting_keys=set()
     rejected_page_keys=set()
+    stale_evidence=False
+    observed_now=datetime.now(timezone.utc)
     for source in raw_sources:
         if not isinstance(source,dict): continue
         url=source.get("url","")
@@ -191,6 +194,14 @@ def recognition_draft(result):
             key=comparable_listing_key(url)
             entry={"url":url,"title":str(source.get("title",""))[:300]}
             evidence=validated_local_offer_evidence(source)
+            if evidence is not None:
+                # A new instant valuation must use observations from this run,
+                # not replayed historic quotes or future-dated evidence. Allow
+                # a small clock skew and a generous window for queued processing.
+                age=(observed_now-datetime.fromisoformat(evidence["observed_at"])).total_seconds()
+                if not -60<=age<=900:
+                    stale_evidence=True
+                    evidence=None
             previous=sources_by_key.get(key)
             if evidence is not None:
                 if previous and previous.get("verified") is True:
@@ -237,7 +248,7 @@ def recognition_draft(result):
     invalid_median=False
     if (proposed_price and result.get("pricing_state") in ("ready","priced")
             and local_prices and not conflicting_keys and not mixed_conditions
-            and not wrong_condition and not excessive_spread and not uncertain_identity):
+            and not wrong_condition and not excessive_spread and not uncertain_identity and not stale_evidence):
         if isinstance(result["market"],bool): raise ValueError("Invalid market price")
         cents=money(result["market"])
         n=len(local_prices)
@@ -251,6 +262,8 @@ def recognition_draft(result):
     if not isinstance(notice,str): notice=""
     if conflicting_keys:
         notice="To paties skelbimo duomenys prieštarauja vieni kitiems. Kaina nepatvirtinta; patikrinkite šaltinį."
+    elif stale_evidence:
+        notice="Pasiūlymų patikrinimo laikas pasenęs arba netinkamas. Kaina nepatvirtinta; pakartokite paiešką."
     elif mixed_conditions:
         notice="Palyginimuose sumaišytos skirtingos prekių būklės. Kaina nepatvirtinta; patikslinkite būklę."
     elif wrong_condition and verified:
