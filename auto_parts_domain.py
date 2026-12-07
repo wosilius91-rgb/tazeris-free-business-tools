@@ -132,6 +132,10 @@ def validate_valuation(market, quick, sources):
             raise ValueError("Šaltinyje nenurodyta tinkama kaina")
         prices.append(price)
     prices.sort()
+    # Do not call a widely dispersed set of comparable offers a verified quote.
+    # An owner may still enter an explicitly manual price via owner_prices().
+    if prices[-1]*2 > prices[0]*5:
+        raise ValueError("Patikrintų skelbimų kainos labai skiriasi. Patikslinkite komplektaciją ir būklę arba įveskite savo kainą be patvirtintų šaltinių.")
     n = len(prices)
     expected_market = (prices[(n-1)//2] + prices[n//2] + 1)//2
     expected_quick = quick_sale_cents(expected_market)

@@ -99,6 +99,17 @@ class RecognitionRules(unittest.TestCase):
                 self.assertEqual(len(draft["sources"]),2)
                 self.assertIn("Kaina nepatvirtinta",draft["notice"])
 
+    def test_admin_comparable_quote_rejects_excessive_dispersion(self):
+        from auto_parts_domain import validate_valuation
+        first = {"url":"https://example.lt/offer/1","price":80,"admin_confirmed":True}
+        second = {"url":"https://example.lt/offer/2","price":200,"admin_confirmed":True}
+        self.assertEqual(validate_valuation(140,112,[first,second]),(14000,11200))
+        for sources in ([first,dict(second,price=200.01)],[dict(second,price=200.01),first]):
+            with self.subTest(sources=sources), self.assertRaisesRegex(ValueError,"labai skiriasi"):
+                validate_valuation(140.01,112.01,sources)
+        # Explicit owner prices are a separate route, not a verified estimate.
+        self.assertEqual(owner_prices(140.01,112.01),(14001,11201))
+
     def test_partial_identification_and_twenty_percent_default(self):
         value=queue.recognition_draft(result(quick=39))
         self.assertEqual((value["market"],value["quick"]),(40,32))

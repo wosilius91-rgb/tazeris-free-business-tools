@@ -652,8 +652,13 @@ el('sharedDescription').oninput=editProposal;
 el('sharedMarket').oninput=()=>{if(quickAuto){const value=priceInput(el('sharedMarket').value);el('sharedQuick').value=Number.isFinite(value)?(Math.round(value*100*.8)/100).toFixed(2):''}editProposal()};
 el('sharedQuick').oninput=()=>{quickAuto=false;editProposal()};
 for(const id of ['sharedKind','sharedPurchaseCost','sharedPurchasedOn']){el(id).addEventListener('input',()=>localCostEdits.add(id));el(id).addEventListener('change',()=>localCostEdits.add(id))}
+function dispersedComparables(sources){
+  if(sources.length<2)return false;
+  const cents=sources.map(x=>Math.round(x.price*100));
+  return Math.max(...cents)*2>Math.min(...cents)*5;
+}
 function calculateQuote(name,sources){
-  if(sources.length<2)return null;
+  if(sources.length<2||dispersedComparables(sources))return null;
   const a=sources.map(x=>Math.round(x.price*100)).sort((a,b)=>a-b);
   const marketCents=Math.round((a[Math.floor((a.length-1)/2)]+a[Math.floor(a.length/2)])/2);
   return {name,market:marketCents/100,quick:Math.floor((marketCents*80+50)/100)/100,sources};
@@ -715,7 +720,7 @@ function showComparableEvidence(name,initial,current,note='',restoreConfirmed=fa
       el('sharedMarket').value='';el('sharedQuick').value='';proposalReviewId=null;proposalDirty=true;quickAuto=true;
     }
     updateApprovalState();
-    summary.textContent=sharedQuote?'Orientacinė rinkos kaina: '+euro(sharedQuote.market)+' · Greito pardavimo: '+euro(sharedQuote.quick)+' (80 % rinkos kainos; pagal patikrintus pasiūlymus).':(note?note+' ':'')+'Atverkite ir patvirtinkite bent du skirtingus aktyvius Lietuvos rinkos skelbimus, atitinkančius detalę ir kainą.';
+    summary.textContent=sharedQuote?'Orientacinė rinkos kaina: '+euro(sharedQuote.market)+' · Greito pardavimo: '+euro(sharedQuote.quick)+' (80 % rinkos kainos; pagal patikrintus pasiūlymus).':dispersedComparables([...selected.values()])?'Patikrintų skelbimų kainos labai skiriasi. Kaina nepatvirtinta. Patikslinkite būklę ar komplektaciją, pašalinkite netinkamus palyginimus arba įveskite savo kainą rankiniu būdu.':(note?note+' ':'')+'Atverkite ir patvirtinkite bent du skirtingus aktyvius Lietuvos rinkos skelbimus, atitinkančius detalę ir kainą.';
   };
   const appendSource=(x,confirmed=false)=>{
     const key=comparableKey(x.url);
