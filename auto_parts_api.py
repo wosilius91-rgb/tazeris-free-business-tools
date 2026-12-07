@@ -330,6 +330,11 @@ def handle(h):
                 token=queue.begin_search(key,name,data.get("description",""),data.get("edit_revision"))
                 if token is None:
                     reply(h,404,{"error":"Not found"})
+                elif not queue.search_claim_current(key,name.strip(),token):
+                    # Legacy synchronous clients need the same dispatch fence
+                    # as durable background jobs; the owner may have cancelled
+                    # the draft since begin_search committed its lease.
+                    reply(h,409,{"error":"Juodraštis pakeistas. Ieškokite iš naujo."})
                 else:
                     status,result=h.price_results(name.strip())
                     if not queue.finish_search(key,token,status,result):

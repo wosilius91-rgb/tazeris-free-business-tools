@@ -694,6 +694,18 @@ class RecognitionPostgres(unittest.TestCase):
             self.assertEqual((item["market"],item["quick"]),(50,37))
             # The same public HTTP contract also keeps a manual partial draft
             # usable when a provider is not configured, without invented prices.
+            cancelled_key=str(uuid.uuid4())
+            call("/api/valuation-requests",{"request_id":cancelled_key,"photo":uploaded["photo"],"photos":[uploaded["photo"]]})
+            # A legacy synchronous request may be superseded after claiming
+            # its lease. It must not send the obsolete name externally.
+            with patch.object(queue,"search_claim_current",return_value=False) as current, \
+                 patch.object(Handler,"price_results") as lookup:
+                status,_=call("/api/valuation-requests/"+cancelled_key+"/search",
+                    {"name":"Testinis OEM 123","edit_revision":0})
+                self.assertEqual(status,409)
+                current.assert_called_once()
+                lookup.assert_not_called()
+            self.assertEqual(call("/api/items")[1]["items"][0]["market"],50)
             manual_key=str(uuid.uuid4())
             call("/api/valuation-requests",{"request_id":manual_key,"photo":uploaded["photo"],"photos":[uploaded["photo"]]})
             draft_path="/api/valuation-requests/"+manual_key+"/draft"
