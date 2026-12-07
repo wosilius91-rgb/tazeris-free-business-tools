@@ -147,6 +147,8 @@ def _fetch_page(url, deadline, *, mime_types=("text/html", "application/xhtml+xm
                 "Accept": "text/html,application/xhtml+xml",
                 "Accept-Language": "lt,en;q=0.5",
                 "Accept-Encoding": "identity",
+                # Ask caches to revalidate rather than serve an old active offer.
+                "Cache-Control": "no-cache",
             })
             response = connection.getresponse()
             if response.status in (301, 302, 303, 307, 308):
@@ -156,7 +158,17 @@ def _fetch_page(url, deadline, *, mime_types=("text/html", "application/xhtml+xm
                 continue
             if response.status != 200:  # Includes challenges, throttling and login walls.
                 return None
+            # Explicitly stale or failed-revalidation responses cannot prove an
+            # offer is still active, even if the cached HTML says InStock.
+            warning = response.getheader("Warning", "")
+            if re.search(r"(?:^|,)\s*(?:110|111)\s", warning):
+                return None
             content_type = response.getheader("Content-Type", "").lower()
+            # http.client joins repeated fields with commas. Content-Type is
+            # a singleton field; parsing only the prefix may accept a conflicting
+            # second MIME type after the first charset parameter.
+            if "," in content_type:
+                return None
             if content_type.split(";")[0].strip() not in mime_types:
                 return None
             if response.getheader("Content-Encoding", "identity").lower() not in ("", "identity"):

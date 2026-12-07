@@ -773,6 +773,10 @@ class SafeFetchTests(unittest.TestCase):
         chunk = format(len(body), "x").encode("ascii") + b"\r\n" + body + b"\r\n"
         cases = [
             (b"Content-Length: " + length, body, True),
+            (b"Content-Length: " + length + b"\r\nWarning: 110 cache \"Response is stale\"", body, False),
+            (b"Content-Length: " + length + b"\r\nWarning: 111 cache \"Revalidation failed\"", body, False),
+            (b"Content-Length: " + length + b"\r\nWarning: 214 cache \"Transformation applied\"", body, True),
+            (b"Content-Length: " + length + b"\r\nContent-Type: application/json", body, False),
             (b"Content-Length: " + str(len(body) + 60).encode("ascii"), body, False),
             (b"Content-Length: " + length + b"\r\nContent-Length: " + length, body, False),
             (b"Transfer-Encoding: chunked\r\nContent-Length: " + length, chunk + b"0\r\n\r\n", False),
@@ -793,6 +797,7 @@ class SafeFetchTests(unittest.TestCase):
                     connection.return_value.sock = None
                     connection.return_value.getresponse.return_value = response
                     fetched = market._fetch_page(URL2, time.monotonic() + 1)
+                    self.assertEqual(connection.return_value.request.call_args.kwargs["headers"]["Cache-Control"], "no-cache")
                     if accepted:
                         self.assertEqual(fetched, (URL2, body.decode("utf-8")))
                     else:
