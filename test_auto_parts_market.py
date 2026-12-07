@@ -557,7 +557,8 @@ class EstimateTests(unittest.TestCase):
         alias = URL1.replace("12345678", "12345679")
         original = page(product("80"), canonical=URL1)
         for conflicting in (page(product("120"), canonical=URL1),
-                            page(product("80", condition="NewCondition"), canonical=URL1)):
+                            page(product("80", condition="NewCondition"), canonical=URL1),
+                            page(product("80", title="CB radijo stotelė President Teddy II"), canonical=URL1)):
             for pages in ({URL1: original, alias: conflicting},
                           {alias: conflicting, URL1: original}):
                 with self.subTest(pages=list(pages)):
@@ -566,6 +567,12 @@ class EstimateTests(unittest.TestCase):
                     self.assertIsNone(result["quick"])
                     self.assertEqual(result["pricing_state"], "needs_price")
                     self.assertEqual(len(result["sources"]), 3)
+                    disputed = [s for s in result["sources"] if market._key(s["url"]) == market._key(URL1)]
+                    self.assertEqual(len(disputed), 2)
+                    self.assertTrue(all(s["verified"] is False and "price" not in s for s in disputed))
+                    independent = [s for s in result["sources"] if market._key(s["url"]) == market._key(URL2)]
+                    self.assertEqual(len(independent), 1)
+                    self.assertIs(independent[0]["verified"], True)
                     self.assertIn("prieštarauja", result["notice"])
 
     def test_fetched_identical_canonical_snapshots_count_once(self):

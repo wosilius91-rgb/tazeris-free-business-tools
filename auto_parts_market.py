@@ -1004,7 +1004,7 @@ def estimate(identity):
                     search_leads.append(dict(url=url, title=title.strip()[:300], verified=False))
     pages = _run([(_fetch_page, (url, min(deadline, time.monotonic() + 8))) for url in urls[:MAX_PAGES]], deadline)
     sources, observed = [], {}
-    conflicting = False
+    conflicting_keys = set()
     for page in pages:
         if not isinstance(page, tuple) or len(page) != 2:
             continue
@@ -1016,19 +1016,26 @@ def estimate(identity):
         if not source or source["currency"] != "EUR" or not lithuanian_offer_url(source["url"]):
             continue
         key = _key(source["url"])
-        snapshot = (_cents(source["price"]), source["condition"])
+        snapshot = (_cents(source["price"]), source["condition"],
+                    " ".join(source["title"].casefold().split()))
         earlier = observed.setdefault(key, set())
         if snapshot in earlier:
             continue
         # Distinct search hits can resolve to the same canonical listing.
         # Do not let network completion order decide which price or condition wins.
         if earlier:
-            conflicting = True
+            conflicting_keys.add(key)
         earlier.add(snapshot)
         sources.append(_eur_source(source, deadline))
-    if conflicting:
-        result["sources"] = sources
-        result["notice"] = "To paties skelbimo kainos arba būklė prieštarauja viena kitai. Kaina nepatvirtinta; patikrinkite šaltinį."
+    if conflicting_keys:
+        # Keep links for review, but a contradictory original listing is
+        # not verified evidence. Do not pass either observed price to callers.
+        result["sources"] = [
+            dict(url=source["url"], title=source["title"], verified=False)
+            if _key(source["url"]) in conflicting_keys else source
+            for source in sources
+        ]
+        result["notice"] = "To paties skelbimo kainos, būklė arba pavadinimai prieštarauja vieni kitiems. Kaina nepatvirtinta; patikrinkite šaltinį."
         return result
     wanted = "new" if identity.get("condition") == "new" else "used"
     comparable = [source for source in sources if source["condition"] == wanted and source.get("price") is not None]
