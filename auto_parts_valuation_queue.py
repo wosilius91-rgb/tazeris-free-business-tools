@@ -764,6 +764,13 @@ def valuation(result):
                              title=str(source.get("title",""))[:300],
                              verified_by="chatgpt_original_listing"))
     prices.sort()
+    # The temporary reserve path must enforce the same dispersion guard
+    # as immediate recognition. Keep original checked offers for private
+    # review, but do not manufacture a quote from incompatible prices.
+    if prices[-1]*2>prices[0]*5:
+        return dict(name=name.strip(),description=description.strip(),market=None,
+                    quick=None,sources=verified,status="available",pricing_state="needs_price",
+                    notice="Patikrintų pasiūlymų kainos labai skiriasi. Kaina nepatvirtinta; patikslinkite komplektaciją ir būklę.")
     n=len(prices)
     market=(prices[(n-1)//2]+prices[n//2]+1)//2
     quick=quick_sale_cents(market)

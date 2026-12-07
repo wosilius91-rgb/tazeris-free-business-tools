@@ -82,6 +82,23 @@ class RecognitionRules(unittest.TestCase):
             with self.subTest(changes=changes), self.assertRaises(ValueError):
                 queue.valuation(dict(data,sources=[local,dict(second,**changes)]))
 
+    def test_reserve_valuation_demotes_excessive_price_dispersion(self):
+        first = {"url":"https://example.lt/offer/1","price":80,"verified_by":"chatgpt_original_listing"}
+        second = {"url":"https://example.lt/offer/2","price":200,"verified_by":"chatgpt_original_listing"}
+        data = {"name":"Test","description":"Test"}
+        # Exactly 2.5 times remains consistent with the immediate path.
+        boundary = queue.valuation(dict(data,sources=[first,second]))
+        self.assertEqual((boundary["market"],boundary["quick"]),(140,112))
+        second = dict(second,price=200.01)
+        for sources in ([first,second],[second,first]):
+            with self.subTest(sources=sources):
+                draft = queue.valuation(dict(data,sources=sources))
+                self.assertIsNone(draft["market"])
+                self.assertIsNone(draft["quick"])
+                self.assertEqual(draft["pricing_state"],"needs_price")
+                self.assertEqual(len(draft["sources"]),2)
+                self.assertIn("Kaina nepatvirtinta",draft["notice"])
+
     def test_partial_identification_and_twenty_percent_default(self):
         value=queue.recognition_draft(result(quick=39))
         self.assertEqual((value["market"],value["quick"]),(40,32))
