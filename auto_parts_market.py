@@ -380,6 +380,18 @@ class _Page(HTMLParser):
         self._status_text = ""
 
     def handle_starttag(self, tag, attrs):
+        # Browsers keep the first duplicate attribute, while dict(attrs)
+        # keeps the last. Conflicting attributes must not turn a sold or
+        # differently priced listing into verified evidence.
+        if tag in ("meta", "link", "script"):
+            seen = {}
+            evidence_keys = {"meta": {"property", "name", "content"},
+                             "link": {"rel", "href"},
+                             "script": {"type"}}[tag]
+            for key, value in attrs:
+                if key in evidence_keys and key in seen and seen[key] != value:
+                    self.ambiguous_json = True
+                seen[key] = value
         a = dict(attrs)
         if tag in self._STATUS_BREAKS:
             self._status_text = ""
