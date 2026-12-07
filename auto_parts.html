@@ -419,11 +419,19 @@ function resetUpload(){
   el('sharedPreview').hidden=true;
   el('sharedPreview').removeAttribute('src');
 }
-el('sharedPhoto').onchange=()=>{
+el('sharedPhoto').onchange=async()=>{
+  if(!admin||commitBusy||el('sharedDraftSave').disabled)return;
   cancelUploadOperation();
   resetUpload();
-  const hasPhotos=el('sharedPhoto').files.length>0;
-  if(hasPhotos&&admin&&recognitionConfigured&&el('sharedAutoRecognize').checked&&!commitBusy&&!el('sharedDraftSave').disabled){void submitUpload('recognition');return}
+  const hasPhotos=el('sharedPhoto').files.length>0,generation=uploadGeneration,session=sessionGeneration;
+  if(hasPhotos&&el('sharedAutoRecognize').checked){
+    if(recognitionConfigPending){
+      el('sharedUploadStatus').textContent='Tikrinamas atpažinimo prijungimas…';
+      await recognitionConfigPending;
+    }
+    if(!admin||session!==sessionGeneration||generation!==uploadGeneration||uploadOperation||commitBusy||el('sharedDraftSave').disabled)return;
+    if(recognitionConfigured&&el('sharedAutoRecognize').checked){void submitUpload('recognition');return}
+  }
   el('sharedUploadStatus').textContent=hasPhotos?'Pasirinktos nuotraukos. Paspauskite „Atpažinti ir paruošti aprašymą“ arba ieškokite pagal modelį.':'';
 };
 function suggestLithuanianDescription(){
@@ -937,8 +945,8 @@ for(const b of document.querySelectorAll('[data-admin-page]'))b.onclick=()=>show
 el('stockKind').onchange=applyStockFilter;el('stockStatus').onchange=applyStockFilter;
 el('settingsForm').onsubmit=async e=>{e.preventDefault();if(!admin||settingsRevision===null||settingsBusy)return;const budget=el('settingsBudget').value.trim().replace(',','.');if(!/^\d+(?:\.\d{1,2})?$/.test(budget)){el('settingsStatus').textContent='Įveskite tinkamą biudžetą.';return}const g=sessionGeneration;settingsBusy=true;el('settingsSave').disabled=true;try{const data=await api('settings',{name:el('settingsName').value,phone:el('settingsPhone').value.replace(/[\s()-]/g,''),email:el('settingsEmail').value.trim(),operator_name:el('settingsOperator').value.trim(),territory:el('settingsTerritory').value,transport_details:el('settingsTransportDetails').value,...Object.fromEntries(Object.entries(customerInfoSettings).map(([key,id])=>[key,el(id).value.trim()])),purchase_budget:budget,services:{buy:el('settingsBuy').checked,transport:el('settingsTransport').checked,parts:el('settingsParts').checked},advertising_plan:{buy:el('settingsAdBuy').checked,transport:el('settingsAdTransport').checked},revision:settingsRevision});if(admin&&g===sessionGeneration){displaySettings(data);el('settingsStatus').textContent='Nustatymai išsaugoti.';void loadWebsiteReadiness()}}catch(e){if(admin&&g===sessionGeneration)el('settingsStatus').textContent=e.message}finally{settingsBusy=false;el('settingsSave').disabled=!admin||settingsRevision===null}};
 
-let recognitionGeneration=0,recognitionBusy=false,recognitionConfigured=false;
-function clearRecognitionConfig(){recognitionGeneration++;recognitionConfigured=false;el('recognitionForm').reset();el('recognitionSetupStatus').textContent='';el('recognitionBanner').textContent='';el('recognitionDisconnect').hidden=true;el('recognitionOpenSettings').hidden=true}
+let recognitionGeneration=0,recognitionBusy=false,recognitionConfigured=false,recognitionConfigPending=null;
+function clearRecognitionConfig(){recognitionGeneration++;recognitionConfigured=false;recognitionConfigPending=null;el('recognitionForm').reset();el('recognitionSetupStatus').textContent='';el('recognitionBanner').textContent='';el('recognitionDisconnect').hidden=true;el('recognitionOpenSettings').hidden=true}
 function displayRecognitionConfig(config){
   recognitionConfigured=!!config.configured;
   const status=recognitionConfigured?'Atpažinimas prijungtas. Šiandien naudota '+(config.attempts_today||0)+' iš '+(config.daily_attempt_limit||60)+' svetainės bandymų.':'Automatinis atpažinimas dar neprijungtas. Nuotraukos išsaugomos, o juodraštį galite užpildyti patys.';
@@ -946,10 +954,17 @@ function displayRecognitionConfig(config){
   el('recognitionOpenSettings').hidden=recognitionConfigured;el('recognitionDisconnect').hidden=!recognitionConfigured||!!config.managed_by_host;
   el('recognitionSetupDetails').open=!recognitionConfigured;
 }
-async function loadRecognitionConfig(){
-  if(!admin||recognitionBusy)return;const generation=++recognitionGeneration,session=sessionGeneration;
-  try{const config=await api('recognition/config');if(admin&&session===sessionGeneration&&generation===recognitionGeneration)displayRecognitionConfig(config)}
-  catch(e){if(admin&&session===sessionGeneration&&generation===recognitionGeneration){el('recognitionBanner').textContent='Nepavyko patikrinti atpažinimo prijungimo. '+e.message;el('recognitionSetupStatus').textContent=el('recognitionBanner').textContent}}
+function loadRecognitionConfig(){
+  if(!admin||recognitionBusy)return;
+  if(recognitionConfigPending)return recognitionConfigPending;
+  const generation=++recognitionGeneration,session=sessionGeneration;
+  const task=(async()=>{
+    try{const config=await api('recognition/config');if(admin&&session===sessionGeneration&&generation===recognitionGeneration)displayRecognitionConfig(config)}
+    catch(e){if(admin&&session===sessionGeneration&&generation===recognitionGeneration){recognitionConfigured=false;el('recognitionBanner').textContent='Nepavyko patikrinti atpažinimo prijungimo. '+e.message;el('recognitionSetupStatus').textContent=el('recognitionBanner').textContent}}
+  })();
+  recognitionConfigPending=task;
+  void task.then(()=>{if(recognitionConfigPending===task)recognitionConfigPending=null});
+  return task;
 }
 el('recognitionOpenSettings').onclick=()=>{showAdminPage('settings');el('recognitionSetup').scrollIntoView({block:'start',behavior:'smooth'})};
 el('recognitionForm').onsubmit=async e=>{
