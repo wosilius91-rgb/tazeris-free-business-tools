@@ -77,6 +77,20 @@ class OriginalOfferTests(unittest.TestCase):
         document = page(extra=meta).replace('"price": "80.00"', '"price": "15.00", "price": "80.00"')
         self.assertIsNone(market.parse_product_page(URL1, document, IDENTITY, now=NOW))
 
+    def test_malformed_structured_evidence_cannot_be_overridden_by_metadata(self):
+        meta = '<h1>President Teddy II CB radijo stotelė</h1><meta property="og:type" content="product"><meta property="product:price:amount" content="80"><meta property="product:price:currency" content="EUR"><meta property="product:availability" content="in stock">'
+        self.assertIsNotNone(market.parse_product_page(URL1, meta, IDENTITY, now=NOW))
+        for broken in (
+                '<script type="application/ld+json">{"@type":"Product","offers":</script>',
+                '<script type="application/ld+json">{"@type":"Product"',
+                '<script type="application/ld+json">' + " " + "x" * 512001 + '</script>',
+                '<script type=" application/ld+json ; charset=utf-8">invalid</script>'):
+            with self.subTest(prefix=broken[:100]):
+                self.assertIsNone(market.parse_product_page(URL1, meta + broken, IDENTITY, now=NOW))
+                self.assertIsNone(market.parse_product_page(URL1, page(extra=broken), IDENTITY, now=NOW))
+        unrelated = '<script type="application/ld+json">{"@type":"Organization","name":"Example"}</script>'
+        self.assertIsNotNone(market.parse_product_page(URL1, meta + unrelated, IDENTITY, now=NOW))
+
     def test_grouped_price_requires_valid_thousands_separator(self):
         for amount in ("8 0", "80 90", "1 00", "1  000", "1 000 00", "1, 50", "1 000.000,00"):
             with self.subTest(amount=amount):
