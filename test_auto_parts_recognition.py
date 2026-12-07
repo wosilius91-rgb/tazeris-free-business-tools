@@ -668,6 +668,32 @@ class ProviderPostgresTests(unittest.TestCase):
         with self.assertRaises(recognition.RecognitionUnavailable):
             recognition.credentials()
 
+    def test_disconnect_during_probe_cannot_restore_revoked_credentials(self):
+        for already_connected in (False, True):
+            with self.subTest(already_connected=already_connected):
+                if already_connected:
+                    self.connect()
+                def disconnect_while_checking(config):
+                    self.assertFalse(recognition.save_configuration({"action": "disconnect"})["configured"])
+                    return True
+                with patch.object(recognition, "_vision_probe", side_effect=disconnect_while_checking):
+                    with self.assertRaisesRegex(ValueError, "pakeistas"):
+                        recognition.save_configuration(CONNECT)
+                self.assertFalse(recognition.configuration()["configured"])
+                with self.assertRaises(recognition.RecognitionUnavailable):
+                    recognition.credentials()
+
+    def test_later_successful_connection_wins_over_older_probe(self):
+        newer = {**CONNECT, "api_token": "replacement_fixture_token_987654321"}
+        def replace_while_checking(config):
+            with patch.object(recognition, "_vision_probe", return_value=True):
+                self.assertTrue(recognition.save_configuration(newer)["configured"])
+            return True
+        with patch.object(recognition, "_vision_probe", side_effect=replace_while_checking):
+            with self.assertRaisesRegex(ValueError, "pakeistas"):
+                recognition.save_configuration(CONNECT)
+        self.assertEqual(recognition.credentials()["token"], newer["api_token"])
+
     def test_invalid_host_configuration_does_not_fall_back_to_saved_account(self):
         self.connect()
         with patch.dict(os.environ, {"CLOUDFLARE_ACCOUNT_ID": "invalid-host-id"}):

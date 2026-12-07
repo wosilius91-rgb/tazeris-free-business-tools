@@ -38,11 +38,11 @@ class RecognitionUnavailable(Exception):
 
 def initialize(conn):
     def tables():
-        return conn.execute("SELECT to_regclass('auto_parts_recognition_config'), to_regclass('auto_parts_recognition_usage')").fetchone()
+        return conn.execute("SELECT to_regclass('auto_parts_recognition_config'), to_regclass('auto_parts_recognition_usage'), to_regclass('auto_parts_recognition_revision')").fetchone()
     if all(tables()):
         return
     conn.execute("SELECT pg_advisory_xact_lock(754320109203)")
-    config, usage = tables()
+    config, usage, revision = tables()
     if not config:
         conn.execute("""CREATE TABLE IF NOT EXISTS auto_parts_recognition_config (
             singleton boolean PRIMARY KEY DEFAULT true CHECK(singleton),
@@ -51,6 +51,18 @@ def initialize(conn):
     if not usage:
         conn.execute("""CREATE TABLE IF NOT EXISTS auto_parts_recognition_usage (
             day date PRIMARY KEY, attempts integer NOT NULL CHECK(attempts>=0))""")
+    if not revision:
+        conn.execute("""CREATE TABLE IF NOT EXISTS auto_parts_recognition_revision (
+            singleton boolean PRIMARY KEY DEFAULT true CHECK(singleton),
+            generation bigint NOT NULL CHECK(generation>=0))""")
+
+
+def _next_configuration_generation(conn):
+    # Persist an authorization revision even when no credentials are saved.
+    # A slow probe must never undo a later disconnect or account replacement.
+    return conn.execute("""INSERT INTO auto_parts_recognition_revision(singleton,generation)
+        VALUES (true,1) ON CONFLICT(singleton) DO UPDATE SET
+        generation=auto_parts_recognition_revision.generation+1 RETURNING generation""").fetchone()[0]
 
 
 def _cipher():
@@ -370,6 +382,7 @@ def save_configuration(data):
     if data.get("action") == "disconnect" and set(data) == {"action"}:
         with store.connection() as conn:
             initialize(conn)
+            _next_configuration_generation(conn)
             conn.execute("DELETE FROM auto_parts_recognition_config WHERE singleton")
         return configuration()
     if set(data) != {"account_id", "api_token", "free_plan_confirmed"} or data.get("free_plan_confirmed") is not True:
@@ -379,6 +392,9 @@ def save_configuration(data):
                                    token.strip() if isinstance(token, str) else token)
     cipher = _cipher()
     # Confirm this particular model and token actually work before storing a key.
+    with store.connection() as conn:
+        initialize(conn)
+        generation = _next_configuration_generation(conn)
     _reserve_attempt()
     if not _vision_probe(config):
         raise ValueError("Nepavyko patvirtinti vaizdų atpažinimo. Raktas neišsaugotas.")
@@ -386,6 +402,9 @@ def save_configuration(data):
     sealed = nonce + cipher.encrypt(nonce, json.dumps(config).encode(), b"AUTOVALTA-WORKERS-AI-v1")
     with store.connection() as conn:
         initialize(conn)
+        current = conn.execute("SELECT generation FROM auto_parts_recognition_revision WHERE singleton FOR UPDATE").fetchone()
+        if not current or current[0] != generation or _host_managed():
+            raise ValueError("Atpažinimo prijungimas pakeistas bandymo metu. Ankstesnis raktas neišsaugotas.")
         conn.execute("""INSERT INTO auto_parts_recognition_config(singleton,encrypted_credentials,account_hint)
             VALUES (true,%s,%s) ON CONFLICT(singleton) DO UPDATE SET
             encrypted_credentials=EXCLUDED.encrypted_credentials,account_hint=EXCLUDED.account_hint,verified_at=now()""",
