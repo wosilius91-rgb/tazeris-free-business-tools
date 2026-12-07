@@ -570,6 +570,11 @@ class RecognitionPostgres(unittest.TestCase):
         self.assertFalse(queue.recognition_claim_current(claim))
         self.assertFalse(queue.finish_recognition(key,claim["token"],result()))
         self.assertFalse(queue.finish_recognition(key,claim["token"],error="Expired"))
+        with patch.object(queue,"claim_recognition",return_value=claim):
+            from unittest.mock import Mock
+            recognise=Mock()
+            self.assertTrue(queue.process_recognition(recognise))
+            recognise.assert_not_called()
         replacement=queue.claim_recognition()
         self.assertNotEqual(claim["token"],replacement["token"])
         self.assertTrue(queue.finish_recognition(key,replacement["token"],result()))

@@ -299,13 +299,15 @@ def finish_recognition(key, token, result=None, *, error=None, retryable=False):
     import time
     key=request_id(key)
     draft=recognition_draft(result) if error is None else None
-    now=time.time()
     with store.connection() as conn:
         initialize(conn)
         row=conn.execute("""SELECT status,rejected_at,recognition_payload,edit_revision,search_payload
             FROM auto_parts_valuation_queue WHERE id=%s FOR UPDATE""",(key,)).fetchone()
         if not row: return False
         state=row[2] or {}
+        # Sample after the row lock: a concurrent edit may have delayed us
+        # past the lease deadline while the transaction was waiting.
+        now=time.time()
         if (row[0]=="completed" or row[1] is not None or row[4] is not None or state.get("state")!="running"
                 or not isinstance(token,str) or not token or state.get("token")!=token
                 or not _lease_live(state,now)
@@ -348,6 +350,8 @@ def finish_recognition(key, token, result=None, *, error=None, retryable=False):
 def process_recognition(recognise):
     claim=claim_recognition()
     if claim is None: return False
+    if not recognition_claim_current(claim):
+        return True
     try:
         result=recognise(claim)
         finish_recognition(claim["id"],claim["token"],result)
