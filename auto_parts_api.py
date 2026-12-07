@@ -149,11 +149,13 @@ def handle(h):
                     reply(h,200,{"items":store.list_items()})
             elif re.fullmatch(r"/api/image/[0-9a-f]{64}",path):
                 image_path=path
-                if not admin(h) and not website.public_image_allowed(image_path):
+                is_admin = admin(h)
+                if not is_admin and not website.public_image_allowed(image_path):
                     # Only approved, currently visible stock may expose its photos after launch.
                     reply(h,404,{"error":"Not found"});return True
                 from auto_parts_image_delivery import photo_response
-                item=photo_response(path.rsplit("/",1)[1],urlparse(h.path).query,authorized=True)
+                item=photo_response(path.rsplit("/",1)[1],urlparse(h.path).query,
+                                    authorized=True,public=not is_admin)
                 if not item: reply(h,404,{"error":"Not found"})
                 else: h.send(200,item[1],item[0])
             elif re.fullmatch(r"/api/items/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/publications",path):

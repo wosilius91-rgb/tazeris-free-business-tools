@@ -17,6 +17,7 @@ from PIL import Image, ImageOps
 import auto_parts_storage as store
 
 PHOTO_WIDTHS = frozenset((480, 960))
+PUBLIC_FULL_WIDTH = 1600
 LOGO_WIDTHS = frozenset((260, 520, 1040))
 MAX_HEIGHT = 4096
 CACHE_MAX_BYTES = 8 * 1024 * 1024
@@ -156,7 +157,7 @@ def _webp(raw, mime, width, *, lossless=False):
             return "image/webp", output.getvalue()
 
 
-def _preview(cache_key, loader, width, *, lossless=False):
+def _preview(cache_key, loader, width, *, lossless=False, allow_original_fallback=True):
     hit = _CACHE.get(cache_key)
     if hit is not None:
         return hit
@@ -173,28 +174,34 @@ def _preview(cache_key, loader, width, *, lossless=False):
             result = _webp(original[1], original[0], width, lossless=lossless)
         except (OSError, ValueError, TypeError, SyntaxError, KeyError, MemoryError,
                 Image.DecompressionBombError):
-            # Existing source behavior remains available if an encoder or a
-            # legacy image cannot be converted. Never cache original bytes.
-            return original
+            # Only private/admin or the static logo may fall back to source.
+            # Public inventory must never expose unstripped EXIF, GPS or XMP,
+            # even if a legacy image or encoder fails. Never cache originals.
+            return original if allow_original_fallback else None
         _CACHE.put(cache_key, result)
         return result
 
 
-def photo_response(image_id, query="", *, authorized=False):
+def photo_response(image_id, query="", *, authorized=False, public=False):
     if authorized is not True:
         return None
     if not isinstance(image_id, str) or not re.fullmatch(r"[0-9a-f]{64}", image_id):
         raise ValueError("Invalid image identifier")
     width = requested_width(query, PHOTO_WIDTHS)
     if width is None:
-        return store.get_image(image_id)
+        if not public:
+            return store.get_image(image_id)
+        # A public full-size viewer gets a larger, metadata-free derivative;
+        # the administrator still has the byte-exact stored original.
+        width = PUBLIC_FULL_WIDTH
     # Other application processes may have erased this source after caching
     # their own preview. Authorization and source existence precede every hit.
     # A response already in flight at erasure time may finish naturally.
     if not store.image_exists(image_id):
         invalidate_photos([image_id])
         return None
-    return _preview(("photo", image_id, width), lambda: store.get_image(image_id), width)
+    return _preview(("photo", image_id, width), lambda: store.get_image(image_id), width,
+                    allow_original_fallback=not public)
 
 
 def logo_response(query=""):

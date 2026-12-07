@@ -258,7 +258,41 @@ class ImageHttpPrivacyTests(unittest.TestCase):
         self.assertEqual(self.get(self.path + "?w=480")[0], 200)
         self.lookup.assert_not_called()
 
-    def test_original_routes_are_exact_and_invalid_queries_fail_without_storage_read(self):
+    def test_public_full_and_preview_strip_metadata_and_admin_keeps_original(self):
+        with Image.new("RGB", (1920, 1440), "blue") as fixture:
+            exif = Image.Exif()
+            exif[315] = "SYNTHETIC_PRIVATE_METADATA"
+            self.original = encoded(fixture, "image/jpeg", exif=exif)
+        self.assertIn(b"SYNTHETIC_PRIVATE_METADATA", self.original[1])
+        for query, width in (("", delivery.PUBLIC_FULL_WIDTH), ("?w=480", 480), ("?w=960", 960)):
+            with self.subTest(query=query):
+                status, raw, headers = self.get(self.path + query)
+                self.assertEqual((status, headers["Content-Type"]), (200, "image/webp"))
+                self.assertNotIn(b"SYNTHETIC_PRIVATE_METADATA", raw)
+                with Image.open(BytesIO(raw)) as preview:
+                    self.assertEqual(preview.size, (width, width * 3 // 4))
+                    self.assertEqual(dict(preview.getexif()), {})
+        self.owner = True
+        self.assertEqual(self.get(self.path)[1], self.original[1])
+
+    def test_public_never_falls_back_to_private_original_on_conversion_failure(self):
+        with patch.object(delivery, "_webp", side_effect=OSError("Synthetic encoder failure")):
+            self.owner = True
+            self.assertEqual(self.get(self.path + "?w=480")[1], self.original[1])
+            self.owner = False
+            for query in ("", "?w=480", "?w=960"):
+                status, raw, headers = self.get(self.path + query)
+                self.assertEqual(status, 404)
+                self.assertNotEqual(raw, self.original[1])
+                self.assertEqual(headers["Cache-Control"], "no-store")
+        self.assertEqual(delivery._CACHE.bytes, 0)
+        self.assertEqual(self.get(self.path)[0], 200)
+
+    def test_original_routes_are_private_and_invalid_queries_fail_without_storage_read(self):
+        status, raw, headers = self.get(self.path)
+        self.assertEqual((status, headers["Content-Type"]), (200, "image/webp"))
+        self.assertNotEqual(raw, self.original[1])
+        self.owner = True
         status, raw, headers = self.get(self.path)
         self.assertEqual((status, raw, headers["Content-Type"]), (200, self.original[1], self.original[0]))
         self.lookup.reset_mock()
