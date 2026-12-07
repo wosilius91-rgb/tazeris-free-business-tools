@@ -194,6 +194,33 @@ class RecognitionPostgres(unittest.TestCase):
         value.update(changes)
         return value
 
+    def test_reserve_export_and_results_skip_active_recognition_and_owner_edits(self):
+        running=self.upload()
+        claim=queue.claim_recognition(running)
+        self.assertIsNotNone(claim)
+        pending=self.upload()
+        with store.connection() as conn:
+            self.assertEqual(str(queue.reserve_export_candidate(conn)[0]),pending)
+        self.assertFalse(queue.apply_one({"id":running,"status":"needs_review","note":"Synthetic late reserve"}))
+        self.assertEqual(self.job(running)["recognition"]["state"],"running")
+        self.assertTrue(queue.apply_one({"id":pending,"status":"needs_review","note":"Synthetic reserve review"}))
+        queue.enqueue_recognition(pending,self.job(pending)["edit_revision"])
+        with store.connection() as conn:
+            self.assertIsNone(queue.reserve_export_candidate(conn))
+        self.assertFalse(queue.apply_one({"id":pending,"status":"needs_review","note":"Synthetic stale reserve"}))
+        self.assertEqual(self.job(pending)["recognition"]["state"],"pending")
+        self.assertEqual(store.list_items(),[])
+
+    def test_reserve_export_and_results_skip_legacy_dual_search(self):
+        key=self.upload()
+        with store.connection() as conn:
+            conn.execute("UPDATE auto_parts_valuation_queue SET search_payload=%s::jsonb WHERE id=%s",
+                         (json.dumps({"state":"queued","name":"Synthetic OEM"}),key))
+            self.assertIsNone(queue.reserve_export_candidate(conn))
+        self.assertFalse(queue.apply_one({"id":key,"status":"needs_review","note":"Synthetic stale reserve"}))
+        self.assertEqual(self.job(key)["search"]["name"],"Synthetic OEM")
+        self.assertEqual(store.list_items(),[])
+
     def test_owner_hint_queues_only_private_search_without_recognition_account(self):
         key=str(uuid.uuid4())
         initial=queue.enqueue_details(key,[self.photo],"Testinis OEM 123")

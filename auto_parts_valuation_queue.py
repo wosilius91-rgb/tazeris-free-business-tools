@@ -782,9 +782,15 @@ def apply_one(result):
     key=request_id(result.get("id"))
     with store.connection() as conn:
         initialize(conn)
-        row=conn.execute("""SELECT photos,status,recognition_payload,edit_revision FROM auto_parts_valuation_queue
+        row=conn.execute("""SELECT photos,status,recognition_payload,edit_revision,
+            rejected_at,search_payload,draft_payload FROM auto_parts_valuation_queue
             WHERE id=%s FOR UPDATE""",(key,)).fetchone()
-        if not row or row[1]!="pending" or row[3]!=0 or (row[2] or {}).get("state")=="running": return False
+        # The temporary reserve path may only touch an untouched private upload.
+        # An active recognition lease or any owner/search/draft work wins.
+        if (not row or row[1]!="pending" or row[3]!=0 or
+                any(value is not None for value in row[4:7]) or
+                (row[2] or {}).get("state")=="running"):
+            return False
         photos=row[0]
         if conn.execute("SELECT 1 FROM auto_parts_inventory WHERE id=%s",(key,)).fetchone():
             conn.execute("UPDATE auto_parts_valuation_queue SET status='completed',updated_at=now() WHERE id=%s",(key,))
@@ -828,6 +834,16 @@ def apply_worker_results():
     export_pending_for_authorized_worker()
 
 
+def reserve_export_candidate(conn):
+    """Match the reserve result fence before exposing any encrypted preview."""
+    return conn.execute("""SELECT q.id,q.previews FROM auto_parts_valuation_queue q
+        LEFT JOIN auto_parts_inventory i ON i.id=q.id
+        WHERE q.status='pending' AND i.id IS NULL AND q.edit_revision=0
+          AND q.rejected_at IS NULL AND q.search_payload IS NULL AND q.draft_payload IS NULL
+          AND COALESCE(q.recognition_payload->>'state','')<>'running'
+        ORDER BY q.created_at ASC,q.id ASC LIMIT 1""").fetchone()
+
+
 def export_pending_for_authorized_worker():
     """Opt-in encrypted export through authorized private Render logs.
     Never log plaintext photos or credentials.
@@ -842,10 +858,7 @@ def export_pending_for_authorized_worker():
         tag = sha256(key).hexdigest()[:16]
         with store.connection() as conn:
             initialize(conn)
-            row = conn.execute("""SELECT q.id,q.previews FROM auto_parts_valuation_queue q
-                LEFT JOIN auto_parts_inventory i ON i.id=q.id
-                WHERE q.status='pending' AND i.id IS NULL
-                ORDER BY q.created_at ASC LIMIT 1""").fetchone()
+            row = reserve_export_candidate(conn)
         payload = {"id":str(row[0]),"previews":row[1]} if row else {"id":None,"previews":[]}
         encoded = json.dumps(payload,separators=(",",":")).encode("ascii")
         nonce = os.urandom(12)
