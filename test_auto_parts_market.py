@@ -91,6 +91,22 @@ class OriginalOfferTests(unittest.TestCase):
         unrelated = '<script type="application/ld+json">{"@type":"Organization","name":"Example"}</script>'
         self.assertIsNotNone(market.parse_product_page(URL1, meta + unrelated, IDENTITY, now=NOW))
 
+    def test_conflicting_html_attributes_are_not_verified_evidence(self):
+        meta = '<h1>President Teddy II CB radijo stotelė</h1><meta property="og:type" content="product"><meta property="product:price:amount" content="80"><meta property="product:price:currency" content="EUR"><meta property="product:availability" content="in stock">'
+        self.assertIsNotNone(market.parse_product_page(URL1, meta, IDENTITY, now=NOW))
+        for old, new in (
+                ('content="80"', 'content="15" content="80"'),
+                ('content="in stock"', 'content="sold out" content="in stock"'),
+                ('property="product:availability"', 'property="product:condition" property="product:availability"')):
+            with self.subTest(new=new):
+                self.assertIsNone(market.parse_product_page(URL1, meta.replace(old, new), IDENTITY, now=NOW))
+        for extra in (
+                '<script type="application/ld+json" type="text/plain">{"@type":"Product","offers":{"availability":"SoldOut"}}</script>',
+                '<link rel="canonical" href="' + URL2 + '" href="' + URL1 + '">'):
+            with self.subTest(extra=extra):
+                self.assertIsNone(self.parse(extra=extra))
+        self.assertIsNotNone(market.parse_product_page(URL1, meta.replace('content="80"', 'content="80" content="80"'), IDENTITY, now=NOW))
+
     def test_grouped_price_requires_valid_thousands_separator(self):
         for amount in ("8 0", "80 90", "1 00", "1  000", "1 000 00", "1, 50", "1 000.000,00"):
             with self.subTest(amount=amount):
