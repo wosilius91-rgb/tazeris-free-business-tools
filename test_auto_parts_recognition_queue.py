@@ -575,6 +575,29 @@ class RecognitionPostgres(unittest.TestCase):
                           reloaded["draft"]["purchased_on"]),("car",105045,"2026-12-03"))
         self.assertEqual(store.list_items(),[])
 
+    def test_repricing_keeps_actual_acquisition_after_reopening(self):
+        for synchronous in (False,True):
+            with self.subTest(synchronous=synchronous):
+                key=self.upload()
+                fields=dict(name="Testinis automobilis",description="Testinis juodraštis.",
+                            market=1500,quick=1200,edit_revision=0)
+                saved=queue.save_draft(key,dict(fields,kind="car",purchase_cost="1050.45",purchased_on="2026-12-03"))
+                if synchronous:
+                    queue.begin_search(key,fields["name"],fields["description"],saved["edit_revision"])
+                else:
+                    queue.enqueue_search(key,fields["name"],fields["description"],saved["edit_revision"])
+                job=self.job(key)
+                self.assertIsNone(job["draft"])
+                self.assertEqual((job["identity"]["kind"],job["identity"]["purchase_cost_cents"],job["identity"]["purchased_on"]),
+                                 ("car",105045,"2026-12-03"))
+                self.assertNotIn("market",job["identity"])
+                # An older client can save new prices without clearing the facts.
+                revised=queue.save_draft(key,dict(fields,market=1400,quick=1120,edit_revision=job["edit_revision"]))
+                self.assertEqual((revised["draft"]["kind"],revised["draft"]["purchase_cost_cents"],revised["draft"]["purchased_on"]),
+                                 ("car",105045,"2026-12-03"))
+                self.assertEqual(revised["draft"]["sources"],[])
+                self.assertEqual(store.list_items(),[])
+
     def test_owner_draft_cost_validation_and_explicit_clear(self):
         key=self.upload()
         fields=dict(name="Testinė dalis",description="Tik testinis juodraštis.",

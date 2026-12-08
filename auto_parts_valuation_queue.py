@@ -307,7 +307,7 @@ def finish_recognition(key, token, result=None, *, error=None, retryable=False):
     draft=recognition_draft(result) if error is None else None
     with store.connection() as conn:
         initialize(conn)
-        row=conn.execute("""SELECT status,rejected_at,recognition_payload,edit_revision,search_payload
+        row=conn.execute("""SELECT status,rejected_at,recognition_payload,edit_revision,search_payload,identity_payload
             FROM auto_parts_valuation_queue WHERE id=%s FOR UPDATE""",(key,)).fetchone()
         if not row: return False
         state=row[2] or {}
@@ -342,12 +342,13 @@ def finish_recognition(key, token, result=None, *, error=None, retryable=False):
                      message,key))
             return True
         prior=saved.pop("prior_draft",None)
-        if isinstance(prior,dict):
-            # The vision provider never determines a real acquisition cost.
-            # Keep the existing owner-entered factual purchase transaction.
-            for field in ("purchase_cost_cents","purchased_on"):
-                if field in prior:
-                    draft[field]=prior[field]
+        # The vision provider never determines a real acquisition cost.
+        # The most recent saved owner facts may be in the private identity
+        # after a manual search invalidated the previous price.
+        acquisition=_saved_acquisition(prior,row[5])
+        for field in ("purchase_cost_cents","purchased_on"):
+            if field in acquisition:
+                draft[field]=acquisition[field]
         saved.update(state="ready",pricing_state=draft["pricing_state"],finished_at=now)
         saved.pop("error",None)
         conn.execute("""UPDATE auto_parts_valuation_queue SET status='needs_review',note=NULL,
@@ -490,6 +491,15 @@ def check_edit_revision(expected, actual):
         if expected != actual:
             raise store.InventoryConflict("Juodraštis pakeistas kitame lange. Atverkite naujausią juodraštį iš sąrašo.")
 
+def _saved_acquisition(draft, identity, recognition=None):
+    """Keep factual owner inputs when a quote is invalidated, not the quote."""
+    prior=(recognition or {}).get("prior_draft")
+    for value in (draft, prior, identity):
+        if isinstance(value,dict) and "kind" in value:
+            return {field:value[field] for field in ("kind","purchase_cost_cents","purchased_on") if field in value}
+    return {}
+
+
 def save_draft(key, data):
     """Save the owner's editable proposal; this never approves inventory."""
     key=request_id(key)
@@ -524,7 +534,7 @@ def save_draft(key, data):
             for s in data["sources"]]
     with store.connection() as conn:
         initialize(conn)
-        row=conn.execute("""SELECT status,rejected_at,edit_revision,draft_payload FROM auto_parts_valuation_queue
+        row=conn.execute("""SELECT status,rejected_at,edit_revision,draft_payload,identity_payload,recognition_payload FROM auto_parts_valuation_queue
             WHERE id=%s FOR UPDATE""",(key,)).fetchone()
         if not row: return None
         check_edit_revision(data["edit_revision"],row[2])
@@ -532,16 +542,15 @@ def save_draft(key, data):
                 "SELECT 1 FROM auto_parts_inventory WHERE id=%s",(key,)).fetchone():
             raise store.InventoryConflict("Draft is no longer editable")
         previous=row[3] or {}
+        saved_acquisition=_saved_acquisition(row[3],row[4],row[5])
         if cost_keys.intersection(data):
             from auto_parts_finance import cost_fields
-            acquisition=cost_fields(dict({"kind":previous.get("kind","part")},
+            acquisition=cost_fields(dict({"kind":saved_acquisition.get("kind","part")},
                 **{field:data[field] for field in cost_keys if field in data}))
         else:
             # Older clients omit acquisition fields entirely. A current client
             # sends kind even when the owner deliberately clears the cost.
-            acquisition={"kind":previous.get("kind","part")}
-            acquisition.update({field:previous[field] for field in ("purchase_cost_cents","purchased_on")
-                                if field in previous})
+            acquisition={"kind":"part",**saved_acquisition}
         same_identity=previous.get("name")==name.strip()
         # A manual override must not inherit evidence for a different quote,
         # regardless of whether the old quote came from the owner or recognition.
@@ -582,14 +591,17 @@ def edit_identity(key, name, description, review=_UNCHANGED, expected_revision=N
                       review_id=str(uuid.uuid4()))
     with store.connection() as conn:
         initialize(conn)
-        row=conn.execute("""SELECT status,rejected_at,edit_revision FROM auto_parts_valuation_queue
+        row=conn.execute("""SELECT status,rejected_at,edit_revision,draft_payload,identity_payload,recognition_payload FROM auto_parts_valuation_queue
             WHERE id=%s FOR UPDATE""",(key,)).fetchone()
         if not row: return False
         check_edit_revision(expected_revision,row[2])
         if row[0]=="completed" or row[1] is not None or conn.execute(
             "SELECT 1 FROM auto_parts_inventory WHERE id=%s",(key,)).fetchone():
             raise store.InventoryConflict("Draft is no longer editable")
+        acquisition=_saved_acquisition(row[3],row[4],row[5])
+        identity.update(acquisition)
         if reviewed is not None:
+            reviewed.update(acquisition)
             # Explicitly save reviewed evidence, not inventory. Cancel an obsolete
             # search lease so its eventual result cannot replace this saved review.
             conn.execute("""UPDATE auto_parts_valuation_queue SET status='needs_review',
@@ -621,13 +633,16 @@ def begin_search(key, name, description, expected_revision=None):
     token=str(uuid.uuid4())
     with store.connection() as conn:
         initialize(conn)
-        row=conn.execute("""SELECT status,rejected_at,search_payload,edit_revision FROM auto_parts_valuation_queue
+        row=conn.execute("""SELECT status,rejected_at,search_payload,edit_revision,draft_payload,identity_payload,recognition_payload FROM auto_parts_valuation_queue
             WHERE id=%s FOR UPDATE""",(key,)).fetchone()
         if not row: return None
         check_edit_revision(expected_revision,row[3])
         if row[0]=="completed" or row[1] is not None or conn.execute(
             "SELECT 1 FROM auto_parts_inventory WHERE id=%s",(key,)).fetchone():
             raise store.InventoryConflict("Draft is no longer editable")
+        # Repricing invalidates the sale quote, not the already recorded actual
+        # acquisition. The private identity remains visible on reopening.
+        identity.update(_saved_acquisition(row[4],row[5],row[6]))
         prior=row[2] or {}
         if prior.get("state")=="evaluating" and prior.get("name")==identity["name"] and now-prior.get("started_at",0)<120:
             raise store.InventoryConflict("Search already running")
@@ -653,13 +668,16 @@ def enqueue_search(key, name, description, expected_revision=None, with_revision
     now=datetime.now(timezone.utc).timestamp()
     with store.connection() as conn:
         initialize(conn)
-        row=conn.execute("""SELECT status,rejected_at,search_payload,edit_revision FROM auto_parts_valuation_queue
+        row=conn.execute("""SELECT status,rejected_at,search_payload,edit_revision,draft_payload,identity_payload,recognition_payload FROM auto_parts_valuation_queue
             WHERE id=%s FOR UPDATE""",(key,)).fetchone()
         if not row: return None
         check_edit_revision(expected_revision,row[3])
         if row[0]=="completed" or row[1] is not None or conn.execute(
             "SELECT 1 FROM auto_parts_inventory WHERE id=%s",(key,)).fetchone():
             raise store.InventoryConflict("Draft is no longer editable")
+        # Repricing invalidates the sale quote, not the already recorded actual
+        # acquisition. The private identity remains visible on reopening.
+        identity.update(_saved_acquisition(row[4],row[5],row[6]))
         prior=row[2] or {}
         if prior.get("name")==identity["name"]:
             if prior.get("search_id") and prior.get("state") in ("queued","evaluating"):
