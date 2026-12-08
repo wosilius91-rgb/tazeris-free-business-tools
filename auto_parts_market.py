@@ -134,7 +134,11 @@ def _fetch_page(url, deadline, *, mime_types=("text/html", "application/xhtml+xm
     # A Lithuanian offer lookup must stay in the declared market scope.
     # Do not contact a foreign redirect target merely to reject its price later.
     local_only = lithuanian_offer_url(current)
+    visited = set()
     for _ in range(3):
+        if current in visited:
+            return None
+        visited.add(current)
         if time.monotonic() >= deadline:
             return None
         # Each redirect is a new external request, not part of the already
@@ -166,7 +170,14 @@ def _fetch_page(url, deadline, *, mime_types=("text/html", "application/xhtml+xm
             if response.status in (301, 302, 303, 307, 308):
                 if not redirects:
                     return None
-                current = _url(urljoin(current, response.getheader("Location", "")))
+                location = response.getheader("Location", "")
+                # Missing or ambiguous Location is not an instruction to fetch
+                # again. http.client joins repeated headers with commas; reject
+                # those conservatively, as well as malformed raw URI references.
+                if (not isinstance(location, str) or not 1 <= len(location) <= 2048
+                        or re.search(r"[\s\\,\x00-\x1f\x7f]", location)):
+                    return None
+                current = _url(urljoin(current, location))
                 if local_only and not lithuanian_offer_url(current):
                     return None
                 continue

@@ -819,6 +819,49 @@ class SafeFetchTests(unittest.TestCase):
                 response.close.assert_called_once()
                 connection.return_value.close.assert_called_once()
 
+    def test_missing_ambiguous_or_self_redirect_does_not_repeat_request(self):
+        from io import BytesIO
+        from http.client import HTTPResponse
+
+        class Wire:
+            def __init__(self, data):
+                self.data = data
+            def makefile(self, *args, **kwargs):
+                return BytesIO(self.data)
+
+        for headers in (b"", b"Location: \r\n",
+                        b"Location: #fragment\r\n",
+                        b"Location: " + URL2.encode("ascii") + b"\r\n",
+                        b"Location: /first\r\nLocation: /second\r\n",
+                        b"Location: /bad path\r\n"):
+            with self.subTest(headers=headers), \
+                 patch.object(market, "_public_address", return_value="1.1.1.1") as dns, \
+                 patch.object(market, "_PinnedHTTPS") as connection:
+                response = HTTPResponse(Wire(b"HTTP/1.1 302 Found\r\nContent-Length: 0\r\n" + headers + b"\r\n"))
+                response.begin()
+                connection.return_value.getresponse.return_value = response
+                self.assertIsNone(market._fetch_page(URL2, time.monotonic() + 1))
+                dns.assert_called_once()
+                connection.return_value.request.assert_called_once()
+                connection.return_value.close.assert_called_once()
+                self.assertTrue(response.closed)
+
+    def test_redirect_cycle_is_stopped_before_repeating_dns_or_request(self):
+        other = "https://another-store.lt/product"
+        with patch.object(market, "_public_address", return_value="1.1.1.1") as dns, \
+             patch.object(market, "_PinnedHTTPS") as connection:
+            from unittest.mock import Mock
+            responses = [Mock(status=302), Mock(status=302)]
+            responses[0].getheader.return_value = other
+            responses[1].getheader.return_value = URL2
+            connection.return_value.getresponse.side_effect = responses
+            self.assertIsNone(market._fetch_page(URL2, time.monotonic() + 1))
+            self.assertEqual(dns.call_count, 2)
+            self.assertEqual(connection.return_value.request.call_count, 2)
+            self.assertEqual(connection.return_value.close.call_count, 2)
+            for response in responses:
+                response.close.assert_called_once()
+
     def test_revocation_after_dns_prevents_http_request(self):
         allowed = [True]
         def permission():
