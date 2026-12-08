@@ -215,6 +215,12 @@ class EndToEnd(unittest.TestCase):
                 approval=dict(draft["draft"],request_id=key,photo=photo,photos=[photo])
                 approval["sources"]=[dict(x,admin_confirmed=True) for x in approval["sources"]]
                 post("/api/items",approval,401,False)
+                # Omitting or inventing a draft ID must not evade the pending
+                # recognition and explicit review fences on the old endpoint.
+                detached={k:v for k,v in approval.items() if k not in ("request_id","search_id","edit_revision")}
+                post("/api/items",detached,400)
+                post("/api/items",dict(detached,request_id="00000000-0000-4000-8000-000000000099"),409)
+                self.assertFalse(any(i["photo"]==approval["photo"] for i in get("/api/items",200,True)["items"]))
                 # A reserve result is a new revision, even for an older browser.
                 post("/api/items",approval,409)
                 approval["search_id"]=draft["draft"]["review_id"]

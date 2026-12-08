@@ -382,8 +382,10 @@ def handle(h):
                 from auto_parts_finance import cost_fields
                 payload.update(cost_fields(data))
                 request_id=data.get("request_id")
-                if request_id is not None and (not isinstance(request_id,str) or not re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",request_id)):
-                    raise ValueError("Invalid submission identifier")
+                # Even the older stock endpoint must approve a known private
+                # valuation, not upload directly into inventory without review.
+                if not isinstance(request_id,str) or not re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",request_id):
+                    raise ValueError("Pirmiausia atverkite vertinimo juodraštį.")
                 search_id=data.get("search_id")
                 if search_id is not None and (request_id is None or not isinstance(search_id,str) or not re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",search_id)):
                     raise ValueError("Invalid search identifier")

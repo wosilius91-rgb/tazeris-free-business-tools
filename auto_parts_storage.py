@@ -212,7 +212,13 @@ def insert_item(payload, request_id=None, search_id=None, edit_revision=None):
                 current_search = (queued[3] or {}).get("search_id") or (queued[4] or {}).get("review_id")
                 if current_search != search_id:
                     raise InventoryConflict("Vertinimas pasikeitė. Atverkite naujausią juodraštį ir patikrinkite kainas.")
-            if queued is None and (search_id is not None or edit_revision is not None):
+            if queued is None:
+                # A caller cannot escape the private review fence by inventing
+                # a fresh request ID. Preserve exact legacy inventory retries,
+                # but never create new stock from an unknown valuation ID.
+                existing = conn.execute("SELECT payload FROM auto_parts_inventory WHERE id=%s", (key,)).fetchone()
+                if existing is not None and existing[0] == payload and search_id is None and edit_revision is None:
+                    return key
                 raise InventoryConflict("Nerastas vertinimo juodraštis")
         lock_image_references(conn, payload.get("photos", [payload.get("photo")]))
         inserted = conn.execute(
