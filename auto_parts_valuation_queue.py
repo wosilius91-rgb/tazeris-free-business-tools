@@ -181,7 +181,7 @@ def recognition_claim_current(claim):
 
 def recognition_draft(result):
     """Keep identification even when actual comparable prices could not be found."""
-    from auto_parts_market import _url, validated_local_offer_evidence
+    from auto_parts_market import _url, lithuanian_offer_url, validated_local_offer_evidence
     from datetime import datetime, timezone
     if not isinstance(result,dict): raise ValueError("Invalid recognition result")
     name=result.get("name")
@@ -201,6 +201,10 @@ def recognition_draft(result):
         if not isinstance(url,str) or len(url)>2048 or any(ord(c)<32 for c in url): continue
         try:
             url=_url(url)
+            # Even unverified navigation leads must stay within the requested
+            # Lithuanian market; an upstream result cannot widen that scope.
+            if not lithuanian_offer_url(url):
+                continue
             key=comparable_listing_key(url)
             entry={"url":url,"title":str(source.get("title",""))[:300]}
             evidence=validated_local_offer_evidence(source)

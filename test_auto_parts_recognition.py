@@ -241,6 +241,19 @@ class RecognitionDraftEvidenceTests(unittest.TestCase):
         self.assertIsNone(draft["market"])
         self.assertIsNone(draft["quick"])
 
+    def test_foreign_urls_are_not_saved_as_local_market_leads(self):
+        local = self.offer("https://www.skelbiu.lt/skelbimai/radija-12345678.html")
+        foreign = self.offer("https://example.com/radio-87654321", 150)
+        for sources in ([foreign], [dict(foreign, verified=False)],
+                        [local, foreign], [foreign, local]):
+            with self.subTest(sources=sources):
+                draft = self.draft(sources, 125)
+                self.assertIsNone(draft["market"])
+                self.assertIsNone(draft["quick"])
+                self.assertTrue(all(source["url"].endswith("12345678.html")
+                                    for source in draft["sources"]))
+        self.assertEqual(self.draft([local], 100)["market"], 100)
+
     def test_verified_original_replaces_search_excerpt(self):
         url="https://www.skelbiu.lt/skelbimai/radija-12345678.html"
         draft=self.draft([dict(url=url, title="Search excerpt"), self.offer(url)], 100)
