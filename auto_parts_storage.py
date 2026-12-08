@@ -152,7 +152,8 @@ def approve_valuation(key, data):
         # Approval may contain edits made since the draft was saved. As in
         # save_draft, evidence belongs to the exact reviewed quote, not merely
         # the same upload. Never attach old comparable sources to changed data.
-        same_identity=all(fields[field]==draft.get(field) for field in ("name","description"))
+        same_identity=(all(fields[field]==draft.get(field) for field in ("name","description"))
+                       and fields["kind"]==draft.get("kind","part"))
         price_override=any(fields[field]!=draft.get(field) for field in ("market","quick"))
         same_quote=same_identity and not price_override
         payload=dict(fields,photo=photos[0],photos=photos,status="available",
