@@ -598,6 +598,28 @@ class RecognitionPostgres(unittest.TestCase):
                 self.assertEqual(revised["draft"]["sources"],[])
                 self.assertEqual(store.list_items(),[])
 
+    def test_recognition_retry_preserves_owner_category_and_cost_on_disagreement(self):
+        for repriced in (False,True):
+            with self.subTest(repriced=repriced):
+                key=self.upload()
+                fields=dict(name="Testinis automobilis",description="Testinis juodraštis.",
+                            market=1500,quick=1200,edit_revision=0)
+                saved=queue.save_draft(key,dict(fields,kind="car",purchase_cost="1050.45",purchased_on="2026-12-03"))
+                if repriced:
+                    queue.enqueue_search(key,fields["name"],fields["description"],saved["edit_revision"])
+                queue.enqueue_recognition(key,self.job(key)["edit_revision"])
+                claim=queue.claim_recognition(target_id=key)
+                self.assertIsNotNone(claim)
+                self.assertTrue(queue.finish_recognition(key,claim["token"],result(kind="part")))
+                draft=self.job(key)["draft"]
+                self.assertEqual((draft["kind"],draft["purchase_cost_cents"],draft["purchased_on"]),
+                                 ("car",105045,"2026-12-03"))
+                self.assertEqual(draft["pricing_state"],"needs_price")
+                self.assertIsNone(draft["market"])
+                self.assertIsNone(draft["quick"])
+                self.assertIn("kategorija",draft["notice"])
+                self.assertEqual(store.list_items(),[])
+
     def test_owner_draft_cost_validation_and_explicit_clear(self):
         key=self.upload()
         fields=dict(name="Testinė dalis",description="Tik testinis juodraštis.",

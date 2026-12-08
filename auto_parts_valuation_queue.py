@@ -349,6 +349,16 @@ def finish_recognition(key, token, result=None, *, error=None, retryable=False):
         for field in ("purchase_cost_cents","purchased_on"):
             if field in acquisition:
                 draft[field]=acquisition[field]
+        # A saved owner category is a factual input, not a model prediction.
+        # If recognition disagrees, retain the owner's category and require
+        # review rather than attaching a quote for a potentially different item.
+        owner_category=(isinstance(prior,dict) and prior.get("owner_prepared") is True
+                        or isinstance(row[5],dict) and row[5].get("kind") in ("car","part"))
+        if owner_category and acquisition.get("kind") in ("car","part"):
+            if draft["kind"]!=acquisition["kind"]:
+                draft.update(kind=acquisition["kind"],market=None,quick=None,
+                             pricing_state="needs_price",preliminary=False,
+                             notice="Atpažinta kategorija nesutampa su išsaugota. Patikrinkite prekę ir kainas.")
         saved.update(state="ready",pricing_state=draft["pricing_state"],finished_at=now)
         saved.pop("error",None)
         conn.execute("""UPDATE auto_parts_valuation_queue SET status='needs_review',note=NULL,
