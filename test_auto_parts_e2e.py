@@ -258,6 +258,24 @@ class EndToEnd(unittest.TestCase):
                 self.assertTrue(all(j["status"]=="cancelled" for j in jobs))
                 # Actual costs and manual ledger entries are private and auditable.
                 sold_item=next(i for i in get("/api/items",200,True)["items"] if i["id"]==key)
+                sale_path="/api/items/"+key+"/sale-correction"
+                history_path="/api/items/"+key+"/sale-history"
+                original_sold_at=sold_item["sold_at"]
+                correction={"revision":sold_item["revision"],"actual_price":"75.21"}
+                post(sale_path,correction,401,False)
+                post(sale_path,correction,403,True,False)
+                get(history_path,401)
+                post(sale_path,dict(correction,actual_price="-1"),400)
+                post(sale_path,dict(correction,revision=True),400)
+                corrected=post(sale_path,correction,200)[0]
+                post(sale_path,correction,409)
+                self.assertEqual(post(sale_path,dict(correction,revision=corrected["revision"]),200)[0],corrected)
+                history=get(history_path,200,True)
+                self.assertEqual([(x["event"],x["previous_price_cents"],x["actual_price_cents"]) for x in history["entries"]],
+                                 [("correction",7321,7521),("sale",None,7321)])
+                sold_item=next(i for i in get("/api/items",200,True)["items"] if i["id"]==key)
+                self.assertEqual((sold_item["status"],sold_item["sold_at"],sold_item["quick"]),("sold",original_sold_at,75))
+                self.assertEqual(get("/api/items/"+key+"/publications",200,True)["jobs"],jobs)
                 from datetime import datetime
                 from zoneinfo import ZoneInfo
                 today=datetime.now(ZoneInfo("Europe/Vilnius")).date().isoformat()
@@ -275,9 +293,9 @@ class EndToEnd(unittest.TestCase):
                 entries=[x for x in report["entries"] if x.get("item_id")==key]
                 self.assertEqual(len(entries),3)
                 self.assertEqual(sum(x["amount_cents"] for x in entries if x["category"]!="sale"),4600)
-                self.assertEqual(sum(x["amount_cents"] for x in entries if x["category"]=="sale"),7321)
+                self.assertEqual(sum(x["amount_cents"] for x in entries if x["category"]=="sale"),7521)
                 self.assertEqual(len([x for x in entries if x["automatic"]]),2)
-                self.assertGreaterEqual(report["sold_known_margin_cents"],2721)
+                self.assertGreaterEqual(report["sold_known_margin_cents"],2921)
                 self.assertEqual(get("/api/items",200),{"items":[]})
                 public=next(i for i in get("/api/preview/items",200,True)["items"] if i["id"]==key)
                 self.assertNotIn("purchase_cost_cents",public)
@@ -303,6 +321,7 @@ class EndToEnd(unittest.TestCase):
                 car=next(i for i in get("/api/items",200,True)["items"] if i["id"]==manual_key)
                 self.assertEqual(car["kind"],"car")
                 self.assertEqual(car["purchase_cost_cents"],4250)
+                post("/api/items/"+manual_key+"/sale-correction",{"revision":car["revision"],"actual_price":10},409)
                 public_car=next(i for i in get("/api/preview/items",200,True)["items"] if i["id"]==manual_key)
                 self.assertEqual(public_car["kind"],"car")
                 self.assertNotIn("purchase_cost_cents",public_car)
@@ -324,6 +343,9 @@ class EndToEnd(unittest.TestCase):
                 with ZipFile(BytesIO(backup)) as z:
                     self.assertIsNone(z.testzip())
                     self.assertIn("auto_parts_valuation_queue.jsonl",z.namelist())
+                    self.assertIn("auto_parts_sale_audit.jsonl",z.namelist())
+                    sale_rows=[json.loads(line) for line in z.read("auto_parts_sale_audit.jsonl").splitlines()]
+                    self.assertEqual(len([row for row in sale_rows if row["item_id"]==key]),2)
                     manifest=json.loads(z.read("manifest.json"))
                     for table in ("auto_parts_radar_config","auto_parts_radar_groups","auto_parts_radar_items"):
                         self.assertIn(table+".jsonl",z.namelist())

@@ -557,6 +557,8 @@ def deployment_smoke_check(port):
   ('anonymous_reports','/api/report?period=7d','GET',origin,401,lambda v:True),
   ('anonymous_finance','/api/finance','GET',origin,401,lambda v:True),
   ('anonymous_finance_write','/api/finance','POST',origin,401,lambda v:True),
+  ('anonymous_sale_correction','/api/items/00000000-0000-4000-8000-000000000000/sale-correction','POST',origin,401,lambda v:True),
+  ('anonymous_sale_history','/api/items/00000000-0000-4000-8000-000000000000/sale-history','GET',origin,401,lambda v:True),
   ('anonymous_backup','/api/backup','GET',origin,401,lambda v:True),
   ('anonymous_drafts','/api/valuation-requests','GET',origin,401,lambda v:True),
   ('anonymous_preview','/perziura','GET',origin,200 if public else 401,lambda v:True),

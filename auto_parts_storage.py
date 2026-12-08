@@ -248,9 +248,31 @@ def update_item(key, payload, revision):
         # Record closure intents atomically with sale; no external closure is claimed.
         if payload.get("status") == "sold":
             import auto_parts_publication
+            from auto_parts_finance import sale_audit
+            if payload.get("actual_price_cents") is not None and payload.get("sold_at"):
+                sale_audit(conn,key,row[0],payload)
             auto_parts_publication.cancel_unsent_intents(conn, key)
             auto_parts_publication.record_sale_closures(conn, key)
     return row[0]
+
+def correct_sale(key, actual_price_cents, revision):
+    """Correct a factual amount without reopening a sold item or its listings."""
+    from auto_parts_finance import sale_audit
+    if type(revision) is not int or revision<1 or type(actual_price_cents) is not int or not 0<=actual_price_cents<=100000000:
+        raise ValueError("Invalid sale correction")
+    with connection() as conn:
+        row=conn.execute("SELECT payload,revision FROM auto_parts_inventory WHERE id=%s FOR UPDATE",(key,)).fetchone()
+        if not row or row[1]!=revision or row[0].get("status")!="sold" or not row[0].get("sold_at"):
+            raise InventoryConflict("Sale changed or item not sold")
+        payload=row[0]
+        previous=payload.get("actual_price_cents")
+        if previous==actual_price_cents:
+            return revision
+        payload["actual_price_cents"]=actual_price_cents
+        updated=conn.execute("""UPDATE auto_parts_inventory SET payload=%s::jsonb,revision=revision+1
+            WHERE id=%s AND revision=%s RETURNING revision""",(json.dumps(payload,ensure_ascii=False),key,revision)).fetchone()
+        sale_audit(conn,key,updated[0],payload,previous,correction=True)
+        return updated[0]
 
 def update_cost(key, fields, revision):
     from auto_parts_finance import cost_audit

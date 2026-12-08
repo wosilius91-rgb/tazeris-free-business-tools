@@ -167,6 +167,12 @@ def handle(h):
                         exists=conn.execute("SELECT 1 FROM auto_parts_inventory WHERE id=%s",(key,)).fetchone()
                         if not exists: reply(h,404,{"error":"Not found"})
                         else: reply(h,200,publication.listing_status(conn,key))
+            elif re.fullmatch(r"/api/items/[0-9a-f-]{36}/sale-history",path):
+                if not admin(h): reply(h,401,{"error":"Unauthorized"})
+                else:
+                    from auto_parts_finance import sale_history
+                    result=sale_history(path.split("/")[3])
+                    reply(h,200 if result is not None else 404,result if result is not None else {"error":"Not found"})
             elif path=="/api/valuation-requests":
                 if not admin(h): reply(h,401,{"error":"Unauthorized"})
                 else:
@@ -269,6 +275,14 @@ def handle(h):
             elif path=="/api/finance":
                 import auto_parts_finance as finance
                 reply(h,200,finance.save(body(h)))
+            elif re.fullmatch(r"/api/items/[0-9a-f-]{36}/sale-correction",path):
+                from auto_parts_domain import money
+                from auto_parts_finance import uuid
+                data=body(h,2048)
+                if not isinstance(data,dict) or set(data)!={"actual_price","revision"}:
+                    raise ValueError("Invalid sale correction")
+                revision=store.correct_sale(uuid(path.split("/")[3]),money(data["actual_price"]),data["revision"])
+                reply(h,200,{"revision":revision})
             elif re.fullmatch(r"/api/items/[0-9a-f-]{36}/cost",path):
                 import auto_parts_finance as finance
                 data=body(h)

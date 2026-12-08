@@ -23,6 +23,13 @@ def initialize(conn):
        id bigserial PRIMARY KEY, item_id uuid NOT NULL, revision bigint NOT NULL,
        payload jsonb NOT NULL, changed_at timestamptz NOT NULL DEFAULT now(),
        UNIQUE(item_id,revision))""")
+    # Separate immutable audit for sale facts (not advertising prices).
+    if not conn.execute("SELECT to_regclass('auto_parts_sale_audit')").fetchone()[0]:
+        conn.execute("SELECT pg_advisory_xact_lock(754320109204)")
+        conn.execute("""CREATE TABLE IF NOT EXISTS auto_parts_sale_audit (
+            item_id uuid NOT NULL, revision bigint NOT NULL,
+            payload jsonb NOT NULL, changed_at timestamptz NOT NULL DEFAULT now(),
+            PRIMARY KEY(item_id,revision))""")
 
 def day(value):
     if not isinstance(value,str): raise ValueError("Invalid date")
@@ -82,6 +89,25 @@ def cost_audit(conn,key,revision,payload):
     initialize(conn)
     fields={k:payload[k] for k in ("kind","purchase_cost_cents","purchased_on") if k in payload}
     conn.execute("INSERT INTO auto_parts_cost_audit(item_id,revision,payload) VALUES(%s,%s,%s::jsonb)",(key,revision,json.dumps(fields)))
+
+def sale_audit(conn,key,revision,payload,previous_price=None,*,correction=False):
+    initialize(conn)
+    facts=dict(event="correction" if correction else "sale",
+               sold_at=payload["sold_at"],actual_price_cents=payload["actual_price_cents"],
+               previous_price_cents=previous_price)
+    conn.execute("""INSERT INTO auto_parts_sale_audit(item_id,revision,payload)
+        VALUES(%s,%s,%s::jsonb)""",(key,revision,json.dumps(facts)))
+
+def sale_history(key):
+    key=uuid(key)
+    with store.connection() as conn:
+        initialize(conn)
+        item=conn.execute("SELECT payload FROM auto_parts_inventory WHERE id=%s",(key,)).fetchone()
+        if not item or item[0].get("status")!="sold": return None
+        rows=conn.execute("""SELECT revision,payload,changed_at FROM auto_parts_sale_audit
+            WHERE item_id=%s ORDER BY revision DESC LIMIT 100""",(key,)).fetchall()
+        return dict(entries=[dict(p,revision=r,changed_at=t.isoformat()) for r,p,t in rows],
+                    actual_price_cents=item[0].get("actual_price_cents"),sold_at=item[0].get("sold_at"))
 
 def inventory_entries(items):
     for x in items:
