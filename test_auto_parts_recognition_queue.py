@@ -607,18 +607,26 @@ class RecognitionPostgres(unittest.TestCase):
                 saved=queue.save_draft(key,dict(fields,kind="car",purchase_cost="1050.45",purchased_on="2026-12-03"))
                 if repriced:
                     queue.enqueue_search(key,fields["name"],fields["description"],saved["edit_revision"])
-                queue.enqueue_recognition(key,self.job(key)["edit_revision"])
-                claim=queue.claim_recognition(target_id=key)
-                self.assertIsNotNone(claim)
-                self.assertTrue(queue.finish_recognition(key,claim["token"],result(kind="part")))
-                draft=self.job(key)["draft"]
-                self.assertEqual((draft["kind"],draft["purchase_cost_cents"],draft["purchased_on"]),
-                                 ("car",105045,"2026-12-03"))
-                self.assertEqual(draft["pricing_state"],"needs_price")
-                self.assertIsNone(draft["market"])
-                self.assertIsNone(draft["quick"])
-                self.assertIn("kategorija",draft["notice"])
-                self.assertEqual(store.list_items(),[])
+                # Repeated recognition must not turn a previously preserved
+                # owner category into an untrusted provider prediction.
+                for attempt in range(3):
+                    with self.subTest(attempt=attempt):
+                        queue.enqueue_recognition(key,self.job(key)["edit_revision"])
+                        claim=queue.claim_recognition(target_id=key)
+                        self.assertIsNotNone(claim)
+                        self.assertTrue(queue.finish_recognition(key,claim["token"],result(kind="part")))
+                        draft=self.job(key)["draft"]
+                        self.assertEqual((draft["kind"],draft["purchase_cost_cents"],draft["purchased_on"]),
+                                         ("car",105045,"2026-12-03"))
+                        self.assertTrue(draft["owner_category_preserved"])
+                        self.assertNotIn("owner_prepared",draft)
+                        self.assertEqual(draft["pricing_state"],"needs_price")
+                        self.assertIsNone(draft["market"])
+                        self.assertIsNone(draft["quick"])
+                        self.assertEqual(draft["sources"],[])
+                        self.assertEqual(draft["comparable_count"],0)
+                        self.assertIn("kategorija",draft["notice"])
+                        self.assertEqual(store.list_items(),[])
 
     def test_owner_draft_cost_validation_and_explicit_clear(self):
         key=self.upload()
