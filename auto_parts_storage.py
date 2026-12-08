@@ -191,7 +191,8 @@ def insert_item(payload, request_id=None, search_id=None, edit_revision=None):
                 raise InventoryConflict("Rejected valuation request")
             if queued is not None and queued[0] != payload.get("photos"):
                 raise InventoryConflict("Different photos for same valuation request")
-            if queued is not None and queued[2]!="completed" and (queued[6] or {}).get("state")=="running":
+            if (queued is not None and queued[2]!="completed"
+                    and (queued[6] or {}).get("state") in ("pending", "running")):
                 raise InventoryConflict("Nuotraukos vertinimas dar vyksta.")
             # A different phone or tab may still show the previous quote.
             # Do not approve it while a new private search is outstanding.
