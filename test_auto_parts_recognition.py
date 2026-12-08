@@ -1117,7 +1117,11 @@ class ProviderPostgresTests(unittest.TestCase):
         claim = queue.claim_recognition(key)
         lock = threading.Lock()
         cancelled = []
-        def lookup(query, deadline):
+        def lookup(query, deadline, *, permission=None):
+            # Mirror the provider's guarded dispatch signature. Cancellation must
+            # occur inside the simulated lookup, not be masked by a TypeError.
+            self.assertIsNotNone(permission)
+            permission()
             with lock:
                 if not cancelled:
                     queue.reject(key, expected_revision=claim["edit_revision"])
