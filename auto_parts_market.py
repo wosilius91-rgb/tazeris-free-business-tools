@@ -128,14 +128,22 @@ def _public_address(host):
     return sorted(addresses, key=lambda a: (":" in a, a))[0]
 
 
-def _fetch_page(url, deadline, *, mime_types=("text/html", "application/xhtml+xml"), max_bytes=MAX_PAGE_BYTES, redirects=True):
+def _fetch_page(url, deadline, *, mime_types=("text/html", "application/xhtml+xml"), max_bytes=MAX_PAGE_BYTES, redirects=True, permission=None):
     """Fetch one small public HTML page, validating every redirect and DNS answer."""
     current = _url(url)
     for _ in range(3):
         if time.monotonic() >= deadline:
             return None
+        # Each redirect is a new external request, not part of the already
+        # dispatched request. Fence it before DNS and again after DNS.
+        if permission is not None:
+            permission()
+        if time.monotonic() >= deadline:
+            return None
         p = urlsplit(current)
         address = _public_address(p.hostname)
+        if permission is not None:
+            permission()
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             return None
@@ -1016,6 +1024,8 @@ def estimate(identity, *, permission=None):
             permission()
             if time.monotonic() >= min(stage_deadline, args[1]):
                 return None
+            if fn is _fetch_page:
+                return fn(*args, permission=permission)
             return fn(*args)
         results = _run([(guarded, (fn, args)) for fn, args in tasks], stage_deadline)
         permission()

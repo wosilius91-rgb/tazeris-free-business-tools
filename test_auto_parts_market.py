@@ -802,6 +802,42 @@ class SafeFetchTests(unittest.TestCase):
             self.assertEqual(connection.call_count, 1)
             connection.return_value.close.assert_called_once()
 
+    def test_revocation_after_dns_prevents_http_request(self):
+        allowed = [True]
+        def permission():
+            if not allowed[0]:
+                raise RuntimeError("cancelled")
+        def resolve(host):
+            allowed[0] = False
+            return "1.1.1.1"
+        with patch.object(market, "_public_address", side_effect=resolve), \
+             patch.object(market, "_PinnedHTTPS") as connection:
+            with self.assertRaises(RuntimeError):
+                market._fetch_page(URL2, time.monotonic() + 1, permission=permission)
+            connection.assert_not_called()
+
+    def test_revocation_after_redirect_prevents_followup_dns_and_request(self):
+        allowed = [True]
+        def permission():
+            if not allowed[0]:
+                raise RuntimeError("cancelled")
+        class Redirect:
+            status = 302
+            def getheader(self, name, default=None):
+                if name == "Location":
+                    allowed[0] = False
+                    return "https://another-store.lt/product"
+                return default
+        with patch.object(market, "_public_address", return_value="1.1.1.1") as dns, \
+             patch.object(market, "_PinnedHTTPS") as connection:
+            connection.return_value.getresponse.return_value = Redirect()
+            with self.assertRaises(RuntimeError):
+                market._fetch_page(URL2, time.monotonic() + 1, permission=permission)
+            dns.assert_called_once()
+            connection.assert_called_once()
+            connection.return_value.request.assert_called_once()
+            connection.return_value.close.assert_called_once()
+
     def test_global_host_that_resolves_to_private_address_is_rejected(self):
         private = (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("169.254.169.254", 443))
         with patch.object(socket, "getaddrinfo", return_value=[private]), patch.object(market, "_PinnedHTTPS") as connection:

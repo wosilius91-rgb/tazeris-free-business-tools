@@ -820,7 +820,9 @@ class ProviderPostgresTests(unittest.TestCase):
         urls = ["https://www.skelbiu.lt/skelbimai/president-teddy-ii-12345678.html",
                 "https://www.varle.lt/radijo-rysio-iranga/president-teddy-ii--87654321.html"]
 
-        def fetch(url, deadline):
+        def fetch(url, deadline, *, permission=None):
+            self.assertIsNotNone(permission)
+            permission()
             offer = {"@type": "Product", "name": IDENTITY["name"], "offers": {
                 "@type": "Offer", "price": 130 if url == urls[0] else 150,
                 "priceCurrency": "EUR", "availability": "https://schema.org/InStock",
