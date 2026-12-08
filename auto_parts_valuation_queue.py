@@ -570,6 +570,7 @@ def save_draft(key, data):
         # A manual override must not inherit evidence for a different quote,
         # regardless of whether the old quote came from the owner or recognition.
         same_quote=(same_identity and previous.get("description")==description.strip()
+                    and previous.get("kind", "part")==acquisition["kind"]
                     and all(previous.get(field)==amounts[field] for field in amounts))
         sources=previous.get("sources",[]) if same_quote else []
         if reviewed_sources is not None:
