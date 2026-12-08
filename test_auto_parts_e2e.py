@@ -316,6 +316,19 @@ class EndToEnd(unittest.TestCase):
                                {"url":"https://example.lt/test/4","price":120,"admin_confirmed":True}]}
                 post("/api/items",manual,409)
                 manual.update(photo=photo,photos=[photo],kind="car",purchase_cost="42.50",purchased_on="2026-12-03")
+                # A legacy client cannot approve an upload while recognition is
+                # pending. Explicitly save the owner's reviewed manual quote
+                # first, then use its current revision for inventory approval.
+                post("/api/items",manual,409)
+                pending_manual=next(j for j in get("/api/valuation-requests",200,True)["requests"] if j["id"]==manual_key)
+                self.assertFalse(any(i["id"]==manual_key for i in get("/api/items",200,True)["items"]))
+                manual_review=post("/api/valuation-requests/"+manual_key+"/identity",{
+                    "name":manual["name"],"description":manual["description"],
+                    "edit_revision":pending_manual["edit_revision"],
+                    "review":{"market":manual["market"],"quick":manual["quick"],"sources":manual["sources"]}},200)[0]
+                manual.update(search_id=manual_review["review_id"],edit_revision=manual_review["edit_revision"])
+                post("/api/items",dict(manual,photo=other,photos=[other]),409)
+                self.assertFalse(any(i["id"]==manual_key for i in get("/api/items",200,True)["items"]))
                 post("/api/items",manual,201)
                 post("/api/items",manual,201)
                 car=next(i for i in get("/api/items",200,True)["items"] if i["id"]==manual_key)
