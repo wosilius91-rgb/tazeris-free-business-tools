@@ -793,6 +793,8 @@ class SafeFetchTests(unittest.TestCase):
     def test_redirect_to_untrusted_host_is_not_followed(self):
         class Redirect:
             status = 302
+            def close(self):
+                pass
             def getheader(self, name, default=None):
                 return "https://127.0.0.1/private" if name == "Location" else default
         with patch.object(market, "_public_address", return_value="1.1.1.1"), patch.object(market, "_PinnedHTTPS") as connection:
@@ -814,6 +816,7 @@ class SafeFetchTests(unittest.TestCase):
                 dns.assert_called_once()
                 connection.assert_called_once()
                 connection.return_value.request.assert_called_once()
+                response.close.assert_called_once()
                 connection.return_value.close.assert_called_once()
 
     def test_revocation_after_dns_prevents_http_request(self):
@@ -837,6 +840,8 @@ class SafeFetchTests(unittest.TestCase):
                 raise RuntimeError("cancelled")
         class Redirect:
             status = 302
+            def close(self):
+                pass
             def getheader(self, name, default=None):
                 if name == "Location":
                     allowed[0] = False
@@ -904,7 +909,17 @@ class SafeFetchTests(unittest.TestCase):
                     else:
                         self.assertIsNone(fetched)
                     connection.return_value.close.assert_called_once()
-                response.close()
+                    self.assertTrue(response.closed)
+                    self.assertTrue(response.isclosed())
+
+    def test_connection_is_closed_even_if_response_cleanup_fails(self):
+        with patch.object(market, "_public_address", return_value="1.1.1.1"), patch.object(market, "_PinnedHTTPS") as connection:
+            response = connection.return_value.getresponse.return_value
+            response.status = 403
+            response.close.side_effect = OSError("cleanup failure")
+            with self.assertRaises(OSError):
+                market._fetch_page(URL2, time.monotonic() + 1)
+            connection.return_value.close.assert_called_once()
 
     def test_challenge_and_oversized_responses_are_not_retried_or_parsed(self):
         class Response:
@@ -912,6 +927,8 @@ class SafeFetchTests(unittest.TestCase):
                 self.status, self.headers = status, headers
             def getheader(self, name, default=None):
                 return self.headers.get(name, default)
+            def close(self):
+                pass
             def read(self, size):
                 raise AssertionError("Must not read unsupported response")
         responses = [Response(403, {}), Response(429, {}), Response(200, {"Content-Type": "text/html", "Content-Length": str(market.MAX_PAGE_BYTES + 1)}), Response(200, {"Content-Type": "application/json"})]

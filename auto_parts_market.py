@@ -151,6 +151,7 @@ def _fetch_page(url, deadline, *, mime_types=("text/html", "application/xhtml+xm
         if remaining <= 0:
             return None
         connection = _PinnedHTTPS(p.hostname, address, min(4, remaining))
+        response = None
         try:
             target = urlunsplit(("", "", p.path, p.query, ""))
             connection.request("GET", target, headers={
@@ -235,7 +236,14 @@ def _fetch_page(url, deadline, *, mime_types=("text/html", "application/xhtml+xm
                 return None
             return current, html
         finally:
-            connection.close()
+            # With Connection: close, http.client detaches the response stream
+            # from the connection. Close the response explicitly even when a
+            # redirect or invalid headers make us return before reading its body.
+            try:
+                if response is not None:
+                    response.close()
+            finally:
+                connection.close()
     return None
 
 
