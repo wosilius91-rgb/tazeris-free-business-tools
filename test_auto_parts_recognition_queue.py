@@ -552,6 +552,28 @@ class RecognitionPostgres(unittest.TestCase):
         self.assertEqual(self.job(key)["draft"]["sources"],[])
         self.assertEqual(store.list_items(),[])
 
+    def test_category_change_at_approval_discards_old_quote_evidence(self):
+        key=self.upload()
+        fields=dict(name="Testinė prekė",description="Testinis palyginimas.",
+                    market=100,quick=80,kind="part",edit_revision=0)
+        sources=[dict(url="https://example.lt/listing-"+str(i),price=price,
+                      admin_confirmed=True,currency="EUR")
+                 for i,price in enumerate((99,101))]
+        saved=queue.save_draft(key,dict(fields,sources=sources))
+        self.assertTrue(saved["draft"]["reviewed_by_admin"])
+        self.assertEqual(store.list_items(),[])
+        approval=self.approval(key,kind="car")
+        store.approve_valuation(key,approval)
+        item=store.list_items()[0]
+        self.assertEqual(item["kind"],"car")
+        self.assertEqual((item["market"],item["quick"]),(100,80))
+        self.assertEqual(item["sources"],[])
+        self.assertIsNone(item["suggested_market"])
+        self.assertIsNone(item["suggested_quick"])
+        self.assertEqual(item["suggestion_pricing_state"],"needs_price")
+        self.assertTrue(store.approve_valuation(key,approval)["duplicate"])
+        self.assertEqual(len(store.list_items()),1)
+
     def test_owner_confirmed_comparables_survive_private_save_and_approval(self):
         key=self.upload()
         fields=dict(name="Testinė detalė",description="Testinis palyginimas.",
