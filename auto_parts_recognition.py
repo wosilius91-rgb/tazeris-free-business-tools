@@ -260,6 +260,10 @@ def _read_bounded(response, deadline, limit):
             if stream is None:
                 break
         chunk = getattr(response, "read1", response.read)(min(65536, limit + 1 - length))
+        # A buffered read or EOF may return after its timeout budget. Do not
+        # accept even a complete JSON document once the deadline has elapsed.
+        if time.monotonic() >= deadline:
+            raise TimeoutError("Provider deadline")
         if not isinstance(chunk, bytes):
             raise ValueError("Invalid provider body")
         if not chunk:

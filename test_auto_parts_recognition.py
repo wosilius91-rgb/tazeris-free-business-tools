@@ -389,6 +389,17 @@ class ProviderBoundaryTests(unittest.TestCase):
         self.assertIn("prisijungimas atmestas", caught.exception.user_message)
         self.assertNotIn(TOKEN, caught.exception.user_message)
 
+    def test_provider_rejects_body_or_eof_returned_after_deadline(self):
+        raw = json.dumps({"result": {"response": {"ok": True}}}).encode()
+        # One read returns the data and the next confirms EOF. Both must
+        # complete before the same absolute deadline.
+        for clock in ([0, 1, 56], [0, 1, 2, 3, 56]):
+            with self.subTest(clock=clock), provider(raw=raw):
+                with patch.object(recognition.time, "monotonic", side_effect=clock):
+                    with self.assertRaises(recognition.RecognitionUnavailable) as caught:
+                        recognition._request_model(CONFIG, [])
+                self.assertTrue(caught.exception.retryable)
+
     def test_truncated_provider_body_cannot_be_accepted_as_valid_json(self):
         raw = json.dumps({"result": {"response": {"ok": True}}}).encode()
         response = Reply(raw, recognition.API_ROOT + ACCOUNT + "/ai/run/" + recognition.MODEL)
