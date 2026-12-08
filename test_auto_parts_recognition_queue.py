@@ -500,6 +500,25 @@ class RecognitionPostgres(unittest.TestCase):
         self.assertEqual(store.list_items(),[])
         self.assertEqual(self.job(key)["status"],"rejected")
 
+    def test_legacy_insert_cannot_bypass_pending_or_running_recognition(self):
+        key=self.upload()
+        payload=dict(name="Testinė detalė",description="Izoliuotas testas.",
+                     market=40,quick=32,kind="part",status="available",
+                     photo=self.photo,photos=[self.photo],sources=[])
+        with self.assertRaises(store.InventoryConflict):
+            store.insert_item(payload,request_id=key,edit_revision=self.job(key)["edit_revision"])
+        self.assertEqual(store.list_items(),[])
+        claim=queue.claim_recognition(target_id=key)
+        self.assertIsNotNone(claim)
+        with self.assertRaises(store.InventoryConflict):
+            store.insert_item(payload,request_id=key,edit_revision=self.job(key)["edit_revision"])
+        self.assertEqual(store.list_items(),[])
+        self.assertTrue(queue.finish_recognition(key,claim["token"],result()))
+        approval=self.approval(key,market=40,quick=32)
+        self.assertFalse(store.approve_valuation(key,approval)["duplicate"])
+        self.assertTrue(store.approve_valuation(key,approval)["duplicate"])
+        self.assertEqual(len(store.list_items()),1)
+
     def test_owner_partial_draft_preserves_prices_and_cancels_stale_recognition(self):
         key=self.upload()
         old=queue.claim_recognition()
