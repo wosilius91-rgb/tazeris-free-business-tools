@@ -31,3 +31,16 @@ class FinanceTests(unittest.TestCase):
         self.assertEqual(result["sold_known_margin_cents"],-500)
         self.assertEqual([x["id"] for x in result["entries"]],["sale:zero"])
         self.assertEqual(report(items,[],"7d",now,"cars")["missing_sale_amount_count"],1)
+
+    def test_invalid_sale_dates_do_not_break_ledger_or_count_future_income(self):
+        now=datetime(2026,12,3,12,tzinfo=timezone.utc)
+        common=dict(name="Fixture",kind="part",status="sold",actual_price_cents=1000,purchase_cost_cents=500,purchased_on="2026-10-01")
+        invalid=[dict(common,id=str(i),sold_at=value) for i,value in
+                 enumerate((None,"invalid","2026-12-03T11:00:00",123,{},"2026-12-03T12:01:00Z"))]
+        valid=dict(common,id="valid",sold_at="2026-12-03T11:00:00Z")
+        result=report(invalid+[valid],[],"7d",now,"parts")
+        self.assertEqual(result["sold_count"],1)
+        self.assertEqual(result["undated_sales_count"],len(invalid))
+        self.assertEqual(result["income_cents"],1000)
+        self.assertEqual(result["sold_known_margin_cents"],500)
+        self.assertEqual([x["id"] for x in result["entries"]],["sale:valid"])

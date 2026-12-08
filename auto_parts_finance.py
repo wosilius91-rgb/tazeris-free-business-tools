@@ -2,7 +2,7 @@
 from datetime import datetime, date, timezone, timedelta
 from zoneinfo import ZoneInfo
 from uuid import UUID
-from auto_parts_domain import money, month_ago, timestamp, sale_amount_known
+from auto_parts_domain import money, month_ago, sale_timestamp, sale_amount_known
 import auto_parts_storage as store
 import json
 
@@ -109,14 +109,15 @@ def sale_history(key):
         return dict(entries=[dict(p,revision=r,changed_at=t.isoformat()) for r,p,t in rows],
                     actual_price_cents=item[0].get("actual_price_cents"),sold_at=item[0].get("sold_at"))
 
-def inventory_entries(items):
+def inventory_entries(items, now=None):
     for x in items:
         activity="cars" if x.get("kind")=="car" else "parts"
         base=dict(item_id=x["id"],activity=activity,note=x["name"],trip="",automatic=True)
         if x.get("purchase_cost_cents") is not None and x.get("purchased_on"):
             yield dict(base,id="purchase:"+x["id"],category="purchase",amount_cents=x["purchase_cost_cents"],date=x["purchased_on"])
-        if x.get("status")=="sold" and x.get("sold_at") and sale_amount_known(x):
-            yield dict(base,id="sale:"+x["id"],category="sale",amount_cents=x["actual_price_cents"],date=timestamp(x["sold_at"]).astimezone(LT).date().isoformat())
+        sold = sale_timestamp(x, now) if x.get("status")=="sold" else None
+        if sold is not None and sale_amount_known(x):
+            yield dict(base,id="sale:"+x["id"],category="sale",amount_cents=x["actual_price_cents"],date=sold.astimezone(LT).date().isoformat())
 
 def report(items,manual,period,now,activity="all"):
     if period not in PERIODS or activity not in ACTIVITIES|{"all"}: raise ValueError("Invalid report filter")
@@ -126,7 +127,7 @@ def report(items,manual,period,now,activity="all"):
     # Ledger item expenses use current item classification if a kind was corrected.
     kinds={x["id"]:"cars" if x.get("kind")=="car" else "parts" for x in items}
     manual=[dict(x,activity=kinds.get(x.get("item_id"),x["activity"])) for x in manual]
-    entries=[*inventory_entries(items),*manual]
+    entries=[*inventory_entries(items,now),*manual]
     selected=[x for x in entries if start<=x["date"]<=end and (activity=="all" or x["activity"]==activity)]
     selected.sort(key=lambda x:(x["date"],x["id"]),reverse=True)
     income=sum(x["amount_cents"] for x in selected if CATEGORIES[x["category"]]=="income")
@@ -145,10 +146,11 @@ def report(items,manual,period,now,activity="all"):
             stock_cost+=cost
             if not known: missing_stock+=1
         elif x.get("status")=="sold":
-            if not x.get("sold_at"):
+            sold = sale_timestamp(x,now)
+            if sold is None:
                 undated_sales+=1
                 continue
-            sold_day=timestamp(x["sold_at"]).astimezone(LT).date().isoformat()
+            sold_day=sold.astimezone(LT).date().isoformat()
             if not start<=sold_day<=end: continue
             sold_count+=1
             if not known: missing_sold+=1

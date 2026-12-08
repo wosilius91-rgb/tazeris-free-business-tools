@@ -37,13 +37,25 @@ def timestamp(value):
         raise ValueError("Laiko zona privaloma")
     return dt.astimezone(timezone.utc)
 
+def sale_timestamp(item, now=None):
+    """Legacy missing, malformed or future sale dates are not factual sales."""
+    value = item.get("sold_at")
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        sold = timestamp(value)
+    except (ValueError, OverflowError):
+        return None
+    return sold if now is None or sold <= now else None
+
+
 def public_visible(item, now):
     if item.get("status") == "available":
         return True
     if item.get("status") != "sold" or not item.get("sold_at"):
         return False
-    sold = timestamp(item["sold_at"])
-    return now - timedelta(days=30) <= sold <= now
+    sold = sale_timestamp(item, now)
+    return sold is not None and now - timedelta(days=30) <= sold
 
 def sale_amount_known(item):
     """A missing historical sale amount is not a zero-euro sale."""
@@ -53,11 +65,12 @@ def sale_amount_known(item):
 
 def sales_report(items, period, now):
     start = now - timedelta(days=7) if period == "7d" else month_ago(now, {"1m":1,"3m":3,"6m":6,"12m":12}[period])
-    rows = [i for i in items if i.get("status") == "sold" and i.get("sold_at") and start <= timestamp(i["sold_at"]) <= now]
+    sales = [(i, sale_timestamp(i, now)) for i in items if i.get("status") == "sold"]
+    rows = [i for i, sold in sales if sold is not None and start <= sold]
     known = [i for i in rows if sale_amount_known(i)]
     return {"count":len(rows), "revenue_cents":sum(i["actual_price_cents"] for i in known),
             "missing_sale_amount_count":len(rows)-len(known),
-            "undated_sales_count":sum(i.get("status")=="sold" and not i.get("sold_at") for i in items),
+            "undated_sales_count":sum(sold is None for _, sold in sales),
             "start":start.isoformat(), "end":now.isoformat()}
 
 def safe_source_url(url):

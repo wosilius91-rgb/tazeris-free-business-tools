@@ -90,3 +90,16 @@ class IncompleteSalesReport(unittest.TestCase):
         self.assertEqual(result["revenue_cents"],900)
         self.assertEqual(result["missing_sale_amount_count"],2)
         self.assertEqual(result["undated_sales_count"],1)
+
+    def test_invalid_or_future_sale_dates_are_private_and_not_reported_as_income(self):
+        now = datetime(2026,12,3,12,tzinfo=timezone.utc)
+        common = {"status":"sold","actual_price_cents":900}
+        invalid = [dict(common,sold_at=value) for value in
+                   (None, "invalid", "2026-12-03T11:00:00", 123, {}, "2026-12-03T12:01:00Z")]
+        for item in invalid:
+            self.assertFalse(public_visible(item,now))
+        valid = dict(common,sold_at="2026-12-03T11:00:00Z")
+        result = sales_report(invalid+[valid],"7d",now)
+        self.assertEqual(result["count"],1)
+        self.assertEqual(result["revenue_cents"],900)
+        self.assertEqual(result["undated_sales_count"],len(invalid))
