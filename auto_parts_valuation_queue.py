@@ -352,12 +352,17 @@ def finish_recognition(key, token, result=None, *, error=None, retryable=False):
         # A saved owner category is a factual input, not a model prediction.
         # If recognition disagrees, retain the owner's category and require
         # review rather than attaching a quote for a potentially different item.
-        owner_category=(isinstance(prior,dict) and prior.get("owner_prepared") is True
+        owner_category=(isinstance(prior,dict) and (prior.get("owner_prepared") is True
+                        or prior.get("owner_category_preserved") is True)
                         or isinstance(row[5],dict) and row[5].get("kind") in ("car","part"))
         if owner_category and acquisition.get("kind") in ("car","part"):
+            # Retain provenance across any number of recognition retries. This
+            # is not owner approval of the provider's proposed name or price.
+            draft["owner_category_preserved"]=True
             if draft["kind"]!=acquisition["kind"]:
                 draft.update(kind=acquisition["kind"],market=None,quick=None,
                              pricing_state="needs_price",preliminary=False,
+                             sources=[],comparable_count=0,
                              notice="Atpažinta kategorija nesutampa su išsaugota. Patikrinkite prekę ir kainas.")
         saved.update(state="ready",pricing_state=draft["pricing_state"],finished_at=now)
         saved.pop("error",None)
