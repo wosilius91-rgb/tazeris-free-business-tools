@@ -508,6 +508,16 @@ class RecognitionPostgres(unittest.TestCase):
         with self.assertRaises(store.InventoryConflict):
             store.insert_item(payload,request_id=key,edit_revision=self.job(key)["edit_revision"])
         self.assertEqual(store.list_items(),[])
+        # Old pending uploads predate the recognition_payload column and have
+        # no token or search ID. They still require private review, including
+        # clients which omit the optional revision fence.
+        with store.connection() as conn:
+            conn.execute("UPDATE auto_parts_valuation_queue SET recognition_payload=NULL WHERE id=%s",(key,))
+        self.assertEqual(self.job(key)["status"],"pending")
+        self.assertIsNone(self.job(key)["recognition"])
+        with self.assertRaises(store.InventoryConflict):
+            store.insert_item(payload,request_id=key)
+        self.assertEqual(store.list_items(),[])
         claim=queue.claim_recognition(target_id=key)
         self.assertIsNotNone(claim)
         with self.assertRaises(store.InventoryConflict):
