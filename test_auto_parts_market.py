@@ -527,6 +527,39 @@ class EstimateTests(unittest.TestCase):
             lookup.assert_not_called()
             fetch.assert_not_called()
 
+    def test_revoked_permission_during_automatic_provider_setup_prevents_dispatch(self):
+        import time
+        from unittest.mock import Mock
+        allowed = [True]
+        client = Mock()
+
+        def permission():
+            if not allowed[0]:
+                raise RuntimeError("cancelled")
+
+        def setup(*args, **kwargs):
+            allowed[0] = False
+            return client
+
+        with patch("ddgs.DDGS", side_effect=setup):
+            with self.assertRaises(RuntimeError):
+                market._lookup("private model", time.monotonic() + 10, permission=permission)
+        client.text.assert_not_called()
+
+    def test_automatic_provider_setup_cannot_dispatch_after_deadline(self):
+        from unittest.mock import Mock
+        clock = [100.0]
+        client = Mock()
+
+        def setup(*args, **kwargs):
+            clock[0] = 106.0
+            return client
+
+        with patch.object(market.time, "monotonic", side_effect=lambda: clock[0]), \
+             patch("ddgs.DDGS", side_effect=setup):
+            self.assertEqual(market._lookup("private model", 105.0), [])
+        client.text.assert_not_called()
+
     def test_even_median_rounding_is_in_cents(self):
         result = self.estimate_pages({URL1: page(product("21.51")), URL2: page(product("25.50"))})
         self.assertEqual((result["market"], result["quick"]), (23.51, 18.81))

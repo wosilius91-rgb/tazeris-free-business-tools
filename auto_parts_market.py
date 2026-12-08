@@ -1006,12 +1006,25 @@ def parse_product_page(url, html, identity, *, now=None):
         return None
 
 
-def _lookup(query, deadline):
+def _lookup(query, deadline, *, permission=None):
+    if permission is not None:
+        permission()
     if time.monotonic() >= deadline:
         return []
     from ddgs import DDGS
     try:
-        return list(DDGS(timeout=min(6, max(1, deadline - time.monotonic()))).text(query, region="lt-lt", max_results=12))
+        client = DDGS(timeout=min(6, max(1, deadline - time.monotonic())))
+    except Exception as exc:
+        logging.warning("AUTOVALTA automatic price lookup unavailable: %s", type(exc).__name__)
+        return []
+    # Provider initialization may take time. Do not send an inferred identity
+    # after revocation or expiry, even if the executor guard previously passed.
+    if permission is not None:
+        permission()
+    if time.monotonic() >= deadline:
+        return []
+    try:
+        return list(client.text(query, region="lt-lt", max_results=12))
     except Exception as exc:
         logging.warning("AUTOVALTA automatic price lookup unavailable: %s", type(exc).__name__)
         return []
@@ -1048,7 +1061,7 @@ def estimate(identity, *, permission=None):
             permission()
             if time.monotonic() >= min(stage_deadline, args[1]):
                 return None
-            if fn is _fetch_page:
+            if fn is _fetch_page or fn is _lookup:
                 return fn(*args, permission=permission)
             return fn(*args)
         results = _run([(guarded, (fn, args)) for fn, args in tasks], stage_deadline)
