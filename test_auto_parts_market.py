@@ -802,6 +802,20 @@ class SafeFetchTests(unittest.TestCase):
             self.assertEqual(connection.call_count, 1)
             connection.return_value.close.assert_called_once()
 
+    def test_local_offer_redirect_abroad_is_not_requested(self):
+        for target in ("https://foreign.com/radio", "https://shop.lt.foreign.com/radio"):
+            with self.subTest(target=target), \
+                 patch.object(market, "_public_address", return_value="1.1.1.1") as dns, \
+                 patch.object(market, "_PinnedHTTPS") as connection:
+                response = connection.return_value.getresponse.return_value
+                response.status = 302
+                response.getheader.return_value = target
+                self.assertIsNone(market._fetch_page(URL2, time.monotonic() + 1))
+                dns.assert_called_once()
+                connection.assert_called_once()
+                connection.return_value.request.assert_called_once()
+                connection.return_value.close.assert_called_once()
+
     def test_revocation_after_dns_prevents_http_request(self):
         allowed = [True]
         def permission():

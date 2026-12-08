@@ -131,6 +131,9 @@ def _public_address(host):
 def _fetch_page(url, deadline, *, mime_types=("text/html", "application/xhtml+xml"), max_bytes=MAX_PAGE_BYTES, redirects=True, permission=None):
     """Fetch one small public HTML page, validating every redirect and DNS answer."""
     current = _url(url)
+    # A Lithuanian offer lookup must stay in the declared market scope.
+    # Do not contact a foreign redirect target merely to reject its price later.
+    local_only = lithuanian_offer_url(current)
     for _ in range(3):
         if time.monotonic() >= deadline:
             return None
@@ -163,6 +166,8 @@ def _fetch_page(url, deadline, *, mime_types=("text/html", "application/xhtml+xm
                 if not redirects:
                     return None
                 current = _url(urljoin(current, response.getheader("Location", "")))
+                if local_only and not lithuanian_offer_url(current):
+                    return None
                 continue
             if response.status != 200:  # Includes challenges, throttling and login walls.
                 return None
