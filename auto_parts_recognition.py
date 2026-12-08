@@ -488,12 +488,13 @@ def normalize_identity(value):
 
 def _check_recognition_permission(claim, config):
     """Fence stale private jobs before each new external processing stage."""
+    if credentials() != config:
+        raise RecognitionUnavailable("Atpažinimo paskyra pakeista. Pakartokite užklausą.")
+    # Credential lookup can itself wait on the database; check the lease last.
     if "id" in claim or "token" in claim:
         from auto_parts_valuation_queue import recognition_claim_current
         if not recognition_claim_current(claim):
             raise RecognitionUnavailable("Juodraštis pakeistas arba atmestas. Atpažinimo užklausa atšaukta.")
-    if credentials() != config:
-        raise RecognitionUnavailable("Atpažinimo paskyra pakeista. Pakartokite užklausą.")
 
 
 def recognise(claim):
@@ -548,7 +549,7 @@ def recognise(claim):
         try:
             from auto_parts_market import estimate, validated_local_offer_evidence
             from auto_parts_domain import money, quick_sale_cents
-            candidate = estimate(identity)
+            candidate = estimate(identity, permission=lambda: _check_recognition_permission(claim, config))
             if (not isinstance(candidate, dict) or not isinstance(candidate.get("sources"), list)
                     or len(candidate["sources"]) > 50 or any(not isinstance(x, dict) for x in candidate["sources"])
                     or not isinstance(candidate.get("notice", ""), str)):
@@ -562,6 +563,8 @@ def recognise(claim):
                 cents = money(market) if market is not None and not isinstance(market, bool) else 0
                 if cents > 0:
                     prices.update(market=cents / 100, quick=quick_sale_cents(cents) / 100, pricing_state="priced")
+        except RecognitionUnavailable:
+            raise
         except Exception:
             prices = {"market": None, "quick": None, "sources": [], "pricing_state": "needs_price", "notice": "Atpažinimas parengtas, tačiau rinkos kainų šaltiniai dabar nepasiekiami. Aprašymas išsaugotas; kainą galite įvesti arba pakartoti paiešką."}
     # A market search already in flight cannot be recalled, but its result

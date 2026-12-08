@@ -1000,8 +1000,27 @@ def _run(tasks, deadline):
     return output
 
 
-def estimate(identity):
-    """Return a reviewable median + 80% suggestion, or honest missing-price state."""
+def estimate(identity, *, permission=None):
+    """Return a reviewable median + 80% suggestion, or honest missing-price state.
+
+    A private recognition job may supply an authorization fence. Recheck it
+    between search and page retrieval and inside each pooled task, so work
+    waiting for an executor slot cannot begin after the owner cancels it.
+    Requests already dispatched cannot be recalled.
+    """
+    def run_stage(tasks, stage_deadline):
+        if permission is None:
+            return _run(tasks, stage_deadline)
+        permission()
+        def guarded(fn, args):
+            permission()
+            if time.monotonic() >= min(stage_deadline, args[1]):
+                return None
+            return fn(*args)
+        results = _run([(guarded, (fn, args)) for fn, args in tasks], stage_deadline)
+        permission()
+        return results
+
     result = {"market": None, "quick": None, "sources": [], "pricing_state": "needs_price",
               "notice": "Lietuvos rinkai skirtose .lt svetainėse nepavyko patikrinti tinkamo aktyvaus tos pačios prekės pasiūlymo eurais. Kaina nespėjama; patikslinkite modelį arba kainą prieš tvirtindami."}
     if not isinstance(identity, dict):
@@ -1031,7 +1050,7 @@ def estimate(identity):
                model_terms + " " + local_condition + " kaina " + condition_term + " site:.lt"]
     # Keep time for original pages after slower engines.
     search_deadline = min(deadline - 15, time.monotonic() + SEARCH_SECONDS)
-    batches = _run([(_lookup, (q, search_deadline)) for q in queries], search_deadline)
+    batches = run_stage([(_lookup, (q, search_deadline)) for q in queries], search_deadline)
     urls, seen, search_leads = [], set(), []
     for batch in batches:
         if not isinstance(batch, list):
@@ -1052,7 +1071,7 @@ def estimate(identity):
                     # A search result is a navigation lead, not price evidence.
                     # Never copy its snippet price, currency, condition or flags.
                     search_leads.append(dict(url=url, title=title.strip()[:300], verified=False))
-    pages = _run([(_fetch_page, (url, min(deadline, time.monotonic() + 8))) for url in urls[:MAX_PAGES]], deadline)
+    pages = run_stage([(_fetch_page, (url, min(deadline, time.monotonic() + 8))) for url in urls[:MAX_PAGES]], deadline)
     sources, observed = [], {}
     conflicting_keys = set()
     rejected_keys = set()

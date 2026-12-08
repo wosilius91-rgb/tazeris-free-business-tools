@@ -506,6 +506,27 @@ class EstimateTests(unittest.TestCase):
         self.assertEqual(len(budgets), 2)
         self.assertLessEqual(budgets[1] - 100, 40)
 
+    def test_revoked_permission_while_waiting_for_executor_prevents_dispatch(self):
+        allowed = [True]
+        def permission():
+            if not allowed[0]:
+                raise RuntimeError("cancelled")
+        def execute(tasks, deadline):
+            # Simulate the owner cancelling after submission, before the pool
+            # has started either of the queued search-engine requests.
+            allowed[0] = False
+            for fn, args in tasks:
+                with self.assertRaises(RuntimeError):
+                    fn(*args)
+            return []
+        with patch.object(market, "_run", side_effect=execute), \
+             patch.object(market, "_lookup") as lookup, \
+             patch.object(market, "_fetch_page") as fetch:
+            with self.assertRaises(RuntimeError):
+                market.estimate(IDENTITY, permission=permission)
+            lookup.assert_not_called()
+            fetch.assert_not_called()
+
     def test_even_median_rounding_is_in_cents(self):
         result = self.estimate_pages({URL1: page(product("21.51")), URL2: page(product("25.50"))})
         self.assertEqual((result["market"], result["quick"]), (23.51, 18.81))

@@ -1109,6 +1109,27 @@ class ProviderPostgresTests(unittest.TestCase):
                     estimate.assert_not_called()
         self.assertEqual(store.list_items(), [])
 
+    def test_rejection_during_market_lookup_prevents_original_page_requests(self):
+        self.connect()
+        key = self.upload()
+        claim = queue.claim_recognition(key)
+        lock = threading.Lock()
+        cancelled = []
+        def lookup(query, deadline):
+            with lock:
+                if not cancelled:
+                    queue.reject(key, expected_revision=claim["edit_revision"])
+                    cancelled.append(True)
+            return [{"href": "https://www.skelbiu.lt/skelbimai/radija-12345678.html"}]
+        with provider(IDENTITY), patch("auto_parts_market._lookup", side_effect=lookup), \
+             patch("auto_parts_market._fetch_page") as fetch:
+            with self.assertRaises(recognition.RecognitionUnavailable):
+                recognition.recognise(claim)
+            fetch.assert_not_called()
+        self.assertEqual(cancelled, [True])
+        self.assertFalse(queue.recognition_claim_current(claim))
+        self.assertEqual(store.list_items(), [])
+
     def test_legacy_preview_metadata_never_leaves_for_recognition_provider(self):
         self.connect()
         marker = b"private_fixture_metadata"
