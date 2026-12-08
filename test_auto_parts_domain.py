@@ -76,3 +76,17 @@ class InventoryRulesTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class IncompleteSalesReport(unittest.TestCase):
+    def test_missing_amount_is_not_zero_and_does_not_break_report(self):
+        from datetime import datetime, timezone
+        now = datetime(2026,12,3,12,tzinfo=timezone.utc)
+        sold = {"status":"sold","sold_at":"2026-12-03T10:00:00+00:00"}
+        rows = [dict(sold), dict(sold,actual_price_cents=None), dict(sold,actual_price_cents=0),
+                dict(sold,actual_price_cents=900), dict(sold,sold_at=None)]
+        result = sales_report(rows,"7d",now)
+        self.assertEqual(result["count"],4)
+        self.assertEqual(result["revenue_cents"],900)
+        self.assertEqual(result["missing_sale_amount_count"],2)
+        self.assertEqual(result["undated_sales_count"],1)

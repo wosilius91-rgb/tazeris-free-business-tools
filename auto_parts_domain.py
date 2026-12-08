@@ -45,10 +45,20 @@ def public_visible(item, now):
     sold = timestamp(item["sold_at"])
     return now - timedelta(days=30) <= sold <= now
 
+def sale_amount_known(item):
+    """A missing historical sale amount is not a zero-euro sale."""
+    amount = item.get("actual_price_cents")
+    return type(amount) is int and 0 <= amount <= 100000000
+
+
 def sales_report(items, period, now):
     start = now - timedelta(days=7) if period == "7d" else month_ago(now, {"1m":1,"3m":3,"6m":6,"12m":12}[period])
     rows = [i for i in items if i.get("status") == "sold" and i.get("sold_at") and start <= timestamp(i["sold_at"]) <= now]
-    return {"count":len(rows), "revenue_cents":sum(i["actual_price_cents"] for i in rows), "start":start.isoformat(), "end":now.isoformat()}
+    known = [i for i in rows if sale_amount_known(i)]
+    return {"count":len(rows), "revenue_cents":sum(i["actual_price_cents"] for i in known),
+            "missing_sale_amount_count":len(rows)-len(known),
+            "undated_sales_count":sum(i.get("status")=="sold" and not i.get("sold_at") for i in items),
+            "start":start.isoformat(), "end":now.isoformat()}
 
 def safe_source_url(url):
     """Normalize a public HTTPS evidence link without fetching it.

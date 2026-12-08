@@ -2,7 +2,7 @@
 from datetime import datetime, date, timezone, timedelta
 from zoneinfo import ZoneInfo
 from uuid import UUID
-from auto_parts_domain import money, month_ago, timestamp
+from auto_parts_domain import money, month_ago, timestamp, sale_amount_known
 import auto_parts_storage as store
 import json
 
@@ -115,7 +115,7 @@ def inventory_entries(items):
         base=dict(item_id=x["id"],activity=activity,note=x["name"],trip="",automatic=True)
         if x.get("purchase_cost_cents") is not None and x.get("purchased_on"):
             yield dict(base,id="purchase:"+x["id"],category="purchase",amount_cents=x["purchase_cost_cents"],date=x["purchased_on"])
-        if x.get("status")=="sold" and x.get("sold_at") and x.get("actual_price_cents") is not None:
+        if x.get("status")=="sold" and x.get("sold_at") and sale_amount_known(x):
             yield dict(base,id="sale:"+x["id"],category="sale",amount_cents=x["actual_price_cents"],date=timestamp(x["sold_at"]).astimezone(LT).date().isoformat())
 
 def report(items,manual,period,now,activity="all"):
@@ -136,6 +136,7 @@ def report(items,manual,period,now,activity="all"):
         if x["category"]=="item_cost" and x.get("item_id") and x["date"]<=end:
             extra[x["item_id"]]=extra.get(x["item_id"],0)+x["amount_cents"]
     known_margin=known_revenue=sold_cost=stock_cost=missing_sold=missing_stock=sold_count=0
+    missing_sale_amount=undated_sales=0
     for x in items:
         if activity!="all" and kinds[x["id"]]!=activity: continue
         known=x.get("purchase_cost_cents") is not None and bool(x.get("purchased_on"))
@@ -143,16 +144,24 @@ def report(items,manual,period,now,activity="all"):
         if x.get("status")=="available":
             stock_cost+=cost
             if not known: missing_stock+=1
-        elif x.get("status")=="sold" and x.get("sold_at") and x.get("actual_price_cents") is not None:
+        elif x.get("status")=="sold":
+            if not x.get("sold_at"):
+                undated_sales+=1
+                continue
             sold_day=timestamp(x["sold_at"]).astimezone(LT).date().isoformat()
             if not start<=sold_day<=end: continue
             sold_count+=1
-            if not known: missing_sold+=1;continue
+            if not known: missing_sold+=1
+            if not sale_amount_known(x):
+                missing_sale_amount+=1
+                continue
+            if not known: continue
             sold_cost+=cost;known_revenue+=x["actual_price_cents"];known_margin+=x["actual_price_cents"]-cost
     return dict(start=start,end=end,income_cents=income,expenses_cents=expenses,cashflow_cents=income-expenses,
         sold_count=sold_count,sold_known_revenue_cents=known_revenue,sold_known_cost_cents=sold_cost,
         sold_known_margin_cents=known_margin,missing_sold_cost_count=missing_sold,stock_recorded_cost_cents=stock_cost,
-        missing_stock_cost_count=missing_stock,entries=selected)
+        missing_stock_cost_count=missing_stock,missing_sale_amount_count=missing_sale_amount,
+        undated_sales_count=undated_sales,entries=selected)
 
 def load_report(period,activity):
     with store.connection() as conn:

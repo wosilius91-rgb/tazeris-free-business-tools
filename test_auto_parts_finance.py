@@ -15,3 +15,19 @@ class FinanceTests(unittest.TestCase):
         self.assertEqual(r["stock_recorded_cost_cents"],10000)
         self.assertEqual(report(items,manual,"7d",now,"cars")["income_cents"],0)
         self.assertEqual(report(items,manual,"7d",now,"parts")["expenses_cents"],600)
+
+    def test_incomplete_legacy_sales_are_not_zero_or_hidden(self):
+        now=datetime(2026,12,3,12,tzinfo=timezone.utc)
+        common=dict(name="Fixture",kind="part",status="sold",sold_at="2026-12-03T10:00:00+00:00",purchase_cost_cents=500,purchased_on="2026-10-01")
+        items=[dict(common,id="missing"),dict(common,id="zero",actual_price_cents=0),
+               dict(common,id="old",sold_at="2026-10-03T10:00:00+00:00"),
+               dict(common,id="undated",sold_at=None,actual_price_cents=1000),
+               dict(common,id="car",kind="car",actual_price_cents=None)]
+        result=report(items,[],"7d",now,"parts")
+        self.assertEqual(result["sold_count"],2)
+        self.assertEqual(result["missing_sale_amount_count"],1)
+        self.assertEqual(result["undated_sales_count"],1)
+        self.assertEqual(result["income_cents"],0)
+        self.assertEqual(result["sold_known_margin_cents"],-500)
+        self.assertEqual([x["id"] for x in result["entries"]],["sale:zero"])
+        self.assertEqual(report(items,[],"7d",now,"cars")["missing_sale_amount_count"],1)
