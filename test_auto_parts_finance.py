@@ -44,3 +44,23 @@ class FinanceTests(unittest.TestCase):
         self.assertEqual(result["income_cents"],1000)
         self.assertEqual(result["sold_known_margin_cents"],500)
         self.assertEqual([x["id"] for x in result["entries"]],["sale:valid"])
+
+    def test_invalid_acquisition_facts_do_not_invent_expenses_or_margin(self):
+        now=datetime(2026,12,3,12,tzinfo=timezone.utc)
+        common=dict(name="Fixture",kind="part",status="sold",actual_price_cents=1000,sold_at="2026-12-03T10:00:00Z")
+        invalid=[dict(common,id=str(i),purchase_cost_cents=cost,purchased_on=day) for i,(cost,day) in enumerate((
+            (500,None),(500,123),(500,{}),(500,"invalid"),(500,"20261202"),(500,"2026-12-04"),
+            (True,"2026-12-02"),(-100,"2026-12-02"),("500","2026-12-02"),(None,"2026-12-02")))]
+        invalid.append(dict(common,id="after_sale",sold_at="2026-12-01T10:00:00Z",purchase_cost_cents=500,purchased_on="2026-12-02"))
+        valid=dict(common,id="valid",purchase_cost_cents=500,purchased_on="2026-12-02")
+        free=dict(common,id="free",purchase_cost_cents=0,purchased_on="2026-12-02")
+        result=report(invalid+[valid,free],[],"7d",now,"parts")
+        self.assertEqual(result["sold_count"],len(invalid)+2)
+        self.assertEqual(result["missing_sold_cost_count"],len(invalid))
+        self.assertEqual(result["expenses_cents"],500)
+        self.assertEqual(result["sold_known_margin_cents"],1500)
+        self.assertEqual(result["income_cents"],1000*(len(invalid)+2))
+        stock=[dict(x,status="available") for x in invalid[:-1]]+[dict(valid,status="available")]
+        stock_result=report(stock,[],"7d",now,"parts")
+        self.assertEqual(stock_result["missing_stock_cost_count"],len(invalid)-1)
+        self.assertEqual(stock_result["stock_recorded_cost_cents"],500)

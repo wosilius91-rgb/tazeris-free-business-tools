@@ -109,12 +109,32 @@ def sale_history(key):
         return dict(entries=[dict(p,revision=r,changed_at=t.isoformat()) for r,p,t in rows],
                     actual_price_cents=item[0].get("actual_price_cents"),sold_at=item[0].get("sold_at"))
 
+def purchase_fact(item, now=None):
+    """Only dated, nonnegative integer-cent acquisition facts enter the ledger."""
+    cents = item.get("purchase_cost_cents")
+    raw = item.get("purchased_on")
+    if type(cents) is not int or cents < 0 or not isinstance(raw, str):
+        return None
+    try:
+        purchased = date.fromisoformat(raw)
+    except ValueError:
+        return None
+    if purchased.isoformat() != raw:
+        return None
+    if now is not None and purchased > now.astimezone(LT).date():
+        return None
+    sold = sale_timestamp(item, now) if item.get("status") == "sold" else None
+    if sold is not None and purchased > sold.astimezone(LT).date():
+        return None
+    return cents, raw
+
 def inventory_entries(items, now=None):
     for x in items:
         activity="cars" if x.get("kind")=="car" else "parts"
         base=dict(item_id=x["id"],activity=activity,note=x["name"],trip="",automatic=True)
-        if x.get("purchase_cost_cents") is not None and x.get("purchased_on"):
-            yield dict(base,id="purchase:"+x["id"],category="purchase",amount_cents=x["purchase_cost_cents"],date=x["purchased_on"])
+        purchase = purchase_fact(x, now)
+        if purchase is not None:
+            yield dict(base,id="purchase:"+x["id"],category="purchase",amount_cents=purchase[0],date=purchase[1])
         sold = sale_timestamp(x, now) if x.get("status")=="sold" else None
         if sold is not None and sale_amount_known(x):
             yield dict(base,id="sale:"+x["id"],category="sale",amount_cents=x["actual_price_cents"],date=sold.astimezone(LT).date().isoformat())
@@ -140,8 +160,9 @@ def report(items,manual,period,now,activity="all"):
     missing_sale_amount=undated_sales=0
     for x in items:
         if activity!="all" and kinds[x["id"]]!=activity: continue
-        known=x.get("purchase_cost_cents") is not None and bool(x.get("purchased_on"))
-        cost=(x.get("purchase_cost_cents") or 0)+extra.get(x["id"],0)
+        purchase=purchase_fact(x,now)
+        known=purchase is not None
+        cost=(purchase[0] if known else 0)+extra.get(x["id"],0)
         if x.get("status")=="available":
             stock_cost+=cost
             if not known: missing_stock+=1
