@@ -534,6 +534,24 @@ class RecognitionPostgres(unittest.TestCase):
                 self.assertFalse(changed["draft"].get("reviewed_by_admin",False))
                 self.assertEqual(store.list_items(),[])
 
+    def test_category_change_invalidates_previously_reviewed_evidence(self):
+        key=self.upload()
+        fields=dict(name="Testinė prekė",description="Testinis palyginimas.",
+                    market=100,quick=80,kind="part",edit_revision=0)
+        sources=[dict(url="https://example.lt/listing-"+str(i),price=price,
+                      admin_confirmed=True,currency="EUR")
+                 for i,price in enumerate((99,101))]
+        saved=queue.save_draft(key,dict(fields,sources=sources))
+        self.assertTrue(saved["draft"]["reviewed_by_admin"])
+        unchanged=queue.save_draft(key,dict(fields,edit_revision=saved["edit_revision"]))
+        self.assertEqual(len(unchanged["draft"]["sources"]),2)
+        changed=queue.save_draft(key,dict(fields,kind="car",edit_revision=unchanged["edit_revision"]))
+        self.assertEqual(changed["draft"]["kind"],"car")
+        self.assertEqual(changed["draft"]["sources"],[])
+        self.assertFalse(changed["draft"].get("reviewed_by_admin",False))
+        self.assertEqual(self.job(key)["draft"]["sources"],[])
+        self.assertEqual(store.list_items(),[])
+
     def test_owner_confirmed_comparables_survive_private_save_and_approval(self):
         key=self.upload()
         fields=dict(name="Testinė detalė",description="Testinis palyginimas.",
