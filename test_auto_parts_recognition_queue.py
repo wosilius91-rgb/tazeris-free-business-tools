@@ -198,12 +198,14 @@ class RecognitionRules(unittest.TestCase):
         self.assertIsNone(draft["market"])
         self.assertIsNone(draft["quick"])
         self.assertEqual(draft["comparable_count"], 0)
-        self.assertNotIn("price", draft["sources"][0])
+        self.assertEqual(draft["sources"], [])
         local = result()["sources"][0]
         mixed = queue.recognition_draft(result(market=70, sources=[local, source]))
         self.assertIsNone(mixed["market"])
+        self.assertEqual([entry["url"] for entry in mixed["sources"]], [local["url"]])
         valid = queue.recognition_draft(result(market=40, sources=[local, source]))
         self.assertEqual((valid["market"], valid["quick"]), (40, 32))
+        self.assertEqual([entry["url"] for entry in valid["sources"]], [local["url"]])
         for changes in ({"verified": False}, {"source": "search_snippet"}, {"active": False},
                         {"currency": "GBP"}, {"exchange_rate": "0.5"}, {"identity_match": "guess"},
                         {"url": "https://127.0.0.1/private"}):
