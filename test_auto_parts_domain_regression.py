@@ -400,6 +400,40 @@ class DuplicateSearchSnippetTests(unittest.TestCase):
 
 
 class BodyOnlyPriceTests(unittest.TestCase):
+    def test_private_search_revocation_stops_queued_provider_calls(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from unittest.mock import patch
+        from auto_parts_server import price_results
+        allowed = [True]
+        def first_request(*args, **kwargs):
+            allowed[0] = False
+            return [{"href":"https://shop.lt/used/audi-a6-radio",
+                     "title":"Audi A6 radijas 75 EUR","body":""}]
+        with patch("auto_parts_server.ThreadPoolExecutor",
+                   side_effect=lambda **_: ThreadPoolExecutor(max_workers=1)), \
+             patch("auto_parts_server.DDGS") as client:
+            client.return_value.text.side_effect=first_request
+            status,result=price_results("Audi A6 radijas",permission=lambda: allowed[0])
+            self.assertEqual(status,409)
+            self.assertEqual(result["prices"],[])
+            self.assertEqual(result["candidates"],[])
+            client.assert_called_once()
+            client.return_value.text.assert_called_once()
+
+    def test_private_search_revocation_during_client_setup_prevents_dispatch(self):
+        from unittest.mock import Mock, patch
+        from auto_parts_server import price_results
+        allowed=[True]
+        client=Mock()
+        def setup(*args, **kwargs):
+            allowed[0]=False
+            return client
+        with patch("auto_parts_server.DDGS",side_effect=setup):
+            status,result=price_results("Audi A6 radijas",permission=lambda: allowed[0])
+        self.assertEqual(status,409)
+        self.assertEqual(result["prices"],[])
+        client.text.assert_not_called()
+
     def test_local_search_preserves_currency_and_requires_matching_identity(self):
         from unittest.mock import patch
         from auto_parts_server import price_results

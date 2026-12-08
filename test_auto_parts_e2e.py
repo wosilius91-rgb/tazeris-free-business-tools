@@ -517,7 +517,7 @@ class EndToEnd(unittest.TestCase):
                 self.assertFalse(any(i["id"]==async_key for i in get("/api/items",200)["items"]))
                 self.assertEqual(call(other)[0],404)
                 accepted=post(async_path,request,202)[0]
-                self.assertTrue(queue.process_async_search(lambda name:(200,fixture)))
+                self.assertTrue(queue.process_async_search(lambda name, **_:(200,fixture)))
                 entry=next(j for j in get("/api/valuation-requests",200,True)["requests"] if j["id"]==async_key)
                 self.assertEqual(entry["search"]["state"],"needs_review")
                 self.assertEqual(entry["search"]["search_id"],accepted["search_id"])
@@ -525,7 +525,7 @@ class EndToEnd(unittest.TestCase):
                 # Preserve the search ID, wait between attempts, and stop after
                 # three failures. A retry never changes inventory or visibility.
                 retry=post(async_path,request,202)[0]
-                unavailable=lambda name:(503,{"error":"Laikinai nepasiekiama","prices":[],"candidates":[]})
+                unavailable=lambda name, **_:(503,{"error":"Laikinai nepasiekiama","prices":[],"candidates":[]})
                 for attempt in (1,2,3):
                     self.assertTrue(queue.process_async_search(unavailable))
                     current=next(j for j in get("/api/valuation-requests",200,True)["requests"] if j["id"]==async_key)
@@ -548,7 +548,7 @@ class EndToEnd(unittest.TestCase):
                 # Failed responses cannot supply evidence, even when the upstream
                 # accidentally attaches a previously cached successful payload.
                 failed=post(async_path,request,202)[0]
-                self.assertTrue(queue.process_async_search(lambda name:(400,fixture)))
+                self.assertTrue(queue.process_async_search(lambda name, **_:(400,fixture)))
                 current=next(j for j in get("/api/valuation-requests",200,True)["requests"] if j["id"]==async_key)
                 self.assertEqual(current["search"]["search_id"],failed["search_id"])
                 self.assertEqual(current["search"]["state"],"failed")
@@ -558,7 +558,7 @@ class EndToEnd(unittest.TestCase):
                 # Malformed successful responses consume bounded retries, rather
                 # than crashing completion or leaving an unusable draft payload.
                 malformed=post(async_path,request,202)[0]
-                invalid=lambda name:(200,{"prices":None,"candidates":[]})
+                invalid=lambda name, **_:(200,{"prices":None,"candidates":[]})
                 for attempt in (1,2,3):
                     self.assertTrue(queue.process_async_search(invalid))
                     current=next(j for j in get("/api/valuation-requests",200,True)["requests"] if j["id"]==async_key)
@@ -607,7 +607,7 @@ class EndToEnd(unittest.TestCase):
                     conn.execute("""UPDATE auto_parts_valuation_queue SET
                         search_payload=jsonb_set(search_payload,'{retry_after}','0'::jsonb)
                         WHERE id=%s""",(async_key,))
-                self.assertTrue(queue.process_async_search(lambda name:(200,fixture)))
+                self.assertTrue(queue.process_async_search(lambda name, **_:(200,fixture)))
                 current=next(j for j in get("/api/valuation-requests",200,True)["requests"] if j["id"]==async_key)
                 self.assertEqual(current["search"]["state"],"needs_review")
                 self.assertEqual(current["search"]["search_id"],retry["search_id"])
@@ -629,7 +629,7 @@ class EndToEnd(unittest.TestCase):
                 self.assertEqual(repeated["search"]["search_id"],initial["search"]["search_id"])
                 self.assertEqual(repeated["identity"],initial["identity"])
                 self.assertFalse(any(i["id"]==hinted_key for i in get("/api/preview/items",200,True)["items"]))
-                self.assertTrue(queue.process_async_search(lambda name:(200,fixture)))
+                self.assertTrue(queue.process_async_search(lambda name, **_:(200,fixture)))
                 finished=next(j for j in get("/api/valuation-requests",200,True)["requests"] if j["id"]==hinted_key)
                 self.assertEqual(finished["search"]["state"],"needs_review")
                 self.assertEqual(finished["search"]["search_id"],initial["search"]["search_id"])

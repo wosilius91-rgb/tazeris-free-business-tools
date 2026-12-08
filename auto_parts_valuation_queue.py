@@ -741,7 +741,7 @@ def process_async_search(lookup):
     if not search_claim_current(key,name,token):
         return True
     try:
-        status,result=lookup(name)
+        status,result=lookup(name,permission=lambda: search_claim_current(key,name,token))
         if not isinstance(result,dict): raise ValueError("Invalid search result")
     except Exception:
         status,result=503,{"error":"Paieška laikinai nepasiekiama","prices":[],"candidates":[]}

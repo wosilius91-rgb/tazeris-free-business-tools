@@ -367,10 +367,15 @@ def global_search_query(q):
  for pattern,replacement in translations:value=re.sub(pattern,replacement,value)
  return value
 
-def price_results(q):
+def price_results(q, *, permission=None):
  out=[];candidates=[];groups={};unsuitable_keys=set()
+ def allowed():
+  return permission is None or permission() is True
+ def cancelled():
+  return 409,{'error':'Juodraštis pakeistas. Ieškokite iš naujo.','prices':[],'candidates':[]}
  # Reject obviously unrelated search hits; snippets remain unverified evidence.
  try:
+  if not allowed():return cancelled()
   if q:
    from auto_parts_domain import safe_source_url
    from auto_parts_market import lithuanian_offer_url
@@ -378,14 +383,24 @@ def price_results(q):
    results=[]; failures=[]
    def lookup(request):
     query,region=request
-    try:return DDGS(timeout=8).text(query,region=region,max_results=15)
+    # Executor tasks may start after their private draft has been cancelled.
+    # Check before constructing the client and immediately before dispatch.
+    if not allowed():return None
+    try:
+     client=DDGS(timeout=8)
+    except Exception as e:
+     failures.append(type(e).__name__);return []
+    if not allowed():return None
+    try:return client.text(query,region=region,max_results=15)
     except Exception as e:
      failures.append(type(e).__name__);return []
    with ThreadPoolExecutor(max_workers=4) as pool:
     requests=[(q+' kaina naudotas site:.lt','lt-lt'),
               (global_query+' used price site:.lt','lt-lt'),
               (q+' parduodama site:.lt','lt-lt')]
-    for batch in pool.map(lookup,requests):results.extend(batch)
+    batches=list(pool.map(lookup,requests))
+   if any(batch is None for batch in batches) or not allowed():return cancelled()
+   for batch in batches:results.extend(batch)
    for x in results:
     url=x.get('href','');title=x.get('title','');body=x.get('body','')
     try:url=safe_source_url(url)
@@ -403,6 +418,7 @@ def price_results(q):
     accumulate_listing(groups,key,url,title,body)
   for key in unsuitable_keys:groups.pop(key,None)
   out,candidates=summarize_listings(groups)
+  if not allowed():return cancelled()
   if q and not results and failures:
    # Class names are sufficient to diagnose provider compatibility without
    # recording the owner's query, returned page content or network URLs.
@@ -454,7 +470,7 @@ class Handler(BaseHTTPRequestHandler):
   import logging
   logging.info('AUTOVALTA HTTP method=%s status=%s',self.command,code)
  def wake_search_worker(self):wake_private_workers()
- def price_results(self,q):return price_results(q)
+ def price_results(self,q,*,permission=None):return price_results(q,permission=permission)
  def send(self,status,data,kind):
   self.send_response(status);self.send_header('Content-Type',kind);self.send_header('Cache-Control','no-store');self.send_header('X-Content-Type-Options','nosniff');self.send_header('Content-Length',str(len(data)));self.end_headers();self.wfile.write(data)
  def send_private_preview(self,status,data,public=False):

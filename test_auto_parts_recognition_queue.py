@@ -302,7 +302,7 @@ class RecognitionPostgres(unittest.TestCase):
         repeated=queue.enqueue_details(key,[self.photo],"Kitas modelis")
         self.assertEqual(repeated["search"]["search_id"],initial["search"]["search_id"])
         self.assertEqual(repeated["identity"],initial["identity"])
-        self.assertTrue(queue.process_async_search(lambda name:(200,{"prices":[],"candidates":[],"notice":name})))
+        self.assertTrue(queue.process_async_search(lambda name, **_:(200,{"prices":[],"candidates":[],"notice":name})))
         job=self.job(key)
         self.assertEqual(job["search"]["state"],"needs_review")
         self.assertEqual(job["search"]["notice"],"Testinis OEM 123")
@@ -313,6 +313,18 @@ class RecognitionPostgres(unittest.TestCase):
         self.assertEqual(retry["recognition"]["state"],"pending")
         self.assertIsNone(self.job(key)["search"])
         self.assertIsNotNone(queue.claim_recognition(key))
+
+    def test_private_worker_passes_live_permission_to_lookup(self):
+        key=str(uuid.uuid4())
+        queue.enqueue_details(key,[self.photo],"Testinis OEM 123")
+        def lookup(name, *, permission):
+            self.assertTrue(permission())
+            queue.reject(key,self.job(key)["edit_revision"])
+            self.assertFalse(permission())
+            return 200,{"prices":[{"price":75}],"candidates":[]}
+        self.assertTrue(queue.process_async_search(lookup))
+        self.assertEqual(self.job(key)["status"],"rejected")
+        self.assertEqual(store.list_items(),[])
 
     def test_cancelled_or_replaced_manual_search_never_dispatches_stale_query(self):
         for action in ("reject","replace"):
@@ -335,7 +347,7 @@ class RecognitionPostgres(unittest.TestCase):
                     lookup.assert_not_called()
                     finish.assert_not_called()
                 if action=="replace":
-                    self.assertTrue(queue.process_async_search(lambda name:(200,{"prices":[],"candidates":[],"notice":name})))
+                    self.assertTrue(queue.process_async_search(lambda name, **_:(200,{"prices":[],"candidates":[],"notice":name})))
                     self.assertEqual(self.job(key)["search"]["notice"],"Kitas OEM 456")
                 self.assertEqual(store.list_items(),[])
 
