@@ -774,6 +774,31 @@ def search_claim_current(key, name, token):
         # Do not dispatch a search whose lease expired during the query.
         return row is not None and _lease_live({"started_at":row[0]},time.time())
 
+def search_for_claim(key, name, token, lookup):
+    """Use only the public item identity for lookup; never send free-text notes.
+    The existing search compares usable goods. A description mentioning
+    defects requires a separate, owner-reviewed condition-specific quote.
+    """
+    import unicodedata
+    permission=lambda: search_claim_current(key,name,token)
+    cancelled=(409,{"error":"Juodraštis pakeistas. Ieškokite iš naujo.","prices":[],"candidates":[]})
+    if not permission():
+        return cancelled
+    with store.connection() as conn:
+        row=conn.execute("""SELECT identity_payload->>'description'
+            FROM auto_parts_valuation_queue WHERE id=%s
+            AND search_payload->>'token'=%s""",(key,token)).fetchone()
+    if row is None or not permission():
+        return cancelled
+    description="".join(c for c in unicodedata.normalize("NFKD",row[0] or "").lower()
+                        if not unicodedata.combining(c))
+    # Conservative: even a negated defect mention needs owner review, rather
+    # than assuming an exact OEM proves that the item is in usable condition.
+    if re.search(r"\b(?:itruk\w*|suluz\w*|suged\w*|neveik\w*|defekt\w*|dauzt\w*|remontuotin\w*|broken|damaged|cracked|faulty|not\s+working)\b",description):
+        return 200,{"prices":[],"candidates":[],"verification":"condition_requires_review",
+                    "notice":"Aprašyme minima galima žala ar gedimas. Tvarkingų prekių kainos netinka; patikrinkite tokios pačios būklės skelbimus ir įveskite kainas rankiniu būdu."}
+    return lookup(name,permission=permission)
+
 def process_async_search(lookup):
     job=claim_async_search()
     if job is None: return False
@@ -784,7 +809,7 @@ def process_async_search(lookup):
     if not search_claim_current(key,name,token):
         return True
     try:
-        status,result=lookup(name,permission=lambda: search_claim_current(key,name,token))
+        status,result=search_for_claim(key,name,token,lookup)
         if not isinstance(result,dict): raise ValueError("Invalid search result")
     except Exception:
         status,result=503,{"error":"Paieška laikinai nepasiekiama","prices":[],"candidates":[]}
