@@ -332,7 +332,7 @@ class RadarPostgresTests(unittest.TestCase):
             self.assertEqual(state["revision"], 1)
             self.assertEqual(state["max_groups"], 500)
             self.assertEqual(state["groups"], [])
-            self.assertEqual(state["counts"], {"all": 0, "new": 0, "seen": 0, "contacted": 0, "dismissed": 0, "sold": 0})
+            self.assertEqual(state["counts"], {"all": 0, "opportunities": 0, "new": 0, "seen": 0, "contacted": 0, "dismissed": 0, "sold": 0})
             settings = {**state["settings"], "include": ["RACIJA"], "notifications": True}
             code, saved, _ = call("/api/radar/settings", {"revision": state["revision"], "settings": settings})
             self.assertEqual(code, 200)
