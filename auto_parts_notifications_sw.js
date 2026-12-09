@@ -6,7 +6,7 @@ self.addEventListener('push', event => {
   let value = {};
   try { value = event.data ? event.data.json() : {}; } catch (_) {}
   if (!value || typeof value !== 'object' || Array.isArray(value)) value = {};
-  const allowed = new Set(['/valdymas?skiltis=klientai', '/valdymas?skiltis=nustatymai']);
+  const allowed = new Set(['/valdymas?skiltis=klientai', '/valdymas?skiltis=nustatymai', '/valdymas?skiltis=radaras']);
   const url = allowed.has(value.url) ? value.url : '/valdymas?skiltis=klientai';
   const body = typeof value.body === 'string' ? value.body.slice(0, 180) : 'Atverkite AUTOVALTA valdymo sistemą.';
   const tag = typeof value.tag === 'string' && /^autovalta-(inquiry|test)-[0-9a-f-]{36}$/.test(value.tag) ? value.tag : 'autovalta-owner';
@@ -16,7 +16,7 @@ self.addEventListener('push', event => {
 });
 self.addEventListener('notificationclick', event => {
   event.notification.close();
-  const allowed = new Set(['/valdymas?skiltis=klientai', '/valdymas?skiltis=nustatymai']);
+  const allowed = new Set(['/valdymas?skiltis=klientai', '/valdymas?skiltis=nustatymai', '/valdymas?skiltis=radaras']);
   const path = allowed.has(event.notification.data?.url) ? event.notification.data.url : '/valdymas?skiltis=klientai';
   const target = new URL(path, self.location.origin).href;
   event.waitUntil((async () => {

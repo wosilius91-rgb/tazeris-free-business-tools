@@ -180,6 +180,9 @@ async function dispatch(name,data){const work=[];handlers.get(name)({...data,wai
  }
  await dispatch('push',{data:{json:()=>({url:'/valdymas?skiltis=nustatymai',body:'Fixture test',tag:'autovalta-test-11111111-1111-4111-8111-111111111111'})}});
  check(shown.at(-1).options.data.url==='/valdymas?skiltis=nustatymai','Known settings target preserved');
+ await dispatch('push',{data:{json:()=>({url:'/valdymas?skiltis=radaras',body:'BANDOMASIS radaro pranešimas',tag:'autovalta-test-11111111-1111-4111-8111-111111111111'})}});
+ check(shown.at(-1).options.data.url==='/valdymas?skiltis=radaras','Radar test target preserved');
+ check(shown.at(-1).options.body.includes('BANDOMASIS'),'Radar test is not a real listing alert');
  await dispatch('push',{data:{json:()=>{throw Error('Malformed fixture')}}});
  check(shown.at(-1).options.data.url==='/valdymas?skiltis=klientai','Malformed JSON has safe fallback');
  await dispatch('notificationclick',{notification:{data:{url:'https://evil.example/'},close:()=>closed++}});
@@ -194,7 +197,10 @@ async function dispatch(name,data){const work=[];handlers.get(name)({...data,wai
  windows=[{url:origin+'/valdymas',navigate:async()=>{throw Error('Closed fixture window')}}];
  await dispatch('notificationclick',{notification:{data:{url:'/valdymas?skiltis=nustatymai'},close:()=>closed++}});
  check(opened.at(-1)===origin+'/valdymas?skiltis=nustatymai','Closed owner window falls back to opening the intended local page');
- check(closed===4,'Notification closes on each click');
+ windows=[];
+ await dispatch('notificationclick',{notification:{data:{url:'/valdymas?skiltis=radaras'},close:()=>closed++}});
+ check(opened.at(-1)===origin+'/valdymas?skiltis=radaras','Radar test opens private radar in a fresh window');
+ check(closed===5,'Notification closes on each click');
  console.log('PASS '+checks+' notification worker assertions');
 })().catch(error=>{console.error(error.stack);process.exitCode=1});
 """

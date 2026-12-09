@@ -267,9 +267,9 @@ def _send(info, private, kind, event_id):
             return super().request(method, url, **kwargs)
 
     payload = {"title": "AUTOVALTA", "body": "Gauta nauja kliento užklausa. Atverkite skiltį „Klientai“." if kind == "inquiry"
-               else "Pranešimai veikia. Čia pranešime apie naujas klientų užklausas.",
+               else "BANDOMASIS radaro pranešimas. Paspauskite ir atverkite radarą. Tai nėra naujas skelbimas.",
                "tag": "autovalta-" + kind + "-" + str(event_id),
-               "url": "/valdymas?skiltis=klientai" if kind == "inquiry" else "/valdymas?skiltis=nustatymai"}
+               "url": "/valdymas?skiltis=klientai" if kind == "inquiry" else "/valdymas?skiltis=radaras"}
     with NoRedirectSession() as session:
         session.trust_env = False
         return webpush(info, data=json.dumps(payload, ensure_ascii=False), vapid_private_key=Vapid(private),

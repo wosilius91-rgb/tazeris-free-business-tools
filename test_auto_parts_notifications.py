@@ -122,6 +122,22 @@ class PushLibraryContractTests(unittest.TestCase):
         self.assertNotIn(b"PRIVATE_", decoded)
         self.assertNotIn(payload["body"].encode(), request.body)
 
+    def test_radar_test_notification_is_explicitly_a_test_and_opens_private_radar(self):
+        info, browser_private, auth_secret = browser_subscription()
+        calls = []
+        def transport(session, request, **kwargs):
+            calls.append(request)
+            return response(201)
+        event = str(uuid.uuid4())
+        with patch.dict(os.environ, {"AUTO_PARTS_PUBLIC_ORIGIN": ORIGIN}), patch.object(requests.Session, "send", transport):
+            notifications._send(info, ec.generate_private_key(ec.SECP256R1()), "test", event)
+        self.assertEqual(len(calls), 1)
+        payload = json.loads(http_ece.decrypt(calls[0].body, private_key=browser_private, auth_secret=auth_secret, version="aes128gcm"))
+        self.assertEqual(payload["url"], "/valdymas?skiltis=radaras")
+        self.assertEqual(payload["tag"], "autovalta-test-" + event)
+        self.assertIn("BANDOMASIS", payload["body"])
+        self.assertIn("Tai nėra naujas skelbimas", payload["body"])
+
     def test_actual_library_propagates_redirect_and_timeout_without_second_request(self):
         info, _, _ = browser_subscription()
         private = ec.generate_private_key(ec.SECP256R1())

@@ -655,7 +655,18 @@ class RadarPostgresTests(unittest.TestCase):
                 self.assertEqual(item["title"], text)
                 self.assertEqual(call("/api/radar/state")[1]["counts"][status], 1)
                 self.assertEqual(call("/api/radar/items/" + item["id"], {"revision": before, "status": status})[0], 409)
-            self.assertEqual(call("/api/radar/items/" + item["id"], {"revision": item["revision"], "status": "sold"})[0], 400)
+            before = item["revision"]
+            code, response, _ = call("/api/radar/items/" + item["id"], {"revision": before, "status": "sold"})
+            self.assertEqual(code, 200)
+            item = response["item"]
+            self.assertEqual(item["status"], "sold")
+            self.assertEqual(item["revision"], before + 1)
+            self.assertEqual(call("/api/radar/state")[1]["counts"]["sold"], 1)
+            self.assertEqual(call("/api/radar/state")[1]["counts"]["all"], 0)
+            self.assertEqual(call("/api/radar/items")[1]["total"], 0)
+            self.assertEqual(call("/api/radar/items?status=sold")[1]["items"][0]["id"], item["id"])
+            self.assertEqual(call("/api/radar/items/" + item["id"], {"revision": before, "status": "new"})[0], 409)
+            self.assertEqual(call("/api/radar/items/" + item["id"], {"revision": item["revision"], "status": "seen"})[0], 400)
             self.assertEqual(call("/api/radar/items/" + str(uuid.uuid4()), {"revision": 1, "status": "seen"})[0], 404)
             self.assertEqual(call("/api/radar/items/" + item["id"], {"revision": item["revision"], "status": "seen"}, origin="https://foreign.example")[0], 403)
         with store.connection() as conn:
