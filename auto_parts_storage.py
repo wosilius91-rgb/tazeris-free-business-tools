@@ -210,7 +210,8 @@ def insert_item(payload, request_id=None, search_id=None, edit_revision=None):
             if queued is not None and queued[2] != "completed":
                 check_edit_revision(edit_revision,queued[5])
                 current_search = (queued[3] or {}).get("search_id") or (queued[4] or {}).get("review_id")
-                if current_search != search_id:
+                if (not current_search or current_search != search_id
+                        or (queued[3] or {}).get("state") == "failed"):
                     raise InventoryConflict("Vertinimas pasikeitė. Atverkite naujausią juodraštį ir patikrinkite kainas.")
             if queued is None:
                 # A caller cannot escape the private review fence by inventing

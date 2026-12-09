@@ -445,6 +445,10 @@ class EndToEnd(unittest.TestCase):
                 self.assertEqual(modified["status"],"needs_review")
                 self.assertIsNone(modified["draft"])
                 post("/api/items",dict(reviewed["draft"],request_id=review_key,photo=other,photos=[other],search_id=reviewed["draft"]["review_id"],edit_revision=modified["edit_revision"]),409)
+                # No current quote is not a valid revision: omitting the search
+                # ID must not revive discarded evidence after changing identity.
+                post("/api/items",dict(reviewed["draft"],request_id=review_key,photo=other,photos=[other],edit_revision=modified["edit_revision"]),409)
+                self.assertFalse(any(i["id"]==review_key for i in get("/api/items",200,True)["items"]))
                 self.assertFalse(any(i["id"]==review_key for i in get("/api/preview/items",200,True)["items"]))
                 post(review_path,review_data,200)
                 reviewed=next(j for j in get("/api/valuation-requests",200,True)["requests"] if j["id"]==review_key)
