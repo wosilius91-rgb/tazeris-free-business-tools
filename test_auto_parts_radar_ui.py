@@ -24,7 +24,8 @@ RADAR_MOCK = r'''<script>
  window.__seedRadarGroups=(count=500)=>{window.__radarState.groups=Array.from({length:count},(_,index)=>({id:'44444444-4444-4444-8444-'+String(index+1).padStart(12,'0'),name:index===499?'ŠVĖKŠNOS ŪKININKŲ ĮRANGA':index===1?'Ilga testinė grupė '+ 'Č'.repeat(100):'Testinė grupė '+String(index+1).padStart(3,'0'),url:'https://www.facebook.com/groups/synthetic-'+String(index+1).padStart(3,'0')+'/',enabled:true,revision:1}))};
  if(window.Notification)Notification.requestPermission=async()=>{window.__radarPermissionCalls++;return 'denied'};
  const nativeTimeout=window.setTimeout.bind(window);window.setTimeout=(fn,ms,...args)=>nativeTimeout(fn,window.__radarFastTimeout&&ms===20000?120:ms,...args);
- function state(){const s=clone(window.__radarState);s.counts={all:window.__radarItems.filter(item=>item.status!=='sold').length,new:0,seen:0,contacted:0,dismissed:0,sold:0};for(const item of window.__radarItems)s.counts[item.status]++;return s}
+ const qualifies=item=>['new','seen','contacted'].includes(item.status)&&item.price!=null&&item.price<=(window.__radarState.settings.max_price??1000)&&item.assessment?.verification==='owner_reported'&&item.assessment.purchase===item.price&&item.assessment.estimated_profit>=100;
+ function state(){const s=clone(window.__radarState);s.counts={all:window.__radarItems.filter(item=>item.status!=='sold').length,opportunities:window.__radarItems.filter(qualifies).length,new:0,seen:0,contacted:0,dismissed:0,sold:0};for(const item of window.__radarItems)s.counts[item.status]++;return s}
  window.__seedRadar=()=>{
   const group={id:'11111111-1111-4111-8111-111111111111',name:'Testinė grupė <img src=x onerror=alert(1)>',url:'https://www.facebook.com/groups/synthetic/',enabled:true,revision:1};
   window.__radarItems=Array.from({length:30},(_,index)=>({id:'22222222-2222-4222-8222-'+String(index+1).padStart(12,'0'),revision:1,status:'new',title:index===29?'Paskutinis testinis radijo skelbimas':'Testinis skelbimas '+(index+1),text:index===0?'Žinutė <img src=x onerror=alert(1)>':('Sintetinis tekstas. '.repeat(index===2?40:1)),url:index===0?'javascript:alert(1)':index===1?'https://facebook.com.invalid.example/groups/synthetic/posts/2/':'https://m.facebook.com/groups/synthetic/permalink/'+(index+1)+'/?tracking=private',group,price:index%2===0?null:12.50,location:index%2===0?'':'Testinė vietovė',currency:'EUR',published_at:null,first_seen_at:'2026-12-05T10:00:00+00:00',updated_at:'2026-12-05T10:00:00+00:00'}));
@@ -42,7 +43,7 @@ RADAR_MOCK = r'''<script>
   if(key==='GET state')value=state();
   else if(key==='GET items'){
    const q=(path.searchParams.get('q')||'').toLocaleLowerCase('lt'),status=path.searchParams.get('status')||'all',cursor=path.searchParams.get('cursor');
-   const all=window.__radarItems.filter(item=>(status==='all'?item.status!=='sold':item.status===status)&&(!q||[item.title,item.text,item.location,item.group.name].some(v=>v.toLocaleLowerCase('lt').includes(q))));
+   const all=window.__radarItems.filter(item=>(status==='all'?item.status!=='sold':status==='opportunities'?qualifies(item):item.status===status)&&(!q||[item.title,item.text,item.location,item.group.name].some(v=>v.toLocaleLowerCase('lt').includes(q))));
    if(path.searchParams.get('order')==='price')all.sort((a,b)=>(a.price??1000001)-(b.price??1000001));
    const offset=cursor?Number(cursor.replace('cursor-','')):0;if(!Number.isInteger(offset)||offset<0)return response({error:'Atnaujinkite sąrašą.'},400);
    value={items:clone(all.slice(offset,offset+24)),total:all.length,has_more:all.length>offset+24,next_cursor:all.length>offset+24?'cursor-'+(offset+24):null};
@@ -226,6 +227,16 @@ frame.addEventListener('load',async()=>{
   await until(()=>ready()&&cards()[0]?.textContent.includes('Numatomas pelnas:'),'private estimate saved');
   const assessment=w.__radarWrites.at(-1);check(assessment.key.endsWith('/assessment')&&assessment.data.resale===800.25&&assessment.data.expenses===200,'Estimate sends exact entered amounts');
   check(w.__radarItems[0].assessment.estimated_profit===100&&cards()[0].textContent.includes('Tikslas pasiektas')&&!cards()[0].querySelector('img'),'Estimated target and literal private evidence displayed safely');
+  const opportunities=d.querySelector('[data-radar-status="opportunities"]');
+  field('radarMaxPrice','1000');$('radarSettingsForm').requestSubmit();
+  await until(()=>ready()&&$('radarOpportunityNote').textContent.includes('1')&&w.__radarState.settings.max_price===1000,'opportunity budget saved');
+  opportunities.click();await until(()=>ready()&&cards().length===1,'qualified estimate visible');
+  check(opportunities.getAttribute('aria-pressed')==='true'&&w.__radarCalls.some(x=>x.key==='GET items'&&x.url.includes('status=opportunities')),'Qualified offers use server-side filter');
+  field('radarMaxPrice','500');$('radarSettingsForm').requestSubmit();
+  await until(()=>ready()&&cards().length===0,'below purchase budget hides estimate');
+  field('radarMaxPrice','1000');$('radarSettingsForm').requestSubmit();
+  await until(()=>ready()&&cards().length===1,'raising budget restores estimate');
+  d.querySelector('[data-radar-status="all"]').click();await until(()=>ready()&&cards().length===1,'return to all');
   const beforeRegister=w.__radarWrites.length;
   const register=()=>cards()[0].querySelector('[data-radar-register]').click();
   $('sharedAutoRecognize').checked=true;register();
