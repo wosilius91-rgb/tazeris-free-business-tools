@@ -1288,6 +1288,23 @@ const radar=(()=>{
    };
   }
   const actions=node('div','','radar-actions');
+  if(url&&!['sold','dismissed'].includes(item.status)){
+   const register=node('button','Registruoti nupirktą automobilį','secondary-button');
+   register.type='button';register.dataset.radarRegister='true';
+   register.onclick=()=>{
+    if(!admin||session!==sessionGeneration||!article.isConnected||write||stateRead||listRead||conflict)return;
+    // Never replace an open draft, pending upload, or unsubmitted model.
+    if(submissionId||uploadOperation||commitBusy||uploadAttempt||el('sharedPhoto').files.length||el('sharedHint').value.trim()||el('sharedDraftSave').disabled){
+     el('radarFeedStatus').textContent='Registracijoje jau yra duomenų. Pirmiausia užbaikite arba išsaugokite atvertą juodraštį.';return;
+    }
+    el('sharedAutoRecognize').checked=false;
+    el('sharedHint').value=text(item.title).slice(0,200);
+    showAdminPage('valuation');
+    el('sharedUploadStatus').textContent='Pavadinimas perkeltas iš radaro. Patikrinkite markę ir modelį, pridėkite savo nuotraukas. Faktinę savikainą ir pardavimo kainas įveskite patys.';
+    el('sharedHint').scrollIntoView({block:'center'});
+   };
+   actions.append(register);
+  }
   for(const [status,label] of [['seen','Peržiūrėta'],['contacted','Susisiekta'],['dismissed','Atmesti'],['sold','Patvirtinta, kad parduotas'],['new','Grąžinti į naujus']]){
    if(status===item.status||(status==='new'&&!['dismissed','sold'].includes(item.status))||(item.status==='sold'&&status!=='new'))continue;
    const button=node('button',label,'secondary-button');button.type='button';button.dataset.radarItemStatus=status;

@@ -226,6 +226,16 @@ frame.addEventListener('load',async()=>{
   await until(()=>ready()&&cards()[0]?.textContent.includes('Numatomas pelnas:'),'private estimate saved');
   const assessment=w.__radarWrites.at(-1);check(assessment.key.endsWith('/assessment')&&assessment.data.resale===800.25&&assessment.data.expenses===200,'Estimate sends exact entered amounts');
   check(w.__radarItems[0].assessment.estimated_profit===100&&cards()[0].textContent.includes('Tikslas pasiektas')&&!cards()[0].querySelector('img'),'Estimated target and literal private evidence displayed safely');
+  const beforeRegister=w.__radarWrites.length;
+  const register=()=>cards()[0].querySelector('[data-radar-register]').click();
+  $('sharedAutoRecognize').checked=true;register();
+  check(d.querySelector('[data-admin-page="valuation"]').getAttribute('aria-current')==='page'&&$('sharedHint').value==='Testinis automobilis','Radar opens manual car registration with source title');
+  check(!$('sharedAutoRecognize').checked&&$('sharedPurchaseCost').value===''&&$('sharedQuick').value===''&&$('sharedValuation').hidden,'Source prices are not actual costs or approved prices; no draft automatically created');
+  check(w.__radarWrites.length===beforeRegister,'Registration shortcut does not change radar, inventory or publication');
+  for(const size of [320,390]){frame.style.width=size+'px';await wait(30);check(d.documentElement.scrollWidth<=d.documentElement.clientWidth+2,'Registration fits '+size)}
+  field('sharedHint','Kitas nebaigtas automobilis');d.querySelector('[data-admin-page="radar"]').click();await until(()=>ready()&&cards().length===1,'radar return');
+  register();check(!$('radarPanel').hidden&&$('sharedHint').value==='Kitas nebaigtas automobilis'&&$('radarFeedStatus').textContent.includes('jau yra duomenų'),'Registration preserves unsaved input');
+  field('sharedHint','');
   field('radarPortalTitle','Privatus nepateiktas tekstas');
   w.__radarHold='POST settings';field('radarInclude','Privatus testinis tekstas');$('radarSettingsForm').requestSubmit();await until(()=>w.__radarHolds.length===1,'old session save');const oldSave=w.__radarHolds.shift();
   $('sharedLogout').click();await until(()=>$('sharedAdmin').hidden,'logout while saving');oldSave.resolve();await wait(30);
