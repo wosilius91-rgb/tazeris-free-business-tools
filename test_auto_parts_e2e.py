@@ -344,6 +344,42 @@ class EndToEnd(unittest.TestCase):
                 public_car=next(i for i in get("/api/preview/items",200,True)["items"] if i["id"]==manual_key)
                 self.assertEqual(public_car["kind"],"car")
                 self.assertNotIn("purchase_cost_cents",public_car)
+                # Owner observations cannot publish and cannot impersonate channel confirmation.
+                observed_path="/api/items/"+manual_key+"/publication-observation"
+                listing_path="/api/items/"+manual_key+"/publications"
+                observation={"action":"link","confirm":True,"revision":car["revision"],
+                    "url":"https://www.facebook.com/marketplace/item/987654321012345/?tracking=test","price":"80.00"}
+                post(observed_path,observation,401,False)
+                post(observed_path,observation,403,True,False)
+                post(observed_path,dict(observation,confirm=False),400)
+                post(observed_path,dict(observation,url="https://example.invalid/987654321012345"),400)
+                post(observed_path,dict(observation,revision=car["revision"]+1),409)
+                first=post(observed_path,observation,200)[0]
+                self.assertEqual(post(observed_path,observation,200)[0],first)
+                self.assertEqual(first["connectors"]["facebook_marketplace"],"not_connected")
+                self.assertEqual(len(first["listings"]),1)
+                self.assertEqual(first["listings"][0]["status"],"owner_reported_active")
+                self.assertEqual(first["listings"][0]["external_url"],"https://www.facebook.com/marketplace/item/987654321012345/")
+                self.assertEqual(first["listings"][0]["last_price_cents"],8000)
+                self.assertFalse(any(j["platform"]=="facebook_marketplace" and j["action"]=="publish" and j["status"]=="blocked" for j in first["jobs"]))
+                post(observed_path,dict(observation,url="https://www.facebook.com/marketplace/item/987654321012346/"),409)
+                close={"action":"report_closed","confirm":True,"revision":car["revision"],
+                    "platform":"facebook_marketplace","external_id":"987654321012345"}
+                post(observed_path,close,409)
+                updated_car=post("/api/items/"+manual_key+"/price",{"quick":75,"revision":car["revision"]},200)[0]
+                pending=get(listing_path,200,True)
+                self.assertTrue(any(j["platform"]=="facebook_marketplace" and j["action"]=="update" and j["price_cents"]==7500 and j["status"]=="blocked" for j in pending["jobs"]))
+                sold_car=post("/api/items/"+manual_key+"/sell",{"actual_price":75,"revision":updated_car["revision"]},200)[0]
+                close["revision"]=sold_car["revision"]
+                pending=get(listing_path,200,True)
+                self.assertTrue(any(j["platform"]=="facebook_marketplace" and j["action"]=="close" and j["status"]=="blocked" for j in pending["jobs"]))
+                self.assertFalse(any(j["action"] in ("publish","update") and j["status"]=="blocked" for j in pending["jobs"]))
+                reported=post(observed_path,close,200)[0]
+                self.assertEqual(reported["listings"][0]["status"],"owner_reported_closed")
+                self.assertTrue(any(j["action"]=="close" and j["status"]=="blocked" for j in reported["jobs"]))
+                self.assertEqual(post(observed_path,close,200)[0],reported)
+                get(listing_path,401)
+                self.assertEqual(get("/api/items",200),{"items":[]})
                 with store.connection() as conn:
                     self.assertEqual(conn.execute("SELECT count(*) FROM auto_parts_cost_audit WHERE item_id=%s",(manual_key,)).fetchone()[0],1)
                 self.assertFalse(queue.apply_one(dict(result,id=manual_key)))

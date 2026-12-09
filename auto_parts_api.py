@@ -269,6 +269,14 @@ def handle(h):
                 revoke_session(h)
                 reply(h,200,{"ok":True},auth.clear_cookie())
             elif not admin(h): reply(h,401,{"error":"Unauthorized"})
+            elif re.fullmatch(r"/api/items/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/publication-observation",path):
+                import auto_parts_publication as publication
+                try:
+                    result=publication.record_manual_observation(path.split("/")[3],body(h,8192))
+                except store.InventoryConflict:
+                    reply(h,409,{"error":"Skelbimas jau susietas arba automobilio duomenys pasikeitė. Atnaujinkite sandėlį."})
+                else:
+                    reply(h,200 if result is not None else 404,result if result is not None else {"error":"Not found"})
             elif path=="/api/settings":
                 import auto_parts_settings as settings
                 reply(h,200,settings.save(body(h,32768)))
