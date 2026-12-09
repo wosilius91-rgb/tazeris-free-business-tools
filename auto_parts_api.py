@@ -350,7 +350,7 @@ def handle(h):
                     # the draft since begin_search committed its lease.
                     reply(h,409,{"error":"Juodraštis pakeistas. Ieškokite iš naujo."})
                 else:
-                    status,result=h.price_results(name.strip(),permission=lambda: queue.search_claim_current(key,name.strip(),token))
+                    status,result=queue.search_for_claim(key,name.strip(),token,h.price_results)
                     if not queue.finish_search(key,token,status,result):
                         reply(h,409,{"error":"Juodraštis pakeistas. Ieškokite iš naujo."})
                     else:
