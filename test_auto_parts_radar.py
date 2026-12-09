@@ -227,6 +227,35 @@ class RadarPostgresTests(unittest.TestCase):
         state = radar.state()
         return radar.update_settings({"revision": state["revision"], "settings": {**state["settings"], **values}})
 
+    def test_owner_assessment_lifecycle_and_exact_source_reimport(self):
+        raw = listing(url="https://autoplius.lt/skelbimai/test-car-12345678.html", price=700)
+        item = radar.ingest_portal(raw)["item"]
+        data = {"revision": item["revision"], "resale": 950, "expenses": 150,
+                "evidence_type": "buyer_offer", "evidence": "Sintetinis pirkėjo pasiūlymas"}
+        path = "/api/radar/items/" + item["id"] + "/assessment"
+        with self.http() as call:
+            self.assertEqual(call(path, data, authorized=False)[0], 401)
+            self.assertEqual(call(path, data, origin="https://foreign.example")[0], 403)
+            self.assertEqual(call(path, {**data, "evidence": ""})[0], 400)
+            code, result, _ = call(path, data)
+            self.assertEqual(code, 200)
+            assessment = result["item"]["assessment"]
+            self.assertEqual(assessment["estimated_profit"], 100)
+            self.assertTrue(assessment["target_met"])
+            self.assertEqual(assessment["verification"], "owner_reported")
+            self.assertEqual(call(path, data)[0], 409)
+            current = result["item"]
+            self.assertEqual(call(path, {**data, "revision": current["revision"]})[1]["item"]["revision"], current["revision"])
+            self.assertEqual(radar.ingest_portal(raw)["item"]["assessment"], assessment)
+            self.assertIsNone(radar.ingest_portal({**raw, "price": 800})["item"]["assessment"])
+            current = radar.items()["items"][0]
+            loss = call(path, {**data, "revision": current["revision"], "resale": 700})[1]["item"]["assessment"]
+            self.assertEqual(loss["estimated_profit"], -250)
+            self.assertFalse(loss["target_met"])
+            current = radar.items()["items"][0]
+            sold = radar.update_item(current["id"], {"revision": current["revision"], "status": "sold"})["item"]
+            self.assertEqual(call(path, {**data, "revision": sold["revision"]})[0], 400)
+
     def seed_groups(self, count=499):
         # Prepare capacity efficiently in this test's disposable schema. The
         # boundary writes below still use the real API and transaction locks.

@@ -1260,6 +1260,33 @@ const radar=(()=>{
   article.append(node('p',text(item.location)||'Vietovė nenurodyta','radar-meta'),node('p',(item.group?.id===null?'Šaltinis: ':'Grupė: ')+(text(item.group?.name)||'Nenurodyta'),'radar-meta'));
   const published=customerDate(item.published_at||''),seen=customerDate(item.first_seen_at||'');if(published)article.append(node('p','Paskelbta: '+published,'radar-meta'));else if(seen)article.append(node('p','Gauta: '+seen,'radar-meta'));
   const url=safeFacebook(item.url)||safePortal(item.url);if(url){const original=node('a',item.group?.id===null?'Atverti originalų skelbimą ↗':'Atverti originalą „Facebook“ ↗','radar-original');original.href=url;original.target='_blank';original.rel='noopener noreferrer';article.append(original)}else article.append(node('p','Tinkama originalo nuoroda nepateikta.','radar-help'));
+  if(item.status!=='sold'&&typeof item.price==='number'&&Number.isFinite(item.price)){
+   const a=item.assessment,details=node('details',''),summary=node('summary','Pelningumo vertinimas');
+   details.append(summary,node('p','Tik savininko vertinimas, ne garantuotas pelnas. Tikslas: bent 100 € iki mokesčių po tiesioginių išlaidų.','radar-help'));
+   if(a&&typeof a.estimated_profit==='number'){
+    details.append(node('p','Numatomas pelnas: '+euro(a.estimated_profit)+' · '+(a.target_met?'Tikslas pasiektas':'Tikslas nepasiektas'),'radar-meta'),node('p','Savininko pagrindimas: '+text(a.evidence),'radar-copy'));
+    summary.textContent='Numatomas pelnas: '+euro(a.estimated_profit);
+   }
+   const form=node('form',''),resale=node('input',''),expenses=node('input',''),kind=node('select',''),evidence=node('textarea',''),submit=node('button','Išsaugoti vertinimą','secondary-button');
+   function field(label,input){const wrap=node('label',label);wrap.append(input);form.append(wrap)}
+   for(const [label,input,value] of [['Greito pardavimo kaina, €',resale,a?.resale],['Visos numatomos tiesioginės išlaidos, €',expenses,a?.expenses]]){
+    input.type='text';input.inputMode='decimal';input.required=true;input.maxLength=12;input.value=value==null?'':String(value);field(label,input);
+   }
+   for(const [value,label] of [['comparable','Patikrinti panašūs skelbimai'],['buyer_offer','Faktinis pirkėjo pasiūlymas']]){const option=node('option',label);option.value=value;kind.append(option)}
+   kind.value=a?.evidence_type||'comparable';field('Kainos pagrindas',kind);evidence.required=true;evidence.maxLength=1000;evidence.value=text(a?.evidence);evidence.placeholder='Nuorodos arba pasiūlymo faktai';field('Kainos pagrindimas',evidence);
+   submit.type='submit';form.append(submit);details.append(form);article.append(details);
+   form.onsubmit=async e=>{
+    e.preventDefault();if(!admin||session!==sessionGeneration||!article.isConnected||write||stateRead||listRead||conflict)return;
+    const parse=input=>{const value=input.value.trim().replace(',','.');return /^[0-9]{1,7}(?:\.[0-9]{1,2})?$/.test(value)?Number(value):null};
+    const sale=parse(resale),cost=parse(expenses);
+    if(sale===null||cost===null||!evidence.value.trim()){el('radarFeedStatus').textContent='Įrašykite abi sumas ir kainos pagrindimą.';return}
+    const saved=await change('items/'+item.id+'/assessment',{revision:item.revision,resale:sale,expenses:cost,evidence_type:kind.value,evidence:evidence.value.trim()},'radarFeedStatus',data=>{
+     if(!data.item||data.item.id!==item.id||!data.item.assessment)throw Error('Vertinimo nepavyko perskaityti.');
+     el('radarFeedStatus').textContent='Privatus vertinimas išsaugotas.';
+    },true);
+    if(saved&&admin&&session===sessionGeneration&&!conflict){void loadItems(false);void loadState(false)}
+   };
+  }
   const actions=node('div','','radar-actions');
   for(const [status,label] of [['seen','Peržiūrėta'],['contacted','Susisiekta'],['dismissed','Atmesti'],['sold','Patvirtinta, kad parduotas'],['new','Grąžinti į naujus']]){
    if(status===item.status||(status==='new'&&!['dismissed','sold'].includes(item.status))||(item.status==='sold'&&status!=='new'))continue;

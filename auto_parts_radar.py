@@ -450,7 +450,8 @@ def matches(settings, listing):
 def _item(row):
     key, payload, status, revision, created, updated = row
     return {**{field: payload[field] for field in _ITEM_FIELDS}, "id": str(key), "status": status,
-            "revision": revision, "first_seen_at": _iso(created), "updated_at": _iso(updated)}
+            "revision": revision, "first_seen_at": _iso(created), "updated_at": _iso(updated),
+            "assessment": payload.get("assessment")}
 
 
 _ITEM_SELECT = "SELECT id,payload,status,revision,first_seen_at,updated_at FROM auto_parts_radar_items"
@@ -669,6 +670,46 @@ def update_item(key, data):
         return {"item": _item(conn.execute(_ITEM_SELECT + " WHERE id=%s", (key,)).fetchone())}
 
 
+def assess_item(key, data):
+    """Private owner estimate, not independently verified prices or actual profit.
+
+    A changed source observation invalidates the estimate; an exact reimport
+    preserves it because the observation hash excludes the assessment.
+    """
+    key = _identifier(key)
+    _object(data, ("revision", "resale", "expenses", "evidence_type", "evidence"))
+    expected = _revision(data["revision"])
+    resale, expenses = _money(data["resale"]), _money(data["expenses"])
+    if resale is None or expenses is None:
+        raise RadarError("Įrašykite greito pardavimo kainą ir visas numatomas tiesiogines išlaidas.")
+    if data["evidence_type"] not in ("comparable", "buyer_offer"):
+        raise RadarError("Pasirinkite kainos pagrindą.")
+    evidence = _text(data["evidence"], 1000, "Kainos pagrindimas", required=True, multiline=True)
+    with store.connection() as conn:
+        initialize(conn)
+        _config(conn, write=True)
+        existing = conn.execute(_ITEM_SELECT + " WHERE id=%s", (key,)).fetchone()
+        if existing is None:
+            raise RadarNotFound("Skelbimas nerastas.")
+        _check_revision(expected, existing[3])
+        payload = dict(existing[1])
+        purchase = payload["price"]
+        if purchase is None or existing[2] == "sold":
+            raise RadarError("Vertinti galima tik neparduotą skelbimą su nurodyta kaina.")
+        profit = Decimal(str(resale)) - Decimal(str(expenses)) - Decimal(str(purchase))
+        assessment = {"purchase": purchase, "resale": resale, "expenses": expenses,
+                      "estimated_profit": float(profit), "target_met": profit >= Decimal("100"),
+                      "evidence_type": data["evidence_type"], "evidence": evidence,
+                      "verification": "owner_reported"}
+        if payload.get("assessment") != assessment:
+            payload["assessment"] = assessment
+            conn.execute("""UPDATE auto_parts_radar_items SET payload=%s::jsonb,
+                revision=revision+1,updated_at=now() WHERE id=%s""",
+                (json.dumps(payload, ensure_ascii=False), key))
+            conn.execute("UPDATE auto_parts_radar_config SET feed_revision=feed_revision+1 WHERE id=1")
+        return {"item": _item(conn.execute(_ITEM_SELECT + " WHERE id=%s", (key,)).fetchone())}
+
+
 def handle(h):
     from auto_parts_api import admin, body, reply
     from auto_parts_origin import valid_origin
@@ -685,7 +726,8 @@ def handle(h):
     try:
         group = re.fullmatch(r"/api/radar/groups/([^/]+)(/delete)?", path)
         item = re.fullmatch(r"/api/radar/items/([^/]+)", path)
-        known = path in ("/api/radar/state", "/api/radar/settings", "/api/radar/groups", "/api/radar/items", "/api/radar/manual", "/api/radar/portal", "/api/radar/monitoring") or group or item
+        assessment = re.fullmatch(r"/api/radar/items/([^/]+)/assessment", path)
+        known = path in ("/api/radar/state", "/api/radar/settings", "/api/radar/groups", "/api/radar/items", "/api/radar/manual", "/api/radar/portal", "/api/radar/monitoring") or group or item or assessment
         if not known:
             reply(h, 404, {"error": "Radaro veiksmas nerastas."})
             return True
@@ -706,6 +748,8 @@ def handle(h):
             result = ingest(data["group_id"], data["listing"])
         elif h.command == "POST" and path == "/api/radar/portal":
             result = ingest_portal(body(h, 32768))
+        elif h.command == "POST" and assessment:
+            result = assess_item(assessment.group(1), body(h, 8192))
         elif h.command == "POST" and item:
             result = update_item(item.group(1), body(h, 2048))
         elif h.command == "POST" and path == "/api/radar/monitoring":
