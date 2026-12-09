@@ -72,10 +72,18 @@ def record_sale_closures(conn, inventory_id):
     This does NOT claim that an external listing was closed.
     """
     initialize(conn)
-    rows = conn.execute("""SELECT platform, COALESCE(last_price_cents,0)
-        FROM auto_parts_external_listings
-        WHERE inventory_id=%s AND external_id IS NOT NULL
-          AND status NOT IN ('closed','confirmed_closed')""",
+    # Closure is tied to the linked listing, not the last observed price.
+    # Sale and owner observations already lock the same inventory row.
+    # Preserve earlier closure intentions even when an owner corrects the
+    # observed external price after sale; do not generate another close job.
+    rows = conn.execute("""SELECT l.platform, COALESCE(l.last_price_cents,0)
+        FROM auto_parts_external_listings l
+        WHERE l.inventory_id=%s AND l.external_id IS NOT NULL
+          AND l.status NOT IN ('closed','confirmed_closed')
+          AND NOT EXISTS (
+            SELECT 1 FROM auto_parts_listing_jobs j
+            WHERE j.inventory_id=l.inventory_id AND j.platform=l.platform
+              AND j.action='close')""",
         (inventory_id,)).fetchall()
     for platform, price in rows:
         record_blocked(conn, inventory_id, platform, "close", int(price))
