@@ -569,7 +569,7 @@ class RadarPostgresTests(unittest.TestCase):
             self.assertEqual(headers["Cache-Control"], "no-store")
             self.assertEqual(call("/api/radar/items", authorized=False)[0], 401)
         for item in beyond["items"]:
-            self.assertEqual(set(item), {*radar._ITEM_FIELDS, "id", "status", "revision", "first_seen_at", "updated_at"})
+            self.assertEqual(set(item), {*radar._ITEM_FIELDS, "id", "status", "revision", "first_seen_at", "updated_at", "assessment"})
             self.assertNotIn("search_text", item)
             self.assertNotIn("content_hash", item)
 

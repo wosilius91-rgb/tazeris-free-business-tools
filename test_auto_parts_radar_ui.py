@@ -64,6 +64,12 @@ RADAR_MOCK = r'''<script>
    const item=existing||{id:'55555555-5555-4555-8555-555555555555',status:'new',revision:1,first_seen_at:'2026-12-09T08:00:00+00:00',updated_at:'2026-12-09T08:00:00+00:00',published_at:null,group:{id:null,name:'Autoplius.lt',url:data.url}};
    Object.assign(item,data);if(!existing)window.__radarItems.push(item);
    value={accepted:true,duplicate:!!existing,item:clone(item)};
+  }else if(/^POST items\/[a-f0-9-]{36}\/assessment$/.test(key)){
+   const item=window.__radarItems.find(item=>item.id===path.pathname.split('/')[4]);if(!item)return response({error:'Skelbimas nerastas.'},404);
+   if(item.revision!==data.revision)return response({error:'Skelbimo būsena pasikeitė.'},409);
+   const profit=data.resale-data.expenses-item.price;
+   item.assessment={purchase:item.price,resale:data.resale,expenses:data.expenses,estimated_profit:profit,target_met:profit>=100,evidence_type:data.evidence_type,evidence:data.evidence,verification:'owner_reported'};
+   item.revision++;value={item:clone(item)};
   }else if(/^POST items\/[a-f0-9-]{36}$/.test(key)){
    const item=window.__radarItems.find(item=>item.id===path.pathname.split('/').pop());if(!item)return response({error:'Skelbimas nerastas.'},404);
    if(item.revision!==data.revision)return response({error:'Skelbimo būsena pasikeitė. Atnaujinkite sąrašą.'},409);
@@ -212,7 +218,14 @@ frame.addEventListener('load',async()=>{
   await until(()=>cards().length===1&&ready()&&$('radarPortalStatus').textContent.includes('išsaugotas'),'portal capture');
   const portal=w.__radarWrites.at(-1);check(portal.key==='POST portal'&&portal.data.price===500.25&&portal.data.location==='Klaipėda'&&!portal.data.url.includes('tracking'),'Actual entered price and original link preserved');
   check(cards()[0].textContent.includes('Šaltinis: Autoplius.lt')&&cards()[0].querySelector('a').href==='https://autoplius.lt/skelbimai/test-12345678.html'&&cards()[0].querySelector('a').rel==='noopener noreferrer','Portal link opens safely');
-  for(const size of [320,390]){frame.style.width=size+'px';await wait(30);check(d.documentElement.scrollWidth<=d.documentElement.clientWidth+2,'Portal form fits '+size)}
+  const estimate=cards()[0].querySelector('details');estimate.open=true;
+  const [sale,cost]=estimate.querySelectorAll('input');sale.value='800,25';cost.value='200';
+  estimate.querySelector('select').value='buyer_offer';estimate.querySelector('textarea').value='Sintetinis pasiūlymas <img src=x onerror=alert(1)>';
+  for(const size of [320,390]){frame.style.width=size+'px';await wait(30);check(d.documentElement.scrollWidth<=d.documentElement.clientWidth+2,'Portal and estimate forms fit '+size)}
+  estimate.querySelector('form').requestSubmit();
+  await until(()=>ready()&&cards()[0]?.textContent.includes('Numatomas pelnas:'),'private estimate saved');
+  const assessment=w.__radarWrites.at(-1);check(assessment.key.endsWith('/assessment')&&assessment.data.resale===800.25&&assessment.data.expenses===200,'Estimate sends exact entered amounts');
+  check(w.__radarItems[0].assessment.estimated_profit===100&&cards()[0].textContent.includes('Tikslas pasiektas')&&!cards()[0].querySelector('img'),'Estimated target and literal private evidence displayed safely');
   field('radarPortalTitle','Privatus nepateiktas tekstas');
   w.__radarHold='POST settings';field('radarInclude','Privatus testinis tekstas');$('radarSettingsForm').requestSubmit();await until(()=>w.__radarHolds.length===1,'old session save');const oldSave=w.__radarHolds.shift();
   $('sharedLogout').click();await until(()=>$('sharedAdmin').hidden,'logout while saving');oldSave.resolve();await wait(30);
