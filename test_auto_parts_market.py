@@ -345,6 +345,21 @@ class OriginalOfferTests(unittest.TestCase):
                 self.assertIsNotNone(self.parse(data))
         self.assertIsNone(self.parse(product(title=IDENTITY['name']+' complete kit')))
 
+    def test_offer_text_cannot_hide_condition_or_bundle_conflicts(self):
+        for field in ("name", "description"):
+            for note in ("Brand new in original box, never used.",
+                         "Nenaudota, originalioje pakuotėje.",
+                         "Includes microphone, speaker and mounting bracket.",
+                         "Parduodama su mikrofonu."):
+                with self.subTest(field=field, note=note):
+                    self.assertIsNone(self.parse(product(**{field: note})))
+            for note in ("Used, like new.", "Microphone and speaker not included.",
+                         "Works with compatible microphone and speaker."):
+                with self.subTest(field=field, note=note):
+                    self.assertIsNotNone(self.parse(product(**{field: note})))
+            with self.subTest(field=field, condition="new"):
+                self.assertIsNone(self.parse(product(condition="NewCondition", **{field: "Used in good condition."})))
+
     def test_structured_model_and_observed_mpn_must_not_contradict_title(self):
         identity = {**IDENTITY,'search_query':'Sepura SCC3 control head',
                     'name':'Sepura SCC3 valdymo pultas','visible_codes':['300-01808']}
