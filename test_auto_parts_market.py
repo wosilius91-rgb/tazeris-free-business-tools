@@ -398,6 +398,20 @@ class OriginalOfferTests(unittest.TestCase):
         self.assertIsNone(market.parse_product_page(URL1, meta + '<meta property="og:description" content="Broken housing">', IDENTITY, now=NOW))
         self.assertIsNotNone(self.parse(extra='<meta name="description" content="Veikimas nepatikrintas">'))
 
+    def test_ended_seller_notes_veto_stale_in_stock_metadata(self):
+        for note in ("Prekė jau parduota. Dėkojame.", "Skelbimas nebegalioja.", "Item has been sold.", "Parduota"):
+            with self.subTest(note=note):
+                data = product()
+                data["description"] = note
+                self.assertIsNone(self.parse(data))
+                self.assertIsNone(self.parse(extra='<meta property="og:description" content="' + html.escape(note, quote=True) + '">'))
+                self.assertIsNone(self.parse(product(description=note)))
+        for note in ("Pažeistas korpusas", "Appareil en panne", "Broken housing"):
+            with self.subTest(note=note):
+                self.assertIsNone(self.parse(product(description=note)))
+        self.assertIsNotNone(self.parse(product(description="Veikimas nepatikrintas")))
+        self.assertIsNotNone(self.parse(product(description="Parduodama radijo stotelė")))
+
     def test_model_in_url_or_recommendation_is_not_enough(self):
         self.assertIsNone(self.parse(product(title="President Harry CB radijo stotelė")))
         data = {"@type": "ItemList", "itemListElement": [{"@type": "ListItem", "item": product()}]}
