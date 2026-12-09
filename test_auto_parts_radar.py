@@ -680,6 +680,37 @@ class RadarPostgresTests(unittest.TestCase):
         with store.connection() as conn:
             self.assertEqual(conn.execute("SELECT count(*) FROM auto_parts_inventory").fetchone()[0], 0)
 
+    def test_direct_group_alert_import_deduplicates_with_saved_group_and_preserves_sold(self):
+        raw = listing(title="Testinis automobilis", price=500)
+        with self.http() as call:
+            self.assertEqual(call("/api/radar/portal", raw, authorized=False)[0], 401)
+            self.assertEqual(call("/api/radar/portal", raw, origin="https://foreign.example")[0], 403)
+            code, result, _ = call("/api/radar/portal", raw)
+            self.assertEqual(code, 200)
+            first = result["item"]
+            self.assertIsNone(first["group"]["id"])
+            self.assertEqual(first["group"]["url"], GROUP_URL)
+            _, group = self.group()
+            linked = radar.ingest(group["id"], raw)["item"]
+            self.assertEqual(first["id"], linked["id"])
+            self.assertEqual(linked["group"]["id"], group["id"])
+            sold = radar.update_item(linked["id"], {"revision": linked["revision"], "status": "sold"})["item"]
+            code, repeat, _ = call("/api/radar/portal", {**raw, "url": "https://m.facebook.com/groups/123456/permalink/0001/?ref=share"})
+            self.assertEqual(code, 200)
+            self.assertTrue(repeat["duplicate"])
+            self.assertEqual(repeat["item"]["id"], first["id"])
+            self.assertEqual(repeat["item"]["group"]["id"], group["id"])
+            self.assertEqual(repeat["item"]["status"], "sold")
+            self.assertEqual(repeat["item"]["revision"], sold["revision"])
+            self.assertEqual(radar.items()["total"], 0)
+            self.assertEqual(radar.items("status=sold")["total"], 1)
+            self.assertFalse(call("/api/radar/state")[1]["notifications_active"])
+
+    def test_disabled_group_is_not_bypassed_by_direct_import(self):
+        self.group(enabled=False)
+        self.assertEqual(radar.ingest_portal(listing())["reason"], "group_disabled")
+        self.assertEqual(radar.items()["total"], 0)
+
     def test_confirmed_sold_portal_listing_archived_and_not_reopened_by_duplicate(self):
         raw = listing(url="https://autoplius.lt/skelbimai/test-car-12345678.html",
                       title="Testinis automobilis", price=500)
