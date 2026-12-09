@@ -195,10 +195,15 @@ def initialize(conn):
     objects = """SELECT to_regclass('auto_parts_radar_config'), to_regclass('auto_parts_radar_groups'),
         to_regclass('auto_parts_radar_items'), to_regclass('auto_parts_radar_groups_active_url'),
         to_regclass('auto_parts_radar_items_recent')"""
-    if all(conn.execute(objects).fetchone()):
+    def current_schema():
+        return (all(conn.execute(objects).fetchone()) and
+                conn.execute("""SELECT NOT attnotnull FROM pg_attribute
+                    WHERE attrelid='auto_parts_radar_items'::regclass
+                    AND attname='group_id' AND NOT attisdropped""").fetchone()[0])
+    if current_schema():
         return
     conn.execute("SELECT pg_advisory_xact_lock(hashtextextended('autovalta-radar-schema-v1',0))")
-    if all(conn.execute(objects).fetchone()):
+    if current_schema():
         return
     conn.execute("""CREATE TABLE IF NOT EXISTS auto_parts_radar_config (
         id smallint PRIMARY KEY CHECK (id=1), settings jsonb NOT NULL,
@@ -214,12 +219,15 @@ def initialize(conn):
     conn.execute("""CREATE UNIQUE INDEX IF NOT EXISTS auto_parts_radar_groups_active_url
         ON auto_parts_radar_groups (url) WHERE deleted_at IS NULL""")
     conn.execute("""CREATE TABLE IF NOT EXISTS auto_parts_radar_items (
-        id uuid PRIMARY KEY, group_id uuid NOT NULL REFERENCES auto_parts_radar_groups(id),
+        id uuid PRIMARY KEY, group_id uuid REFERENCES auto_parts_radar_groups(id),
         source_key text NOT NULL UNIQUE, payload jsonb NOT NULL, search_text text NOT NULL,
         content_hash text NOT NULL CHECK (length(content_hash)=64),
         status text NOT NULL DEFAULT 'new' CHECK (status IN ('new','seen','contacted','dismissed')),
         revision bigint NOT NULL DEFAULT 1 CHECK (revision>0),
         first_seen_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now())""")
+    # Existing group observations retain their foreign keys; standalone portal
+    # observations have no Facebook group. No rows are removed or rewritten.
+    conn.execute("ALTER TABLE auto_parts_radar_items ALTER COLUMN group_id DROP NOT NULL")
     conn.execute("""CREATE INDEX IF NOT EXISTS auto_parts_radar_items_recent
         ON auto_parts_radar_items (first_seen_at DESC,id DESC)""")
     conn.execute("""INSERT INTO auto_parts_radar_config (id,settings) VALUES (1,%s::jsonb)
@@ -352,7 +360,39 @@ def monitoring(data):
     return state()
 
 
-def _listing(data):
+def portal_original(value):
+    """Recognize only direct listing URLs, without contacting any portal."""
+    value = _text(value, 2048, "Originali skelbimo nuoroda", required=True)
+    if any(char.isspace() for char in value) or "\\" in value:
+        raise RadarError("Įrašykite tiesioginę skelbimo nuorodą.")
+    try:
+        parsed = urlsplit(value)
+        host = parsed.hostname or ""
+        if parsed.scheme != "https" or parsed.netloc.lower() != host or parsed.username or parsed.password or parsed.port is not None:
+            raise ValueError
+        host = host.removeprefix("www.")
+        path = parsed.path
+        if host in ("autoplius.lt", "skelbiu.lt"):
+            match = re.fullmatch(r"/skelbimai/[A-Za-z0-9][A-Za-z0-9._~-]*-([0-9]{5,15})\.html", path)
+            label = {"autoplius.lt": "Autoplius.lt", "skelbiu.lt": "Skelbiu.lt"}[host]
+        elif host == "autogidas.lt":
+            match = re.fullmatch(r"/skelbimas/(?:[A-Za-z0-9._~-]+-)?([0-9]{5,15})\.html", path)
+            label = "Autogidas.lt"
+        elif host in ("facebook.com", "m.facebook.com"):
+            match = re.fullmatch(r"/marketplace/item/([0-9]{5,30})/?", path)
+            host, label = "facebook.com", "Facebook Marketplace"
+        else:
+            raise ValueError
+        if not match:
+            raise ValueError
+        canonical_host = "www." + host if host in ("skelbiu.lt", "facebook.com") else host
+        canonical_path = "/marketplace/item/" + match[1] + "/" if host == "facebook.com" else path
+        return "https://" + canonical_host + canonical_path, "portal:" + host + ":" + match[1], label
+    except (ValueError, UnicodeError):
+        raise RadarError("Įrašykite originalų Autoplius, Autogidas, Skelbiu arba Facebook Marketplace skelbimą, ne paieškos ar bendrinimo nuorodą.") from None
+
+
+def _listing(data, *, standalone=False):
     required = {"url", "title", "currency"}
     optional = {"text", "price", "location", "published_at"}
     if not isinstance(data, dict) or not required.issubset(data) or set(data) - required - optional:
@@ -370,7 +410,7 @@ def _listing(data):
             published = _iso(stamp)
         except (ValueError, OverflowError):
             raise RadarError("Netinkama skelbimo paskelbimo data.") from None
-    return {"url": post_url(data["url"]), "title": _text(data["title"], 200, "Skelbimo pavadinimas", required=True),
+    return {"url": portal_original(data["url"])[0] if standalone else post_url(data["url"]), "title": _text(data["title"], 200, "Skelbimo pavadinimas", required=True),
             "text": _text(data.get("text", ""), 4000, "Skelbimo tekstas", multiline=True),
             "price": _money(data.get("price")), "currency": "EUR",
             "location": _text(data.get("location", ""), 120, "Skelbimo vietovė"), "published_at": published}
@@ -441,6 +481,35 @@ def ingest(group_id, data):
             item_id = uuid.uuid4()
             conn.execute("""INSERT INTO auto_parts_radar_items (id,group_id,source_key,payload,search_text,content_hash)
                 VALUES (%s,%s,%s,%s::jsonb,%s,%s)""", (item_id, key, source_key, json.dumps(payload, ensure_ascii=False), search_text, digest))
+            conn.execute("UPDATE auto_parts_radar_config SET feed_revision=feed_revision+1 WHERE id=1")
+        item = conn.execute(_ITEM_SELECT + " WHERE id=%s", (item_id,)).fetchone()
+        return {"accepted": True, "duplicate": existing is not None, "item": _item(item)}
+
+
+def ingest_portal(data):
+    """Owner-entered observation only; never fetch URLs or send notifications."""
+    payload = _listing(data, standalone=True)
+    url, source_key, label = portal_original(payload["url"])
+    payload["group"] = {"id": None, "name": label, "url": url}
+    digest = _hash(payload)
+    search_text = normalize(" ".join((payload["title"], payload["text"], payload["location"], label)))
+    with store.connection() as conn:
+        initialize(conn)
+        config = _config(conn, write=True)
+        if not matches(config[0], payload):
+            return {"accepted": False, "reason": "filtered", "duplicate": False, "item": None}
+        existing = conn.execute("SELECT id,content_hash FROM auto_parts_radar_items WHERE source_key=%s", (source_key,)).fetchone()
+        if existing:
+            item_id = existing[0]
+            if not hmac.compare_digest(existing[1], digest):
+                conn.execute("""UPDATE auto_parts_radar_items SET payload=%s::jsonb,search_text=%s,
+                    content_hash=%s,revision=revision+1,updated_at=now() WHERE id=%s""",
+                    (json.dumps(payload, ensure_ascii=False), search_text, digest, item_id))
+                conn.execute("UPDATE auto_parts_radar_config SET feed_revision=feed_revision+1 WHERE id=1")
+        else:
+            item_id = uuid.uuid4()
+            conn.execute("""INSERT INTO auto_parts_radar_items (id,group_id,source_key,payload,search_text,content_hash)
+                VALUES (%s,NULL,%s,%s::jsonb,%s,%s)""", (item_id, source_key, json.dumps(payload, ensure_ascii=False), search_text, digest))
             conn.execute("UPDATE auto_parts_radar_config SET feed_revision=feed_revision+1 WHERE id=1")
         item = conn.execute(_ITEM_SELECT + " WHERE id=%s", (item_id,)).fetchone()
         return {"accepted": True, "duplicate": existing is not None, "item": _item(item)}
@@ -567,7 +636,7 @@ def handle(h):
     try:
         group = re.fullmatch(r"/api/radar/groups/([^/]+)(/delete)?", path)
         item = re.fullmatch(r"/api/radar/items/([^/]+)", path)
-        known = path in ("/api/radar/state", "/api/radar/settings", "/api/radar/groups", "/api/radar/items", "/api/radar/manual", "/api/radar/monitoring") or group or item
+        known = path in ("/api/radar/state", "/api/radar/settings", "/api/radar/groups", "/api/radar/items", "/api/radar/manual", "/api/radar/portal", "/api/radar/monitoring") or group or item
         if not known:
             reply(h, 404, {"error": "Radaro veiksmas nerastas."})
             return True
@@ -586,6 +655,8 @@ def handle(h):
         elif h.command == "POST" and path == "/api/radar/manual":
             data = _object(body(h, 32768), ("group_id", "listing"))
             result = ingest(data["group_id"], data["listing"])
+        elif h.command == "POST" and path == "/api/radar/portal":
+            result = ingest_portal(body(h, 32768))
         elif h.command == "POST" and item:
             result = update_item(item.group(1), body(h, 2048))
         elif h.command == "POST" and path == "/api/radar/monitoring":

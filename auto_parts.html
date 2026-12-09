@@ -127,6 +127,7 @@ button {background:#42a5f5;color:#071b2e} a{color:#8bcaff}
 </div></div></details>
 <h4>Gauti skelbimai</h4>
 <details id="radarManualEditor"><summary>Pridėti rastą skelbimą rankiniu būdu</summary><p class="radar-help">Įveskite tik tai, ką matote originaliame skelbime. Nieko nepublikuojame ir Facebook neskaitome automatiškai. Taikomos išsaugotos atrankos taisyklės; kainos ar vietovės nežinant palikite tuščia.</p><form id="radarManualForm"><fieldset id="radarManualFields" class="radar-fields" disabled><label for="radarManualGroup">Išsaugota įjungta grupė</label><select id="radarManualGroup" required></select><label for="radarManualUrl">Originali grupės skelbimo nuoroda</label><input id="radarManualUrl" type="url" required maxlength="2048" inputmode="url" autocomplete="off" placeholder="https://www.facebook.com/groups/…/posts/…"><label for="radarManualTitle">Skelbimo pavadinimas</label><input id="radarManualTitle" required maxlength="200" autocomplete="off"><label for="radarManualText">Skelbimo tekstas (be asmens kontaktų)</label><textarea id="radarManualText" rows="3" maxlength="4000"></textarea><div class="radar-pair"><div><label for="radarManualPrice">Kaina (€)</label><input id="radarManualPrice" inputmode="decimal" maxlength="12"></div><div><label for="radarManualLocation">Vietovė</label><input id="radarManualLocation" maxlength="120"></div></div><button type="submit" id="radarManualSave">Išsaugoti radare</button></fieldset></form><p id="radarManualStatus" class="radar-message" role="status" aria-live="polite"></p></details>
+<details id="radarPortalEditor"><summary>Pridėti automobilį iš Autoplius, Autogidas, Skelbiu ar Marketplace</summary><p class="radar-help">Rankinis įvedimas: nukopijuokite originalaus skelbimo adresą ir įrašykite pardavėjo nurodytą kainą. Sistema tik išsaugo duomenis ir taiko jūsų taisykles; skelbimų automatiškai netikrina.</p><form id="radarPortalForm"><fieldset id="radarPortalFields" class="radar-fields" disabled><label for="radarPortalUrl">Originali skelbimo nuoroda</label><input id="radarPortalUrl" type="url" required maxlength="2048" inputmode="url" autocomplete="off"><label for="radarPortalTitle">Markė, modelis, metai</label><input id="radarPortalTitle" required maxlength="200" autocomplete="off"><div class="radar-pair"><div><label for="radarPortalPrice">Pardavėjo kaina (€)</label><input id="radarPortalPrice" inputmode="decimal" maxlength="12"></div><div><label for="radarPortalLocation">Vietovė</label><input id="radarPortalLocation" maxlength="120"></div></div><label for="radarPortalText">Būklė ir pastabos (be kontaktų)</label><textarea id="radarPortalText" rows="3" maxlength="4000"></textarea><button type="submit">Išsaugoti radare</button></fieldset></form><p id="radarPortalStatus" class="radar-message" role="status" aria-live="polite"></p></details>
 <div id="radarTabs" class="radar-tabs" role="group" aria-label="Skelbimų būsena"><button type="button" data-radar-status="all" aria-pressed="true">Visi</button><button type="button" data-radar-status="new" aria-pressed="false">Nauji</button><button type="button" data-radar-status="seen" aria-pressed="false">Peržiūrėti</button><button type="button" data-radar-status="contacted" aria-pressed="false">Susisiekta</button><button type="button" data-radar-status="dismissed" aria-pressed="false">Atmesti</button></div>
 <div class="radar-toolbar"><div><label for="radarSearch">Paieška gautuose skelbimuose</label><input id="radarSearch" type="search" maxlength="200" autocomplete="off" placeholder="Pavadinimas, tekstas, vietovė…"></div><button id="radarRefresh" type="button" class="secondary-button">Atnaujinti sąrašą</button></div>
 <p id="radarFeedStatus" class="radar-message" role="status" aria-live="polite"></p><button id="radarFeedRetry" class="secondary-button" type="button" hidden>Pakartoti</button>
@@ -1116,6 +1117,15 @@ const radar=(()=>{
    return 'https://www.facebook.com'+u.pathname.replace(/\/?$/,'/');
   }catch{return null}
  }
+ function safePortal(value){
+  try{const u=new URL(value);if(u.protocol!=='https:'||u.username||u.password||u.port)return null;const host=u.hostname.replace(/^www\./,'');
+   const path=u.pathname;
+   if(['autoplius.lt','skelbiu.lt'].includes(host)&&/^\/skelbimai\/[A-Za-z0-9][A-Za-z0-9._~-]*-[0-9]{5,15}\.html$/.test(path))return u.origin+path;
+   if(host==='autogidas.lt'&&/^\/skelbimas\/(?:[A-Za-z0-9._~-]+-)?[0-9]{5,15}\.html$/.test(path))return u.origin+path;
+   if(['facebook.com','m.facebook.com'].includes(host)&&/^\/marketplace\/item\/[0-9]{5,30}\/?$/.test(path))return 'https://www.facebook.com'+path.replace(/\/?$/,'/');
+   return null;
+  }catch{return null}
+ }
  async function request(path,data,operation){
   if(!current(operation))throw new DOMException('Aborted','AbortError');
   const controller=new AbortController();operation.controller=controller;requests.add(operation);let timedOut=false,onAbort;
@@ -1129,6 +1139,7 @@ const radar=(()=>{
   const busy=!admin||!state||!!stateRead||!!write;
   el('radarSettingsFields').disabled=busy;el('radarGroupFields').disabled=busy;
   el('radarManualFields').disabled=busy||conflict||!el('radarManualGroup').options.length;
+  el('radarPortalFields').disabled=busy||conflict||!state;
   el('radarSettingsSave').disabled=busy||conflict;el('radarGroupSave').disabled=busy||conflict||(!groupId&&state.groups.length>=groupLimit());
   el('radarGroupSearch').disabled=busy;el('radarGroupSearchClear').disabled=busy;el('radarGroupSearchClear').hidden=!el('radarGroupSearch').value;
   for(const button of document.querySelectorAll('[data-radar-group-page]'))button.disabled=busy||(button.dataset.radarGroupPage==='previous'?groupOffset===0:groupOffset+groupPageSize>=groupMatchCount);
@@ -1228,6 +1239,17 @@ const radar=(()=>{
   },true);
   if(saved&&accepted&&admin&&session===sessionGeneration){filter='all';el('radarSearch').value='';for(const tab of el('radarTabs').querySelectorAll('button'))tab.setAttribute('aria-pressed',String(tab.dataset.radarStatus==='all'));filtersChanged();void loadState(false)}
  };
+ el('radarPortalForm').onsubmit=async e=>{
+  e.preventDefault();if(!admin||write||stateRead||!state||conflict)return;
+  const session=sessionGeneration,url=safePortal(el('radarPortalUrl').value.trim()),title=el('radarPortalTitle').value.trim();
+  if(!url||!title){el('radarPortalStatus').textContent='Įrašykite originalią skelbimo nuorodą ir automobilio pavadinimą.';return}
+  let amount;try{amount=price('radarPortalPrice')}catch(error){el('radarPortalStatus').textContent=error.message;return}
+  let accepted=false;const saved=await change('portal',{url,title,price:amount,currency:'EUR',location:el('radarPortalLocation').value.trim(),text:el('radarPortalText').value.trim()},'radarPortalStatus',result=>{
+   if(result.accepted===true&&result.item){accepted=true;el('radarPortalForm').reset();el('radarPortalStatus').textContent=result.duplicate?'Skelbimas atnaujintas; dublikatas nesukurtas.':'Automobilio skelbimas išsaugotas privačiame radare.'}
+   else el('radarPortalStatus').textContent='Skelbimas neatitinka išsaugotų atrankos taisyklių. Įrašas nesukurtas.';
+  },true);
+  if(saved&&accepted&&admin&&session===sessionGeneration){filter='all';el('radarSearch').value='';for(const tab of el('radarTabs').querySelectorAll('button'))tab.setAttribute('aria-pressed',String(tab.dataset.radarStatus==='all'));filtersChanged();void loadState(false)}
+ };
  el('radarGroupCancel').onclick=()=>{if(write)return;resetGroup(true);el('radarGroupStatus').textContent='Keitimas atšauktas.'};
  el('radarReload').onclick=()=>void loadState(true);
  function card(item){
@@ -1235,9 +1257,9 @@ const radar=(()=>{
   article.append(node('span',statusNames[item.status]||'Skelbimas','radar-badge'),node('h4',text(item.title)||'Skelbimas be pavadinimo'));
   const description=text(item.text);if(description.length>360){article.append(node('p',description.slice(0,360)+'…','radar-copy'));const details=node('details','');details.append(node('summary','Visas skelbimo tekstas'),node('p',description,'radar-copy'));article.append(details)}else if(description)article.append(node('p',description,'radar-copy'));
   article.append(node('p',typeof item.price==='number'&&Number.isFinite(item.price)&&item.price>=0?euro(item.price):'Kaina nenurodyta','radar-price'));
-  article.append(node('p',text(item.location)||'Vietovė nenurodyta','radar-meta'),node('p','Grupė: '+(text(item.group?.name)||'Nenurodyta'),'radar-meta'));
+  article.append(node('p',text(item.location)||'Vietovė nenurodyta','radar-meta'),node('p',(item.group?.id===null?'Šaltinis: ':'Grupė: ')+(text(item.group?.name)||'Nenurodyta'),'radar-meta'));
   const published=customerDate(item.published_at||''),seen=customerDate(item.first_seen_at||'');if(published)article.append(node('p','Paskelbta: '+published,'radar-meta'));else if(seen)article.append(node('p','Gauta: '+seen,'radar-meta'));
-  const url=safeFacebook(item.url);if(url){const original=node('a','Atverti originalą „Facebook“ ↗','radar-original');original.href=url;original.target='_blank';original.rel='noopener noreferrer';article.append(original)}else article.append(node('p','Tinkama originalo nuoroda nepateikta.','radar-help'));
+  const url=safeFacebook(item.url)||safePortal(item.url);if(url){const original=node('a',item.group?.id===null?'Atverti originalų skelbimą ↗':'Atverti originalą „Facebook“ ↗','radar-original');original.href=url;original.target='_blank';original.rel='noopener noreferrer';article.append(original)}else article.append(node('p','Tinkama originalo nuoroda nepateikta.','radar-help'));
   const actions=node('div','','radar-actions');
   for(const [status,label] of [['seen','Peržiūrėta'],['contacted','Susisiekta'],['dismissed','Atmesti'],['new','Grąžinti į naujus']]){
    if(status===item.status||(status==='new'&&item.status!=='dismissed'))continue;
@@ -1284,6 +1306,7 @@ const radar=(()=>{
   for(const operation of requests)cancel(operation);requests.clear();cancel(stateRead);cancel(write);cancel(listRead);clearTimeout(searchTimer);searchTimer=null;searchVersion++;
   state=stateRead=write=listRead=null;rows=[];nextCursor=null;total=null;filter='all';loaded=false;conflict=false;retryMore=false;groupOffset=0;groupMatchCount=0;
   el('radarSavedGroups').open=true;el('radarSavedGroupsSummary').textContent='Išsaugotos grupės';el('radarGroupSearch').value='';el('radarGroupRange').textContent='';el('radarGroupRangeBottom').textContent='';el('radarGroupPagerBottom').hidden=true;el('radarGroupCapacity').hidden=true;el('radarGroupCapacity').textContent='';el('radarGroupEditor').open=true;
+  el('radarPortalForm').reset();el('radarPortalStatus').textContent='';el('radarPortalEditor').open=false;
   el('radarManualForm').reset();el('radarManualGroup').replaceChildren();el('radarManualStatus').textContent='';el('radarManualEditor').open=false;
   resetGroup();el('radarSettingsForm').reset();el('radarSearch').value='';el('radarGroups').replaceChildren();el('radarList').replaceChildren();el('radarGroupCount').textContent='';el('radarPage').textContent='';el('radarList').setAttribute('aria-busy','false');
   for(const id of ['radarStateStatus','radarGroupStatus','radarSettingsStatus','radarFeedStatus'])el(id).textContent='';el('radarConflict').hidden=true;el('radarFeedRetry').hidden=true;el('radarMore').hidden=true;el('radarConfiguration').open=true;el('radarLastChecked').textContent='Grupės dar netikrintos.';

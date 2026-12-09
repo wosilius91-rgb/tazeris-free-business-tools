@@ -563,6 +563,39 @@ class RadarPostgresTests(unittest.TestCase):
             self.assertIn("Atnaujinkite", problem["error"])
         self.assertEqual(radar.items()["total"], 65)
 
+    def test_standalone_portal_capture_requires_owner_and_deduplicates_by_source_id(self):
+        raw = listing(url="https://autoplius.lt/skelbimai/test-car-12345678.html?tracking=private",
+                      title="Testinis automobilis", price=500, location="Klaipėda")
+        with self.http() as call:
+            self.assertEqual(call("/api/radar/portal", raw, authorized=False)[0], 401)
+            self.assertEqual(call("/api/radar/portal", raw, origin="https://foreign.example")[0], 403)
+            code, result, _ = call("/api/radar/portal", raw)
+            self.assertEqual(code, 200)
+            self.assertTrue(result["accepted"])
+            item = result["item"]
+            self.assertIsNone(item["group"]["id"])
+            self.assertEqual(item["group"]["name"], "Autoplius.lt")
+            self.assertNotIn("tracking", item["url"])
+            code, edited, _ = call("/api/radar/portal", {**raw, "url": "https://www.autoplius.lt/skelbimai/renamed-12345678.html", "price": 450})
+            self.assertEqual(code, 200)
+            self.assertTrue(edited["duplicate"])
+            self.assertEqual(edited["item"]["id"], item["id"])
+            self.assertEqual(edited["item"]["price"], 450)
+            self.assertEqual(call("/api/radar/items")[1]["total"], 1)
+            for url in ("https://autoplius.lt/skelbimai/naudoti-automobiliai",
+                        "https://autoplius.lt.evil.example/skelbimai/car-12345678.html",
+                        "https://www.facebook.com/share/12345678/",
+                        "https://www.autoplius.lt@evil.example/skelbimai/car-12345678.html"):
+                self.assertEqual(call("/api/radar/portal", {**raw, "url": url})[0], 400)
+            for url in ("https://www.skelbiu.lt/skelbimai/car-12345678.html",
+                        "https://autogidas.lt/skelbimas/car-12345678.html",
+                        "https://www.facebook.com/marketplace/item/12345678/"):
+                self.assertEqual(call("/api/radar/portal", {**raw, "url": url})[0], 200)
+            self.assertEqual(call("/api/radar/items")[1]["total"], 4)
+            self.assertFalse(call("/api/radar/state")[1]["notifications_active"])
+        with store.connection() as conn:
+            self.assertEqual(conn.execute("SELECT count(*) FROM auto_parts_inventory").fetchone()[0], 0)
+
     def test_owner_status_revision_counts_and_original_text_remain_private(self):
         _, group = self.group()
         text = '<script>alert("synthetic")</script>'
