@@ -3,7 +3,8 @@
 This module stores owner preferences and text-only observations. It has no
 Facebook client, credentials, worker, scheduler or notification delivery path.
 ``ingest`` is a local foundation for a separately authorized future adapter;
-there is deliberately no HTTP ingestion or connection endpoint.
+the only HTTP entry point is an authenticated owner manually saving an observation.
+There is no automated ingestion or connection endpoint.
 """
 import base64
 from datetime import datetime, timezone
@@ -407,8 +408,8 @@ _ITEM_SELECT = "SELECT id,payload,status,revision,first_seen_at,updated_at FROM 
 def ingest(group_id, data):
     """Store one already obtained observation, with no external side effects.
 
-    Not connected to HTTP or any worker. A future adapter must first be reviewed
-    and explicitly connected/launched. Exact canonical post identity deduplicates;
+    Used for explicit owner entry, not by any worker. A future adapter must first
+    be reviewed and explicitly connected/launched. Exact canonical post identity deduplicates;
     two distinct originals with identical text remain two listings.
     """
     key, payload = _identifier(group_id), _listing(data)
@@ -566,7 +567,7 @@ def handle(h):
     try:
         group = re.fullmatch(r"/api/radar/groups/([^/]+)(/delete)?", path)
         item = re.fullmatch(r"/api/radar/items/([^/]+)", path)
-        known = path in ("/api/radar/state", "/api/radar/settings", "/api/radar/groups", "/api/radar/items", "/api/radar/monitoring") or group or item
+        known = path in ("/api/radar/state", "/api/radar/settings", "/api/radar/groups", "/api/radar/items", "/api/radar/manual", "/api/radar/monitoring") or group or item
         if not known:
             reply(h, 404, {"error": "Radaro veiksmas nerastas."})
             return True
@@ -582,6 +583,9 @@ def handle(h):
             result = add_group(body(h, 4096))
         elif h.command == "POST" and group:
             result = (delete_group if group.group(2) else edit_group)(group.group(1), body(h, 4096))
+        elif h.command == "POST" and path == "/api/radar/manual":
+            data = _object(body(h, 32768), ("group_id", "listing"))
+            result = ingest(data["group_id"], data["listing"])
         elif h.command == "POST" and item:
             result = update_item(item.group(1), body(h, 2048))
         elif h.command == "POST" and path == "/api/radar/monitoring":

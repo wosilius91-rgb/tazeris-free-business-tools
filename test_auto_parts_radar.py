@@ -445,6 +445,31 @@ class RadarPostgresTests(unittest.TestCase):
             radar.ingest(data["id"], listing(9, url="https://www.facebook.com/groups/999/posts/9/"))
         self.assertEqual(radar.state()["counts"]["all"], 2)
 
+    def test_manual_owner_capture_private_filtered_and_idempotent(self):
+        _, group = self.group()
+        data = {"group_id": group["id"], "listing": listing()}
+        with self.http() as call:
+            self.assertEqual(call("/api/radar/manual", data, authorized=False)[0], 401)
+            self.assertEqual(call("/api/radar/manual", data, origin=None)[0], 403)
+            self.assertEqual(call("/api/radar/manual", {**data, "token": "not-allowed"})[0], 400)
+            code, saved, _ = call("/api/radar/manual", data)
+            self.assertEqual(code, 200)
+            self.assertTrue(saved["accepted"])
+            self.assertFalse(saved["duplicate"])
+            self.assertEqual(call("/api/radar/manual", data)[1]["item"], saved["item"])
+            self.assertTrue(call("/api/radar/manual", data)[1]["duplicate"])
+            self.assertEqual(call("/api/radar/items")[1]["total"], 1)
+            self.assertEqual(call("/api/radar/items", authorized=False)[0], 401)
+            self.assertEqual(call("/api/radar/manual", {**data, "listing": listing(2, url="https://www.facebook.com/groups/999/posts/2/")})[0], 400)
+            self.settings(max_price=1)
+            rejected = call("/api/radar/manual", {**data, "listing": listing(2)})[1]
+            self.assertEqual(rejected["reason"], "filtered")
+            self.assertEqual(call("/api/radar/items")[1]["total"], 1)
+            self.assertFalse(call("/api/radar/state")[1]["monitoring"])
+        with store.connection() as conn:
+            self.assertEqual(conn.execute("SELECT count(*) FROM auto_parts_inventory").fetchone()[0], 0)
+            self.assertIsNone(conn.execute("SELECT to_regclass('auto_parts_push_outbox')").fetchone()[0])
+
     def test_exact_original_dedup_preserves_status_and_updates_readded_group_link(self):
         _, group = self.group()
         first = radar.ingest(group["id"], listing())["item"]

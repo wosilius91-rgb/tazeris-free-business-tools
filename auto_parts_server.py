@@ -599,6 +599,8 @@ def deployment_smoke_check(port):
   ('private_radar_items','/api/radar/items','GET',origin,401,lambda v:True),
   ('private_radar_settings','/api/radar/settings','POST',origin,401,lambda v:True),
   ('private_radar_groups','/api/radar/groups','POST',origin,401,lambda v:True),
+  ('private_radar_manual','/api/radar/manual','POST',origin,401,lambda v:True),
+  ('radar_manual_foreign_origin','/api/radar/manual','POST','https://invalid.example',403,lambda v:True),
   ('radar_foreign_origin','/api/radar/monitoring','POST','https://invalid.example',403,lambda v:True),
   ('notification_client_asset','/auto_parts_notifications.js','GET',origin,200,
    lambda v:isinstance(v,bytes) and b'notificationSettings' in v),
