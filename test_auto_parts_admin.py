@@ -110,7 +110,8 @@ frame.addEventListener('load',async()=>{
   const testCar={id:'11111111-1111-4111-8111-111111111111',name:'Testinis VW Golf',description:'Važiuojantis. <b>Testas</b>',kind:'car',status:'available',market:900,quick:750,revision:1,purchase_cost_cents:50000};
   const testSold={...testCar,id:'22222222-2222-4222-8222-222222222222',status:'sold',name:'Parduotas automobilis'};
   const testPart={...testCar,id:'33333333-3333-4333-8333-333333333333',kind:'part',name:'Detalė'};
-  w.__stock=[testCar,testSold,testPart];await w.refresh();
+  w.__stock=[testCar,testSold,testPart];$('stockRefresh').click();
+  await until(()=>!$('stockRefresh').disabled&&$('sharedList').querySelectorAll('article[data-kind]').length===3);
   const stock=$('sharedList'),car=stock.querySelector('[data-kind="car"][data-status="available"]');
   const draftButton=Array.from(car.querySelectorAll('button')).find(b=>b.textContent==='Paruošti skelbimo tekstą');
   check(!!draftButton&&stock.querySelectorAll('.manual-listing-draft').length===1,'Only available car gets manual draft');
@@ -126,7 +127,8 @@ frame.addEventListener('load',async()=>{
   w.__stock[0]={...testCar,status:'sold',revision:2};draftButton.click();
   await until(()=>!draftButton.disabled);
   check(car.querySelector('.manual-listing-draft').hidden&&car.textContent.includes('nebegalimas parduoti'),'Sold status prevents draft from stale card');
-  w.__stock=[];await w.refresh();
+  w.__stock=[];$('stockRefresh').click();
+  await until(()=>!$('stockRefresh').disabled&&$('sharedList').querySelectorAll('article[data-kind]').length===0);
 
   for(const size of [320,390,1440]){
    frame.style.width=size+'px';await wait(40);
