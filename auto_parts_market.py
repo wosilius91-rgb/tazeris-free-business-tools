@@ -65,6 +65,7 @@ _SOLD_TEXT = re.compile(r"^(?:parduota|parduotas|preke\s+(?:isparduota|nebeturim
 _LOCAL_ENDED_STATUS = re.compile(r"^(?:(?:si|sita)\s+)?(?:preke\s+(?:isparduota|parduota|nepasiekiama|nebeturime|nebera\s+sandelyje)|(?:sis\s+)?skelbimas\s+(?:neaktyvus|pasibaiges|nebegalioja|pasalintas|istrintas)|skelbimo\s+galiojimas\s+pasibaiges|(?:prekes\s+)?nera\s+sandelyje)$")
 _ENDED_TEXT = re.compile(r"(?:this listing (?:was |has )?ended|item is no longer available|listing has ended|angebot (?:wurde beendet|beendet)|este anuncio (?:ha finalizado|ya no esta disponible))", re.I)
 _DAMAGED_GLOBAL = re.compile(r"\b(?:defekt\w*|beschadigt\w*|beschadigd\w*|gebrochen\w*|afgeknipt|averiad\w*|defectuos\w*|endommag\w*|guasto|guasta|rotto|rotta|en\s+panne|para\s+piezas|pour\s+pieces|nicht\s+funktionsfahig)\b")
+_RECOGNITION_DAMAGE = re.compile(r"\b(?:itruk\w*|suluz\w*|suged\w*|neveik\w*|defekt\w*|dauzt\w*|remontuotin\w*|pazeist\w*|surudij\w*|korozij\w*|nesandaru\w*|broken|damaged|cracked|faulty|not\s+working|for\s+spares|spares\s+or\s+repair)\b")
 
 
 def _norm(value):
@@ -890,6 +891,12 @@ def parse_product_page(url, html, identity, *, now=None):
         page_title = " ".join(page.h1).strip() or next(iter(page.meta.get("og:title", [])), "") or " ".join(page.title).strip()
         if page_title and _unsuitable(page_title):
             return None
+        # Product-page descriptions can contradict otherwise valid offer metadata.
+        # Never accept a healthy-price quote if the seller describes damage or an ended offer.
+        for field in ("description", "og:description", "twitter:description", "product:description"):
+            if any(_unsuitable(value) or _RECOGNITION_DAMAGE.search(_norm(value))
+                   for value in page.meta.get(field, [])):
+                return None
         for value in page.meta.get("product:availability", []):
             if _term(value) not in _AVAILABLE and _norm(value) not in ("in stock", "instock", "available"):
                 return None
@@ -927,7 +934,8 @@ def parse_product_page(url, html, identity, *, now=None):
             title = product.get("name", "")
             if not isinstance(title, str) or not _matching(identity, title, canonical):
                 continue
-            if _unsuitable(str(product.get("description", ""))):
+            if (_unsuitable(str(product.get("description", ""))) or
+                    _RECOGNITION_DAMAGE.search(_norm(product.get("description", "")))):
                 continue
             if not _structured_identity_consistent(product, identity, title):
                 continue
@@ -1090,7 +1098,7 @@ def estimate(identity, *, permission=None):
     uncertainties = identity.get("uncertainties", [])
     if isinstance(uncertainties, list):
         condition_notes += " " + " ".join(str(note) for note in uncertainties)
-    if re.search(r"\b(?:itruk\w*|suluz\w*|suged\w*|neveik\w*|defekt\w*|dauzt\w*|remontuotin\w*|pazeist\w*|surudij\w*|korozij\w*|nesandaru\w*|broken|damaged|cracked|faulty|not\s+working|for\s+spares|spares\s+or\s+repair)\b", _norm(condition_notes)):
+    if (_RECOGNITION_DAMAGE.search(_norm(condition_notes)) or _DAMAGED_GLOBAL.search(_norm(condition_notes))):
         result["notice"] = "Atpažinimo aprašyme minima galima žala ar gedimas. Tvarkingų prekių kainos netinka; patikrinkite tokios pačios būklės skelbimus ir įveskite kainas rankiniu būdu."
         return result
     deadline = time.monotonic() + MAX_SECONDS
