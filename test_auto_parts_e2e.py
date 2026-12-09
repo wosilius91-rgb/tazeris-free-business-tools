@@ -378,7 +378,16 @@ class EndToEnd(unittest.TestCase):
                 pending=get(listing_path,200,True)
                 self.assertTrue(any(j["platform"]=="facebook_marketplace" and j["action"]=="close" and j["status"]=="blocked" for j in pending["jobs"]))
                 self.assertFalse(any(j["action"] in ("publish","update") and j["status"]=="blocked" for j in pending["jobs"]))
+                # A late owner correction of the observed price must not
+                # generate another remote closure intent for the same listing.
+                corrected=post(observed_path,dict(observation,revision=sold_car["revision"],price="79.00"),200)[0]
+                self.assertEqual(corrected["listings"][0]["last_price_cents"],7900)
+                self.assertEqual(len([j for j in corrected["jobs"]
+                                      if j["platform"]=="facebook_marketplace" and j["action"]=="close"]),1)
+                self.assertFalse(any(j["action"] in ("publish","update") and j["status"]=="blocked" for j in corrected["jobs"]))
                 reported=post(observed_path,close,200)[0]
+                self.assertEqual(len([j for j in reported["jobs"]
+                                      if j["platform"]=="facebook_marketplace" and j["action"]=="close"]),1)
                 self.assertEqual(reported["listings"][0]["status"],"owner_reported_closed")
                 closures=get("/api/publication-closures",200,True)["closures"]
                 self.assertEqual([(c["platform"],c["status"]) for c in closures if c["item_id"]==manual_key],
