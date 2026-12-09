@@ -371,11 +371,19 @@ class EndToEnd(unittest.TestCase):
                 self.assertTrue(any(j["platform"]=="facebook_marketplace" and j["action"]=="update" and j["price_cents"]==7500 and j["status"]=="blocked" for j in pending["jobs"]))
                 sold_car=post("/api/items/"+manual_key+"/sell",{"actual_price":75,"revision":updated_car["revision"]},200)[0]
                 close["revision"]=sold_car["revision"]
+                get("/api/publication-closures",401)
+                closures=get("/api/publication-closures",200,True)["closures"]
+                self.assertEqual([(c["platform"],c["status"]) for c in closures if c["item_id"]==manual_key],
+                                 [("facebook_marketplace","owner_reported_active")])
                 pending=get(listing_path,200,True)
                 self.assertTrue(any(j["platform"]=="facebook_marketplace" and j["action"]=="close" and j["status"]=="blocked" for j in pending["jobs"]))
                 self.assertFalse(any(j["action"] in ("publish","update") and j["status"]=="blocked" for j in pending["jobs"]))
                 reported=post(observed_path,close,200)[0]
                 self.assertEqual(reported["listings"][0]["status"],"owner_reported_closed")
+                closures=get("/api/publication-closures",200,True)["closures"]
+                self.assertEqual([(c["platform"],c["status"]) for c in closures if c["item_id"]==manual_key],
+                                 [("facebook_marketplace","owner_reported_closed")])
+                self.assertTrue(all(set(c)=={"item_id","name","platform","status"} for c in closures))
                 self.assertTrue(any(j["action"]=="close" and j["status"]=="blocked" for j in reported["jobs"]))
                 self.assertEqual(post(observed_path,close,200)[0],reported)
                 get(listing_path,401)
