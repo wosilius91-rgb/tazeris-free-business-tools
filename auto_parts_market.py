@@ -1082,6 +1082,17 @@ def estimate(identity, *, permission=None):
     if condition not in ("new", "used", "used_unknown"):
         result["notice"] = "Prekės būklė nepakankamai aiški kainai palyginti. Patvirtinkite, ar prekė nauja, ar naudota; aprašymas išsaugotas."
         return result
+    # The model's condition enum may contradict its own visible-damage notes.
+    # An exact OEM and a used-condition flag do not establish usable condition.
+    # Keep contradictory descriptions private and do not request healthy prices.
+    condition_notes = " ".join(str(identity.get(field, "")) for field in
+                               ("name", "description", "search_query"))
+    uncertainties = identity.get("uncertainties", [])
+    if isinstance(uncertainties, list):
+        condition_notes += " " + " ".join(str(note) for note in uncertainties)
+    if re.search(r"\b(?:itruk\w*|suluz\w*|suged\w*|neveik\w*|defekt\w*|dauzt\w*|remontuotin\w*|pazeist\w*|surudij\w*|korozij\w*|nesandaru\w*|broken|damaged|cracked|faulty|not\s+working|for\s+spares|spares\s+or\s+repair)\b", _norm(condition_notes)):
+        result["notice"] = "Atpažinimo aprašyme minima galima žala ar gedimas. Tvarkingų prekių kainos netinka; patikrinkite tokios pačios būklės skelbimus ir įveskite kainas rankiniu būdu."
+        return result
     deadline = time.monotonic() + MAX_SECONDS
     query = query.strip()
     for code in _codes(identity):
