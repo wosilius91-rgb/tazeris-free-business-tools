@@ -83,6 +83,15 @@ def _unsuitable(value):
     return unsuitable_comparison(value) or bool(_DAMAGED_GLOBAL.search(_norm(value)))
 
 
+def _seller_description_conflicts(value):
+    """Seller notes must not contradict active, usable offer evidence."""
+    status = " ".join(_norm(value).split()).rstrip(" .!…:")
+    return bool(_unsuitable(value) or _RECOGNITION_DAMAGE.search(status)
+                or _SOLD_TEXT.fullmatch(status) or _LOCAL_ENDED_STATUS.fullmatch(status)
+                or _ENDED_TEXT.search(status)
+                or re.search(r"\b(?:skelbimas\s+(?:nebegalioja|neaktyvus|pasibaiges|pasalintas|istrintas)|preke\s+(?:jau\s+)?(?:parduota|isparduota|nepasiekiama)|item\s+(?:has\s+been|is)\s+sold)\b", status))
+
+
 def _url(value):
     """Global public DNS names; resolution is separately checked and pinned."""
     from auto_parts_domain import safe_source_url
@@ -741,6 +750,8 @@ def _offer(offer, product, title, now):
         return None
     if _types(offer) - {"offer", "offerforpurchase"}:
         return None
+    if any(_seller_description_conflicts(offer.get(field, "")) for field in ("name", "description")):
+        return None
     if _term(offer.get("availability", "")) not in _AVAILABLE or not _date_valid(offer, now):
         return None
     currency = str(offer.get("priceCurrency", "")).upper()
@@ -894,8 +905,7 @@ def parse_product_page(url, html, identity, *, now=None):
         # Product-page descriptions can contradict otherwise valid offer metadata.
         # Never accept a healthy-price quote if the seller describes damage or an ended offer.
         for field in ("description", "og:description", "twitter:description", "product:description"):
-            if any(_unsuitable(value) or _RECOGNITION_DAMAGE.search(_norm(value))
-                   for value in page.meta.get(field, [])):
+            if any(_seller_description_conflicts(value) for value in page.meta.get(field, [])):
                 return None
         for value in page.meta.get("product:availability", []):
             if _term(value) not in _AVAILABLE and _norm(value) not in ("in stock", "instock", "available"):
@@ -934,8 +944,7 @@ def parse_product_page(url, html, identity, *, now=None):
             title = product.get("name", "")
             if not isinstance(title, str) or not _matching(identity, title, canonical):
                 continue
-            if (_unsuitable(str(product.get("description", ""))) or
-                    _RECOGNITION_DAMAGE.search(_norm(product.get("description", "")))):
+            if _seller_description_conflicts(product.get("description", "")):
                 continue
             if not _structured_identity_consistent(product, identity, title):
                 continue
