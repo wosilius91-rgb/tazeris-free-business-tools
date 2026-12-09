@@ -404,6 +404,9 @@ def portal_original(value):
         elif host == "autogidas.lt":
             match = re.fullmatch(r"/skelbimas/(?:[A-Za-z0-9._~-]+-)?([0-9]{5,15})\.html", path)
             label = "Autogidas.lt"
+        elif host in ("facebook.com", "m.facebook.com", "mbasic.facebook.com") and path.startswith("/groups/"):
+            original = post_url(value)
+            return original, original, "Facebook grupė"
         elif host in ("facebook.com", "m.facebook.com"):
             match = re.fullmatch(r"/marketplace/item/([0-9]{5,30})/?", path)
             host, label = "facebook.com", "Facebook Marketplace"
@@ -415,7 +418,7 @@ def portal_original(value):
         canonical_path = "/marketplace/item/" + match[1] + "/" if host == "facebook.com" else path
         return "https://" + canonical_host + canonical_path, "portal:" + host + ":" + match[1], label
     except (ValueError, UnicodeError):
-        raise RadarError("Įrašykite originalų Autoplius, Autogidas, Skelbiu arba Facebook Marketplace skelbimą, ne paieškos ar bendrinimo nuorodą.") from None
+        raise RadarError("Įrašykite originalų Autoplius, Autogidas, Skelbiu arba Facebook grupės ar Marketplace skelbimą, ne paieškos ar bendrinimo nuorodą.") from None
 
 
 def _listing(data, *, standalone=False):
@@ -518,25 +521,40 @@ def ingest_portal(data):
     payload = _listing(data, standalone=True)
     url, source_key, label = portal_original(payload["url"])
     payload["group"] = {"id": None, "name": label, "url": url}
-    digest = _hash(payload)
-    search_text = normalize(" ".join((payload["title"], payload["text"], payload["location"], label)))
     with store.connection() as conn:
         initialize(conn)
         config = _config(conn, write=True)
         if not matches(config[0], payload):
             return {"accepted": False, "reason": "filtered", "duplicate": False, "item": None}
-        existing = conn.execute("SELECT id,content_hash FROM auto_parts_radar_items WHERE source_key=%s", (source_key,)).fetchone()
+        existing = conn.execute("SELECT id,content_hash,group_id,payload FROM auto_parts_radar_items WHERE source_key=%s", (source_key,)).fetchone()
+        group_id = None
+        if label == "Facebook grupė":
+            group_link = url.rsplit("posts/", 1)[0]
+            group = conn.execute("SELECT id,name,url,enabled FROM auto_parts_radar_groups WHERE url=%s AND deleted_at IS NULL", (group_link,)).fetchone()
+            if group:
+                if not group[3]:
+                    return {"accepted": False, "reason": "group_disabled", "duplicate": False, "item": None}
+                group_id = str(group[0])
+                payload["group"] = {"id": group_id, "name": group[1], "url": group[2]}
+            elif existing and existing[2] is not None:
+                # A manual import must not detach a previously recorded group.
+                group_id = str(existing[2])
+                payload["group"] = existing[3]["group"]
+            else:
+                payload["group"]["url"] = group_link
+        digest = _hash(payload)
+        search_text = normalize(" ".join((payload["title"], payload["text"], payload["location"], payload["group"]["name"])))
         if existing:
             item_id = existing[0]
             if not hmac.compare_digest(existing[1], digest):
-                conn.execute("""UPDATE auto_parts_radar_items SET payload=%s::jsonb,search_text=%s,
+                conn.execute("""UPDATE auto_parts_radar_items SET group_id=%s,payload=%s::jsonb,search_text=%s,
                     content_hash=%s,revision=revision+1,updated_at=now() WHERE id=%s""",
-                    (json.dumps(payload, ensure_ascii=False), search_text, digest, item_id))
+                    (group_id, json.dumps(payload, ensure_ascii=False), search_text, digest, item_id))
                 conn.execute("UPDATE auto_parts_radar_config SET feed_revision=feed_revision+1 WHERE id=1")
         else:
             item_id = uuid.uuid4()
             conn.execute("""INSERT INTO auto_parts_radar_items (id,group_id,source_key,payload,search_text,content_hash)
-                VALUES (%s,NULL,%s,%s::jsonb,%s,%s)""", (item_id, source_key, json.dumps(payload, ensure_ascii=False), search_text, digest))
+                VALUES (%s,%s,%s,%s::jsonb,%s,%s)""", (item_id, group_id, source_key, json.dumps(payload, ensure_ascii=False), search_text, digest))
             conn.execute("UPDATE auto_parts_radar_config SET feed_revision=feed_revision+1 WHERE id=1")
         item = conn.execute(_ITEM_SELECT + " WHERE id=%s", (item_id,)).fetchone()
         return {"accepted": True, "duplicate": existing is not None, "item": _item(item)}
