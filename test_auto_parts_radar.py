@@ -256,6 +256,38 @@ class RadarPostgresTests(unittest.TestCase):
             sold = radar.update_item(current["id"], {"revision": current["revision"], "status": "sold"})["item"]
             self.assertEqual(call(path, {**data, "revision": sold["revision"]})[0], 400)
 
+    def test_opportunities_use_private_evidence_budget_and_active_status(self):
+        def candidate(index, price, profit=None, status="new"):
+            raw = listing(url=f"https://autoplius.lt/skelbimai/test-car-{12345000+index}.html",
+                          price=price, title="Sintetinis automobilis")
+            item = radar.ingest_portal(raw)["item"]
+            if profit is not None:
+                item = radar.assess_item(item["id"], {"revision": item["revision"],
+                    "resale": price + 50 + profit, "expenses": 50,
+                    "evidence_type": "buyer_offer", "evidence": "Sintetinis pasiūlymas"})["item"]
+            if status != "new":
+                item = radar.update_item(item["id"], {"revision": item["revision"], "status": status})["item"]
+            return raw, item
+        first_raw, first = candidate(1, 700, 100)
+        _, second = candidate(2, 1000, 100, "contacted")
+        candidate(3, 1000.01, 150)
+        candidate(4, 600, 99.99)
+        candidate(5, 500)
+        candidate(6, None)
+        candidate(7, 400, 200, "sold")
+        candidate(8, 300, 200, "dismissed")
+        result = radar.items("status=opportunities&order=price")
+        self.assertEqual([item["id"] for item in result["items"]], [first["id"], second["id"]])
+        self.assertEqual(radar.state()["counts"]["opportunities"], 2)
+        with self.http() as call:
+            self.assertEqual(call("/api/radar/items?status=opportunities", authorized=False)[0], 401)
+            self.assertEqual(call("/api/radar/items?status=opportunities")[1]["total"], 2)
+        self.settings(max_price=800)
+        self.assertEqual(radar.items("status=opportunities")["total"], 1)
+        self.settings(max_price=None)
+        radar.ingest_portal({**first_raw, "price": 701})
+        self.assertEqual(radar.items("status=opportunities")["total"], 1)
+
     def seed_groups(self, count=499):
         # Prepare capacity efficiently in this test's disposable schema. The
         # boundary writes below still use the real API and transaction locks.
