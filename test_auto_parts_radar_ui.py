@@ -211,7 +211,12 @@ frame.addEventListener('load',async()=>{
   w.__radarItems=[];w.__radarHold='GET state';d.querySelector('[data-admin-page="radar"]').click();await until(()=>w.__radarHolds.length===1,'new session load');const newRead=w.__radarHolds.shift();oldRead.resolve();await wait(30);
   check($('radarSettingsFields').disabled&&cards().length===0,'Old request finally cannot unlock a new session load or restore listings');
   newRead.resolve();await until(()=>ready(),'new session radar ready');
-  $('radarPortalEditor').open=true;check(!$('radarPortalFields').disabled,'Portal capture needs no Facebook group');
+  $('radarProviderSetup').open=true;
+  const providerLinks=Array.from($('radarProviderSetup').querySelectorAll('a'));
+  check(providerLinks.length===2&&providerLinks.every(a=>a.rel==='noopener noreferrer'&&a.target==='_blank')&&providerLinks[0].href==='https://radaras.ai/auto-verslui'&&providerLinks[1].href==='https://autoplius.lt/informacija/sprendimai-verslui','Official onboarding links do not activate providers');
+  for(const size of [320,390]){frame.style.width=size+'px';await wait(30);check(d.documentElement.scrollWidth<=d.documentElement.clientWidth+2,'Provider onboarding fits '+size)}
+  $('radarOpenImport').click();check($('radarPortalEditor').open&&!$('radarPortalFields').disabled&&d.activeElement===$('radarPortalUrl'),'Mobile direct import opens and focuses without a saved group');
+  $('radarProviderSetup').open=false;
   const portalWrites=w.__radarWrites.length;
   field('radarPortalUrl','https://autoplius.lt.invalid.example/skelbimai/test-12345678.html');field('radarPortalTitle','Testinis automobilis');field('radarPortalPrice','500,25');field('radarPortalLocation','Klaipėda');$('radarPortalForm').requestSubmit();
   check(w.__radarWrites.length===portalWrites&&$('radarPortalStatus').textContent.includes('originalią'),'Lookalike portal URL rejected');
