@@ -385,6 +385,19 @@ class OriginalOfferTests(unittest.TestCase):
             with self.subTest(description=description):
                 self.assertIsNone(self.parse(data))
 
+    def test_seller_damage_notes_in_metadata_or_structured_description_veto_offer(self):
+        for field in ("description", "og:description", "twitter:description", "product:description"):
+            with self.subTest(field=field):
+                extra = '<meta name="' + field + '" content="Pažeistas korpusas">'
+                self.assertIsNone(self.parse(extra=extra))
+        data = product()
+        data["description"] = "Korozija ant kontaktų"
+        self.assertIsNone(self.parse(data))
+        meta = '<h1>President Teddy II CB radijo stotelė</h1><meta property="og:type" content="product"><meta property="product:price:amount" content="80"><meta property="product:price:currency" content="EUR"><meta property="product:availability" content="in stock">'
+        self.assertIsNotNone(market.parse_product_page(URL1, meta, IDENTITY, now=NOW))
+        self.assertIsNone(market.parse_product_page(URL1, meta + '<meta property="og:description" content="Broken housing">', IDENTITY, now=NOW))
+        self.assertIsNotNone(self.parse(extra='<meta name="description" content="Veikimas nepatikrintas">'))
+
     def test_model_in_url_or_recommendation_is_not_enough(self):
         self.assertIsNone(self.parse(product(title="President Harry CB radijo stotelė")))
         data = {"@type": "ItemList", "itemListElement": [{"@type": "ListItem", "item": product()}]}
@@ -621,7 +634,9 @@ class EstimateTests(unittest.TestCase):
                 {"description": "Pažeistas korpusas"},
                 {"uncertainties": ["Galimai neveikia"]},
                 {"search_query": "President Teddy II broken"},
-                {"name": "President Teddy II su defektu"}):
+                {"name": "President Teddy II su defektu"},
+                {"description": "Appareil en panne"},
+                {"uncertainties": ["Gebraucht, beschädigt"]}):
             with self.subTest(changes=changes):
                 identity = dict(IDENTITY, **changes)
                 with patch.object(market, "_run") as run:
