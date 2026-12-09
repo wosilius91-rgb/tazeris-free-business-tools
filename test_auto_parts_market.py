@@ -615,6 +615,24 @@ class EstimateTests(unittest.TestCase):
         self.assertNotIn('price', result['sources'][0])
         self.assertNotIn('original_currency', result['sources'][0])
 
+    def test_recognized_damage_vetoes_usable_condition_before_external_search(self):
+        for changes in (
+                {"description": "Įtrūkusi detalė"},
+                {"description": "Pažeistas korpusas"},
+                {"uncertainties": ["Galimai neveikia"]},
+                {"search_query": "President Teddy II broken"},
+                {"name": "President Teddy II su defektu"}):
+            with self.subTest(changes=changes):
+                identity = dict(IDENTITY, **changes)
+                with patch.object(market, "_run") as run:
+                    result = market.estimate(identity)
+                run.assert_not_called()
+                self.assertIsNone(result["market"])
+                self.assertIsNone(result["quick"])
+                self.assertEqual(result["sources"], [])
+                self.assertEqual(result["pricing_state"], "needs_price")
+                self.assertIn("galima žala", result["notice"])
+
     def test_search_prices_alone_never_count_and_failed_pages_preserve_missing_state(self):
         hits = [{"href": URL1, "title": IDENTITY["name"] + " 20 €", "price": 20},
                 {"href": URL2, "title": IDENTITY["name"] + " 30 €", "price": 30}]
