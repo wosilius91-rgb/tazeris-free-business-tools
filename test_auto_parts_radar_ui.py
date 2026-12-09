@@ -19,12 +19,12 @@ RADAR_MOCK = r'''<script>
  const fallback=window.fetch,clone=value=>JSON.parse(JSON.stringify(value));
  const response=(value,status=200)=>new Response(JSON.stringify(value),{status,headers:{'Content-Type':'application/json'}});
  window.__radarCalls=[];window.__radarWrites=[];window.__radarHolds=[];window.__radarPermissionCalls=0;window.__radarExternal=[];
- window.__radarState={connection:'disconnected',monitoring:false,can_enable:false,notifications_active:false,max_groups:500,revision:1,settings:{include:[],exclude:[],locations:[],min_price:null,max_price:null,unknown_price:'include',unknown_location:'include',notifications:false},groups:[],counts:{all:0,new:0,seen:0,contacted:0,dismissed:0},last_checked_at:null};
+ window.__radarState={connection:'disconnected',monitoring:false,can_enable:false,notifications_active:false,max_groups:500,revision:1,settings:{include:[],exclude:[],locations:[],min_price:null,max_price:null,unknown_price:'include',unknown_location:'include',notifications:false},groups:[],counts:{all:0,new:0,seen:0,contacted:0,dismissed:0,sold:0},last_checked_at:null};
  window.__radarItems=[];
  window.__seedRadarGroups=(count=500)=>{window.__radarState.groups=Array.from({length:count},(_,index)=>({id:'44444444-4444-4444-8444-'+String(index+1).padStart(12,'0'),name:index===499?'ŠVĖKŠNOS ŪKININKŲ ĮRANGA':index===1?'Ilga testinė grupė '+ 'Č'.repeat(100):'Testinė grupė '+String(index+1).padStart(3,'0'),url:'https://www.facebook.com/groups/synthetic-'+String(index+1).padStart(3,'0')+'/',enabled:true,revision:1}))};
  if(window.Notification)Notification.requestPermission=async()=>{window.__radarPermissionCalls++;return 'denied'};
  const nativeTimeout=window.setTimeout.bind(window);window.setTimeout=(fn,ms,...args)=>nativeTimeout(fn,window.__radarFastTimeout&&ms===20000?120:ms,...args);
- function state(){const s=clone(window.__radarState);s.counts={all:window.__radarItems.length,new:0,seen:0,contacted:0,dismissed:0};for(const item of window.__radarItems)s.counts[item.status]++;return s}
+ function state(){const s=clone(window.__radarState);s.counts={all:window.__radarItems.filter(item=>item.status!=='sold').length,new:0,seen:0,contacted:0,dismissed:0,sold:0};for(const item of window.__radarItems)s.counts[item.status]++;return s}
  window.__seedRadar=()=>{
   const group={id:'11111111-1111-4111-8111-111111111111',name:'Testinė grupė <img src=x onerror=alert(1)>',url:'https://www.facebook.com/groups/synthetic/',enabled:true,revision:1};
   window.__radarItems=Array.from({length:30},(_,index)=>({id:'22222222-2222-4222-8222-'+String(index+1).padStart(12,'0'),revision:1,status:'new',title:index===29?'Paskutinis testinis radijo skelbimas':'Testinis skelbimas '+(index+1),text:index===0?'Žinutė <img src=x onerror=alert(1)>':('Sintetinis tekstas. '.repeat(index===2?40:1)),url:index===0?'javascript:alert(1)':index===1?'https://facebook.com.invalid.example/groups/synthetic/posts/2/':'https://m.facebook.com/groups/synthetic/permalink/'+(index+1)+'/?tracking=private',group,price:index%2===0?null:12.50,location:index%2===0?'':'Testinė vietovė',currency:'EUR',published_at:null,first_seen_at:'2026-12-05T10:00:00+00:00',updated_at:'2026-12-05T10:00:00+00:00'}));
@@ -42,7 +42,7 @@ RADAR_MOCK = r'''<script>
   if(key==='GET state')value=state();
   else if(key==='GET items'){
    const q=(path.searchParams.get('q')||'').toLocaleLowerCase('lt'),status=path.searchParams.get('status')||'all',cursor=path.searchParams.get('cursor');
-   const all=window.__radarItems.filter(item=>(status==='all'||item.status===status)&&(!q||[item.title,item.text,item.location,item.group.name].some(v=>v.toLocaleLowerCase('lt').includes(q))));
+   const all=window.__radarItems.filter(item=>(status==='all'?item.status!=='sold':item.status===status)&&(!q||[item.title,item.text,item.location,item.group.name].some(v=>v.toLocaleLowerCase('lt').includes(q))));
    if(path.searchParams.get('order')==='price')all.sort((a,b)=>(a.price??1000001)-(b.price??1000001));
    const offset=cursor?Number(cursor.replace('cursor-','')):0;if(!Number.isInteger(offset)||offset<0)return response({error:'Atnaujinkite sąrašą.'},400);
    value={items:clone(all.slice(offset,offset+24)),total:all.length,has_more:all.length>offset+24,next_cursor:all.length>offset+24?'cursor-'+(offset+24):null};
@@ -182,6 +182,8 @@ frame.addEventListener('load',async()=>{
   button('contacted').click();await until(()=>w.__radarItems[0].status==='contacted'&&cards().length===0&&ready(),'contacted');check($('radarList').textContent.includes('pagal šiuos filtrus'),'Changed item leaves previous status filter');
   tab('contacted');await until(()=>cards().length===1&&ready(),'contacted filter');button('dismissed').click();await until(()=>w.__radarItems[0].status==='dismissed'&&ready(),'dismissed');
   tab('dismissed');await until(()=>cards().length===1&&ready(),'dismissed filter');button('new').click();await until(()=>w.__radarItems[0].status==='new'&&ready(),'restore new');check(cards().length===0,'Dismissed item can explicitly return to new');
+  tab('all');await until(()=>cards().length>0&&ready(),'all before sold');button('sold').click();await until(()=>w.__radarItems.some(item=>item.status==='sold')&&ready(),'sold archive');check(!cards().some(card=>card.querySelector('[data-radar-item-status="new"]')&&card.textContent.includes('Parduoti (patvirtinta)')),'Sold listing excluded from default feed');
+  tab('sold');await until(()=>cards().length===1&&ready(),'sold filter');button('new').click();await until(()=>cards().length===0&&ready(),'explicit restore sold');tab('all');await until(()=>cards().length>0&&ready(),'restored all');
   tab('all');await until(()=>cards().length===24&&ready(),'all again');
   w.__radarItems[0].revision++;button('seen').click();await until(()=>$('radarFeedStatus').textContent.includes('pasikeitė')&&ready(),'item conflict');
   check($('radarConflict').hidden&&!$('radarFeedRetry').hidden,'Item409 offers feed refresh without discarding settings');$('radarFeedRetry').click();await until(()=>ready()&&cards().length===24,'item conflict refresh');

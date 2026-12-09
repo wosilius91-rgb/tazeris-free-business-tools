@@ -254,7 +254,7 @@ class RadarPostgresTests(unittest.TestCase):
             payload["group"] = {key: group[key] for key in ("id", "name", "url")}
             searchable = radar.normalize(" ".join((payload["title"], payload["text"], payload["location"], group["name"])))
             rows.append((str(uuid.uuid4()), data["id"], payload["url"], json.dumps(payload, ensure_ascii=False), searchable,
-                         radar._hash(payload), radar.STATUSES[index % len(radar.STATUSES)], start + timedelta(microseconds=index)))
+                         radar._hash(payload), ("new", "seen", "contacted", "dismissed")[index % 4], start + timedelta(microseconds=index)))
         with store.connection() as conn:
             radar._config(conn, write=True)
             with conn.cursor() as cursor:
@@ -271,7 +271,7 @@ class RadarPostgresTests(unittest.TestCase):
             self.assertEqual(state["revision"], 1)
             self.assertEqual(state["max_groups"], 500)
             self.assertEqual(state["groups"], [])
-            self.assertEqual(state["counts"], {"all": 0, "new": 0, "seen": 0, "contacted": 0, "dismissed": 0})
+            self.assertEqual(state["counts"], {"all": 0, "new": 0, "seen": 0, "contacted": 0, "dismissed": 0, "sold": 0})
             settings = {**state["settings"], "include": ["RACIJA"], "notifications": True}
             code, saved, _ = call("/api/radar/settings", {"revision": state["revision"], "settings": settings})
             self.assertEqual(code, 200)
@@ -618,6 +618,27 @@ class RadarPostgresTests(unittest.TestCase):
             self.assertFalse(call("/api/radar/state")[1]["notifications_active"])
         with store.connection() as conn:
             self.assertEqual(conn.execute("SELECT count(*) FROM auto_parts_inventory").fetchone()[0], 0)
+
+    def test_confirmed_sold_portal_listing_archived_and_not_reopened_by_duplicate(self):
+        raw = listing(url="https://autoplius.lt/skelbimai/test-car-12345678.html",
+                      title="Testinis automobilis", price=500)
+        item = radar.ingest_portal(raw)["item"]
+        sold = radar.update_item(item["id"], {"revision": item["revision"], "status": "sold"})["item"]
+        self.assertEqual(radar.items()["total"], 0)
+        self.assertEqual(radar.items("status=sold")["items"][0]["id"], item["id"])
+        self.assertEqual(radar.state()["counts"]["all"], 0)
+        self.assertEqual(radar.state()["counts"]["sold"], 1)
+        again = radar.ingest_portal({**raw, "price": 450})
+        self.assertTrue(again["duplicate"])
+        self.assertEqual(again["item"]["status"], "sold")
+        self.assertEqual(radar.items("order=price")["total"], 0)
+        with self.assertRaises(radar.RadarConflict):
+            radar.update_item(item["id"], {"revision": sold["revision"], "status": "new"})
+        with self.assertRaises(radar.RadarError):
+            radar.update_item(item["id"], {"revision": again["item"]["revision"], "status": "seen"})
+        radar.update_item(item["id"], {"revision": again["item"]["revision"], "status": "new"})
+        self.assertEqual(radar.items()["total"], 1)
+        self.assertEqual(radar.items("status=sold")["total"], 0)
 
     def test_owner_status_revision_counts_and_original_text_remain_private(self):
         _, group = self.group()

@@ -21,7 +21,7 @@ import uuid
 import auto_parts_storage as store
 
 
-STATUSES = ("new", "seen", "contacted", "dismissed")
+STATUSES = ("new", "seen", "contacted", "dismissed", "sold")
 PAGE_SIZE = 24
 MAX_GROUPS = 500
 CURSOR_TTL = 1800
@@ -199,7 +199,10 @@ def initialize(conn):
         return (all(conn.execute(objects).fetchone()) and
                 conn.execute("""SELECT NOT attnotnull FROM pg_attribute
                     WHERE attrelid='auto_parts_radar_items'::regclass
-                    AND attname='group_id' AND NOT attisdropped""").fetchone()[0])
+                    AND attname='group_id' AND NOT attisdropped""").fetchone()[0] and
+                conn.execute("""SELECT EXISTS (SELECT 1 FROM pg_constraint
+                    WHERE conrelid='auto_parts_radar_items'::regclass
+                    AND conname='auto_parts_radar_items_status_v2_check')""").fetchone()[0])
     if current_schema():
         return
     conn.execute("SELECT pg_advisory_xact_lock(hashtextextended('autovalta-radar-schema-v1',0))")
@@ -228,6 +231,14 @@ def initialize(conn):
     # Existing group observations retain their foreign keys; standalone portal
     # observations have no Facebook group. No rows are removed or rewritten.
     conn.execute("ALTER TABLE auto_parts_radar_items ALTER COLUMN group_id DROP NOT NULL")
+    # Keep sold observations for audit and deduplication; migrate the existing
+    # status constraint without removing or rewriting any inventory/radar rows.
+    if not conn.execute("""SELECT EXISTS (SELECT 1 FROM pg_constraint
+            WHERE conrelid='auto_parts_radar_items'::regclass
+            AND conname='auto_parts_radar_items_status_v2_check')""").fetchone()[0]:
+        conn.execute("ALTER TABLE auto_parts_radar_items DROP CONSTRAINT IF EXISTS auto_parts_radar_items_status_check")
+        conn.execute("""ALTER TABLE auto_parts_radar_items ADD CONSTRAINT auto_parts_radar_items_status_v2_check
+            CHECK (status IN ('new','seen','contacted','dismissed','sold'))""")
     conn.execute("""CREATE INDEX IF NOT EXISTS auto_parts_radar_items_recent
         ON auto_parts_radar_items (first_seen_at DESC,id DESC)""")
     conn.execute("""INSERT INTO auto_parts_radar_config (id,settings) VALUES (1,%s::jsonb)
@@ -259,7 +270,7 @@ def _state(conn, config=None):
     counts.update(dict(conn.execute("SELECT status,count(*) FROM auto_parts_radar_items GROUP BY status").fetchall()))
     return {"connection": "disconnected", "monitoring": False, "can_enable": False,
             "notifications_active": False, "max_groups": MAX_GROUPS, "revision": config[1], "settings": config[0],
-            "groups": [_group(row) for row in groups], "counts": {"all": sum(counts.values()), **counts},
+            "groups": [_group(row) for row in groups], "counts": {"all": sum(counts.values()) - counts["sold"], **counts},
             "last_checked_at": None}
 
 
@@ -610,7 +621,9 @@ def items(query=""):
         config = _config(conn)
         cursor = _read_cursor(options, config[2])
         clauses, params = [], []
-        if options["status"] != "all":
+        if options["status"] == "all":
+            clauses.append("status<>'sold'")
+        else:
             clauses.append("status=%s")
             params.append(options["status"])
         if options["q"]:
@@ -648,6 +661,8 @@ def update_item(key, data):
         if existing is None:
             raise RadarNotFound("Skelbimas nerastas. Atnaujinkite sąrašą.")
         _check_revision(expected, existing[3])
+        if existing[2] == "sold" and data["status"] not in ("sold", "new"):
+            raise RadarError("Parduotą skelbimą pirmiausia grąžinkite į naujus.")
         if data["status"] != existing[2]:
             conn.execute("UPDATE auto_parts_radar_items SET status=%s,revision=revision+1,updated_at=now() WHERE id=%s", (data["status"], key))
             conn.execute("UPDATE auto_parts_radar_config SET feed_revision=feed_revision+1 WHERE id=1")
