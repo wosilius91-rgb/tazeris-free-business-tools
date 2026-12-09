@@ -642,7 +642,17 @@ class EndToEnd(unittest.TestCase):
                 second=post(async_path,changed_request,202)[0]
                 self.assertNotEqual(first["search_id"],second["search_id"])
                 self.assertFalse(queue.finish_search(async_key,lease[2],200,fixture))
-                self.assertTrue(queue.process_async_search(lambda name, **_:(200,fixture)))
+                with patch("auto_parts_server.price_results",return_value=(200,fixture)) as lookup:
+                    self.assertTrue(queue.process_async_search(lookup))
+                    lookup.assert_not_called()
+                    current=next(j for j in get("/api/valuation-requests",200,True)["requests"] if j["id"]==async_key)
+                    self.assertEqual(current["search"]["prices"],[])
+                    self.assertEqual(current["search"]["candidates"],[])
+                    self.assertIn("galima žala",current["search"]["notice"])
+                    sync=post(async_path,dict(changed_request, **{"async":False}),200)[0]
+                    self.assertEqual(sync["prices"],[])
+                    self.assertIn("galima žala",sync["notice"])
+                    lookup.assert_not_called()
                 post("/api/valuation-requests/"+async_key+"/identity",dict(identity,description="Sulūžusi detalė"),200)
                 current=next(j for j in get("/api/valuation-requests",200,True)["requests"] if j["id"]==async_key)
                 self.assertIsNone(current.get("search"))
