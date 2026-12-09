@@ -634,6 +634,19 @@ class EndToEnd(unittest.TestCase):
                 current=next(j for j in get("/api/valuation-requests",200,True)["requests"] if j["id"]==async_key)
                 self.assertEqual(current["search"]["state"],"needs_review")
                 self.assertEqual(current["search"]["search_id"],retry["search_id"])
+                # A changed condition/description must supersede even an in-flight
+                # search with the same OEM, and invalidate its finished evidence.
+                first=post(async_path,request,202)[0]
+                lease=queue.claim_async_search()
+                changed_request=dict(request,description="Įtrūkusi detalė")
+                second=post(async_path,changed_request,202)[0]
+                self.assertNotEqual(first["search_id"],second["search_id"])
+                self.assertFalse(queue.finish_search(async_key,lease[2],200,fixture))
+                self.assertTrue(queue.process_async_search(lambda name, **_:(200,fixture)))
+                post("/api/valuation-requests/"+async_key+"/identity",dict(identity,description="Sulūžusi detalė"),200)
+                current=next(j for j in get("/api/valuation-requests",200,True)["requests"] if j["id"]==async_key)
+                self.assertIsNone(current.get("search"))
+                self.assertFalse(any(i["id"]==async_key for i in get("/api/preview/items",200,True)["items"]))
                 post(async_path,request,202)
                 post("/api/valuation-requests/"+async_key+"/identity",dict(identity,name="Naujas OEM"),200)
                 self.assertIsNone(queue.claim_async_search())

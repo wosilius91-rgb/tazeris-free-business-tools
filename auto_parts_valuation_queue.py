@@ -626,14 +626,16 @@ def edit_identity(key, name, description, review=_UNCHANGED, expected_revision=N
                 (json.dumps(reviewed,ensure_ascii=False),json.dumps(identity,ensure_ascii=False),key))
         else:
             conn.execute("""UPDATE auto_parts_valuation_queue SET
-                search_payload=CASE WHEN identity_payload->>'name'=%s THEN search_payload ELSE NULL END,
+                search_payload=CASE WHEN identity_payload->>'name'=%s
+                    AND COALESCE(identity_payload->>'description','')=%s
+                    THEN search_payload ELSE NULL END,
                 draft_payload=CASE WHEN draft_payload->>'name'=%s
                     AND COALESCE(draft_payload->>'description','')=%s
                     AND NOT (%s AND COALESCE(draft_payload->>'reviewed_by_admin'='true',false))
                     THEN draft_payload ELSE NULL END,
                 status='needs_review',note=NULL,recognition_payload=NULL,
                 identity_payload=%s::jsonb, edit_revision=edit_revision+1, updated_at=now() WHERE id=%s""",
-                (identity["name"],identity["name"],identity["description"],review is None,json.dumps(identity,ensure_ascii=False),key))
+                (identity["name"],identity["description"],identity["name"],identity["description"],review is None,json.dumps(identity,ensure_ascii=False),key))
     return dict(edit_revision=row[2]+1, **({"review_id":reviewed["review_id"]} if reviewed is not None else {}))
 
 def begin_search(key, name, description, expected_revision=None):
@@ -660,7 +662,9 @@ def begin_search(key, name, description, expected_revision=None):
         # acquisition. The private identity remains visible on reopening.
         identity.update(_saved_acquisition(row[4],row[5],row[6]))
         prior=row[2] or {}
-        if prior.get("state")=="evaluating" and prior.get("name")==identity["name"] and now-prior.get("started_at",0)<120:
+        if (prior.get("state")=="evaluating" and prior.get("name")==identity["name"]
+                and (row[5] or {}).get("description","")==identity["description"]
+                and now-prior.get("started_at",0)<120):
             raise store.InventoryConflict("Search already running")
         claim=dict(state="evaluating",name=identity["name"],token=token,started_at=now,
                    search_id=str(uuid.uuid4()),queued_at=now,attempts=1)
@@ -695,7 +699,8 @@ def enqueue_search(key, name, description, expected_revision=None, with_revision
         # acquisition. The private identity remains visible on reopening.
         identity.update(_saved_acquisition(row[4],row[5],row[6]))
         prior=row[2] or {}
-        if prior.get("name")==identity["name"]:
+        if (prior.get("name")==identity["name"]
+                and (row[5] or {}).get("description","")==identity["description"]):
             if prior.get("search_id") and prior.get("state") in ("queued","evaluating"):
                 revision=conn.execute("""UPDATE auto_parts_valuation_queue SET
                     edit_revision=edit_revision+CASE WHEN identity_payload IS DISTINCT FROM %s::jsonb THEN 1 ELSE 0 END,
