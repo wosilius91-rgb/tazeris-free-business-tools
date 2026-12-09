@@ -158,6 +158,22 @@ def handle(h):
                                     authorized=True,public=not is_admin)
                 if not item: reply(h,404,{"error":"Not found"})
                 else: h.send(200,item[1],item[0])
+            elif path=="/api/publication-closures":
+                if not admin(h): reply(h,401,{"error":"Unauthorized"})
+                else:
+                    import auto_parts_publication as publication
+                    store.initialize()
+                    with store.connection() as conn:
+                        publication.initialize(conn)
+                        rows=conn.execute("""SELECT i.id,i.payload->>'name',l.platform,l.status
+                            FROM auto_parts_external_listings l
+                            JOIN auto_parts_inventory i ON i.id=l.inventory_id
+                            WHERE i.payload->>'status'='sold' AND i.payload->>'kind'='car'
+                              AND l.external_id IS NOT NULL
+                              AND l.status NOT IN ('closed','confirmed_closed')
+                            ORDER BY i.created_at DESC,i.id,l.platform""").fetchall()
+                    reply(h,200,{"closures":[dict(item_id=str(key),name=name,platform=platform,status=status)
+                        for key,name,platform,status in rows]})
             elif re.fullmatch(r"/api/items/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/publications",path):
                 if not admin(h): reply(h,401,{"error":"Unauthorized"})
                 else:
