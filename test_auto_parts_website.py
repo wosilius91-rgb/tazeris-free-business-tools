@@ -113,6 +113,7 @@ async function run(){
   check(!d.querySelector('a[href^="tel:"]'),'No call link without configured phone');
   check(!d.querySelector('.tag.demo'),'No invented catalogue entries');
   check(!$('heroTerritory').hidden&&$('heroTerritory').textContent.includes('Testinė teritorija'),'Configured territory visible in first-screen offer');
+  check(d.querySelector('.hero h1').textContent.includes('pardavimas')&&Array.from(d.querySelectorAll('a[data-view="transport"]')).every(n=>n.hidden),'Car-first landing does not advertise transport');
   check(!$('businessIdentityBlock').hidden&&$('businessIdentity').textContent==='Testinis kontaktas','Configured business identity visible in contacts');
   check($('footerBusinessIdentity').textContent==='Testinis kontaktas','Same configured identity in footer');
   check(d.querySelectorAll('[data-page="buy"] .steps article').length===3&&d.querySelectorAll('[data-page="transport"] .steps article').length===3&&$('partsGuide').querySelectorAll('li').length===3,'Three honest steps for each service');

@@ -37,7 +37,7 @@ button {background:#42a5f5;color:#071b2e} a{color:#8bcaff}
 #radarGroupEditor{border:1px solid #415564;border-radius:9px;padding:10px 12px;margin:12px 0 16px}#radarGroupEditor>summary{min-height:44px;padding:10px 0;font-weight:650;font-size:15px}.radar-group-search{display:flex;align-items:center;gap:8px}.radar-group-search input{min-width:0;flex:1}.radar-group-search button{flex:none;padding:9px 10px;margin:0;font-size:13px}.radar-group-pager{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin:12px 0}.radar-group-pager>span{grid-column:1/-1;font-size:13px;color:#c5d3df;min-height:21px}.radar-group-pager button{margin:0;padding:10px 6px;font-size:13px;min-width:0}#radarGroupSearchHelp{margin:7px 0;font-size:12px}#radarGroupPager{scroll-margin-top:15px}#radarGroupCapacity{color:#e5bf8b}#radarSavedGroups{margin-top:16px}#radarSavedGroups>summary{min-height:44px;padding:10px 0;font-weight:650;font-size:15px}
 
 .ad-plan-card{border:1px solid #40505e;border-radius:12px;padding:12px;margin:12px 0;background:#17222c}.ad-plan-card h4{margin:0 0 10px}.ad-plan-art{border-radius:8px;min-height:145px;padding:16px;display:grid;align-content:center;gap:8px;text-align:center;background:#101b25;color:#fff;border:1px solid #516b7a;overflow-wrap:anywhere}.ad-plan-art[data-tone="1"]{background:#26353f;border-color:#94afbe}.ad-plan-art[data-tone="2"]{background:#183044;border-color:#5387ab}.ad-plan-art img{width:min(100%,240px);height:auto;justify-self:center}.ad-plan-art strong{font-size:clamp(18px,4vw,25px);line-height:1.2}.ad-plan-copy{white-space:pre-wrap;overflow-wrap:anywhere}.ad-plan-art small{color:#d9e3ea}.ad-plan-section{margin:16px 0}.ad-plan-section summary{padding:10px 0}
-</style><h1 class="workshop-banner"><img src="/autovalta-logo.webp?w=520" srcset="/autovalta-logo.webp?w=260 260w, /autovalta-logo.webp?w=520 520w, /autovalta-logo.webp?w=1040 1040w" sizes="(max-width: 690px) calc(100vw - 40px), 650px" fetchpriority="high" decoding="async" width="2172" height="724" alt="AUTOVALTA – automobilių supirkimas, transportavimas, dalys"></h1><section id="shared"><div class="workspace-top"><h2>AUTOVALTA valdymas</h2><a class="workspace-link" href="/svetaine">Atverti svetainę ↗</a></div><p id="sharedStatus" role="status"></p><details id="loginPanel" open><summary>Administratoriaus prisijungimas</summary><button id="sharedPasskeyLogin" type="button">Prisijungti su telefono atrakinimu</button><p id="passkeyLoginStatus" role="status"></p><details><summary>Pirmasis susiejimas arba prieigos atkūrimas</summary><form id="sharedLogin"><input id="sharedPassword" type="password" autocomplete="current-password" required placeholder="Slaptažodis"><button>Prisijungti</button></form><small>Prisijungus vieną kartą, susiek telefoną. Vėliau svetainės slaptažodžio įvesti nereikės.</small></details></details><div id="sharedAdmin" hidden><nav id="adminMenu" aria-label="Valdymo meniu"><button type="button" data-admin-page="valuation">Vertinimas</button><button type="button" data-admin-page="stock">Sandėlis</button><button type="button" data-admin-page="buy">Supirkimas</button><button type="button" data-admin-page="transport">Vežimas</button><button type="button" data-admin-page="ads">Reklama</button><button type="button" data-admin-page="radar">Radaras</button><button type="button" data-admin-page="clients">Klientai</button><button type="button" data-admin-page="finance">Finansai</button><button type="button" data-admin-page="settings">Nustatymai</button></nav>
+</style><h1 class="workshop-banner"><img src="/autovalta-logo.webp?w=520" srcset="/autovalta-logo.webp?w=260 260w, /autovalta-logo.webp?w=520 520w, /autovalta-logo.webp?w=1040 1040w" sizes="(max-width: 690px) calc(100vw - 40px), 650px" fetchpriority="high" decoding="async" width="2172" height="724" alt="AUTOVALTA – automobilių supirkimas ir pardavimas"></h1><section id="shared"><div class="workspace-top"><h2>AUTOVALTA valdymas</h2><a class="workspace-link" href="/svetaine">Atverti svetainę ↗</a></div><p id="sharedStatus" role="status"></p><details id="loginPanel" open><summary>Administratoriaus prisijungimas</summary><button id="sharedPasskeyLogin" type="button">Prisijungti su telefono atrakinimu</button><p id="passkeyLoginStatus" role="status"></p><details><summary>Pirmasis susiejimas arba prieigos atkūrimas</summary><form id="sharedLogin"><input id="sharedPassword" type="password" autocomplete="current-password" required placeholder="Slaptažodis"><button>Prisijungti</button></form><small>Prisijungus vieną kartą, susiek telefoną. Vėliau svetainės slaptažodžio įvesti nereikės.</small></details></details><div id="sharedAdmin" hidden><nav id="adminMenu" aria-label="Valdymo meniu"><button type="button" data-admin-page="valuation">Registracija</button><button type="button" data-admin-page="stock">Sandėlis</button><button type="button" data-admin-page="buy">Supirkimas</button><button type="button" data-admin-page="transport">Vežimas</button><button type="button" data-admin-page="ads">Reklama</button><button type="button" data-admin-page="radar">Radaras</button><button type="button" data-admin-page="clients">Klientai</button><button type="button" data-admin-page="finance">Finansai</button><button type="button" data-admin-page="settings">Nustatymai</button></nav>
 <div data-admin-panel="settings" hidden>
 <h3 class="panelTitle">Nustatymai</h3><p class="panelNote" id="settingsModeNote">Kontaktai ir paslaugų informacija vienoje vietoje. Dabar svetainė prieinama tik jums; nustatymų išsaugojimas jos nepaleidžia viešai.</p>
 <div id="websiteReadiness" class="readiness-list" role="status">Tikrinama svetainės būsena…</div>
@@ -62,17 +62,17 @@ button {background:#42a5f5;color:#071b2e} a{color:#8bcaff}
 <p><a class="workspace-link" href="/svetaine">Atverti AUTOVALTA svetainę ↗</a></p>
 <button id="sharedLogout">Atsijungti</button> <button id="sharedPasskeyRegister" type="button">Susieti telefoną be slaptažodžio</button><p id="passkeyRegisterStatus" role="status"></p>
 <p><a href="/api/backup" download>Atsisiųsti duomenų ir nuotraukų atsarginę kopiją (ZIP)</a></p></div>
-<div data-admin-panel="valuation"><h3 class="panelTitle">Nuotrauka → paruošta prekė</h3>
-<p class="panelNote">Įkelkite racijos, žarnos, žibinto, automobilio ar kitos prekės nuotraukas. Peržiūrėkite parengtą aprašymą ir kainas, pataisykite, jei reikia, ir patvirtinkite.</p>
+<div data-admin-panel="valuation"><h3 class="panelTitle">Automobilio registracija</h3>
+<p class="panelNote">Įrašykite automobilio markę, modelį ir metus, pasirinkite nuotraukas ir spauskite „Registruoti automobilį“. Įveskite faktinę savikainą, būklę ir savo patvirtintas kainas. Automatinio atpažinimo nereikia.</p>
 <ol class="valuation-steps"><li>Įkelkite nuotrauką</li><li>Peržiūrėkite aprašymą ir kainas</li><li>Patvirtinkite į sandėlį</li></ol>
 <div id="recognitionBanner" class="valuation-notice" role="status"></div><button id="recognitionOpenSettings" type="button" class="secondary-button" hidden>Prijungti atpažinimą</button>
-<label for="sharedHint">Pavadinimas ar modelis, jei žinote (neprivaloma)</label><input id="sharedHint" maxlength="200" placeholder="Pvz., Sepura racija" aria-describedby="uploadActionNote"><label for="sharedAutoRecognize"><input id="sharedAutoRecognize" type="checkbox" checked style="width:auto;min-height:20px;margin-right:8px;vertical-align:middle">Pasirinkus nuotraukas iškart pradėti atpažinimą</label><p class="panelNote">Automatiškai pradedama tik prijungus atpažinimo paslaugą. Jei norite tik ieškoti pagal modelį ar OEM, nuimkite varnelę prieš pasirinkdami nuotraukas.</p>
-<label for="sharedPhoto">Prekės nuotraukos (iki 6)</label><input id="sharedPhoto" type="file" multiple accept="image/jpeg,image/png,image/webp"><p class="panelNote">Pridėkite bendrą vaizdą ir aiškią modelio etiketę, jei ji yra. Venkite veidų, asmens dokumentų, kontaktų ir kitų privačių duomenų nuotraukose bei pavadinime.</p><div class="valuation-actions"><button id="sharedUpload" type="button">Atpažinti ir paruošti aprašymą</button><button id="sharedUploadSearch" class="secondary-button" type="button">Ieškoti kainų pagal pavadinimą</button></div><p id="uploadActionNote" class="panelNote">Atpažinimas ruošia aprašymą ir kainų pasiūlymą pagal rastus šaltinius. Paieška pagal pavadinimą arba OEM kodą pateikia skelbimus jūsų peržiūrai.</p>
+<label for="sharedHint">Pavadinimas ar modelis, jei žinote (neprivaloma)</label><input id="sharedHint" maxlength="200" placeholder="Pvz., VW Golf 2004 1.9 TDI" aria-describedby="uploadActionNote"><label for="sharedAutoRecognize"><input id="sharedAutoRecognize" type="checkbox" style="width:auto;min-height:20px;margin-right:8px;vertical-align:middle">Pasirinkus nuotraukas iškart pradėti atpažinimą</label><p class="panelNote">Automatiškai pradedama tik prijungus atpažinimo paslaugą. Jei norite tik ieškoti pagal modelį ar OEM, nuimkite varnelę prieš pasirinkdami nuotraukas.</p>
+<label for="sharedPhoto">Prekės nuotraukos (iki 6)</label><input id="sharedPhoto" type="file" multiple accept="image/jpeg,image/png,image/webp"><p class="panelNote">Pridėkite bendrą vaizdą ir aiškią modelio etiketę, jei ji yra. Venkite veidų, asmens dokumentų, kontaktų ir kitų privačių duomenų nuotraukose bei pavadinime.</p><div class="valuation-actions"><button id="sharedUploadCar" type="button">Registruoti automobilį</button><button id="sharedUpload" type="button">Atpažinti ir paruošti aprašymą</button><button id="sharedUploadSearch" class="secondary-button" type="button">Ieškoti kainų pagal pavadinimą</button></div><p id="uploadActionNote" class="panelNote">Atpažinimas ruošia aprašymą ir kainų pasiūlymą pagal rastus šaltinius. Paieška pagal pavadinimą arba OEM kodą pateikia skelbimus jūsų peržiūrai.</p>
 <p id="sharedUploadStatus" class="valuation-notice" role="status"></p><img id="sharedPreview" alt="Įkelta prekės nuotrauka" hidden><div id="sharedExtraPreview"></div>
 <div id="sharedValuation" hidden><h3>Prekės juodraštis</h3><p id="sharedRecognitionNote" class="panelNote" role="status"></p>
 <label for="sharedName">Prekės pavadinimas</label><input id="sharedName" maxlength="200" placeholder="Prekės pavadinimas ir tikslus modelis, jei žinomas">
 <label for="sharedDescription">Aprašymas</label><textarea id="sharedDescription" maxlength="10000" placeholder="Prekės aprašymas lietuviškai" rows="6"></textarea>
-<div class="valuation-prices"><div><label for="sharedMarket">Rinkos kaina (€)</label><input id="sharedMarket" inputmode="decimal" placeholder="Dar nenustatyta"></div><div><label for="sharedQuick">Greito pardavimo kaina (€)</label><input id="sharedQuick" inputmode="decimal" placeholder="Dar nenustatyta"></div></div><p class="panelNote">Siūloma greito pardavimo kaina – 20 % mažesnė už rinkos kainą. Abi kainas galite pakeisti.</p><div id="sharedSources"></div>
+<div class="valuation-prices"><div><label for="sharedMarket">Rinkos kaina (€)</label><input id="sharedMarket" inputmode="decimal" placeholder="Dar nenustatyta"></div><div><label for="sharedQuick">Greito pardavimo kaina (€)</label><input id="sharedQuick" inputmode="decimal" placeholder="Dar nenustatyta"></div></div><p class="panelNote">Automobiliui abi kainas patvirtinkite patys pagal realius pasiūlymus. Dalių vertinime greito pardavimo kainos pasiūlymas gali būti 20 % mažesnis už rinkos kainą.</p><div id="sharedSources"></div>
 <div class="valuation-actions"><button id="sharedDraftSave" class="secondary-button" type="button">Išsaugoti juodraštį</button><button id="sharedRecognize" class="secondary-button" type="button">Pakartoti atpažinimą</button></div>
 <details id="sharedManualSearch"><summary>Papildomai patikrinti kainas ar modelio kodą</summary><button id="sharedFind" class="secondary-button" type="button">Ieškoti papildomų kainų</button><div id="sharedLabelCodes" role="status"></div><div id="sharedEvidence" aria-live="polite"></div></details>
 <div id="sharedApprovalFields"><label for="sharedKind">Prekės kategorija</label><select id="sharedKind"><option value="part">Detalė / kita prekė</option><option value="car">Automobilis</option></select><label for="sharedPurchaseCost">Faktinė įsigijimo suma (€), jei žinoma</label><input id="sharedPurchaseCost" inputmode="decimal" placeholder="Neįvesta – savikaina nežinoma"><label for="sharedPurchasedOn">Įsigijimo data (jei įvesta suma)</label><input id="sharedPurchasedOn" type="date"></div>
@@ -433,7 +433,7 @@ el('sharedPhoto').onchange=async()=>{
     if(!admin||session!==sessionGeneration||generation!==uploadGeneration||uploadOperation||commitBusy||el('sharedDraftSave').disabled)return;
     if(recognitionConfigured&&el('sharedAutoRecognize').checked){void submitUpload('recognition');return}
   }
-  el('sharedUploadStatus').textContent=hasPhotos?'Pasirinktos nuotraukos. Paspauskite „Atpažinti ir paruošti aprašymą“ arba ieškokite pagal modelį.':'';
+  el('sharedUploadStatus').textContent=hasPhotos?'Pasirinktos nuotraukos. Automobiliui spauskite „Registruoti automobilį“.':'';
 };
 function suggestLithuanianDescription(){
   const name=el('sharedName').value.trim(),field=el('sharedDescription');
@@ -542,7 +542,7 @@ async function prepareUploadPhoto(file, decode=globalThis.createImageBitmap, can
     }finally{canvas.width=0;canvas.height=0;}
   }finally{if(bitmap)bitmap.close();}
 }
-const uploadControlIds=['sharedPhoto','sharedHint','sharedAutoRecognize','sharedUpload','sharedUploadSearch'];
+const uploadControlIds=['sharedPhoto','sharedHint','sharedAutoRecognize','sharedUpload','sharedUploadSearch','sharedUploadCar'];
 function setUploadBusy(value){for(const id of uploadControlIds)el(id).disabled=value}
 function cancelUploadOperation(){const controller=uploadOperation?.controller;uploadOperation=null;controller?.abort();setUploadBusy(false)}
 async function uploadApi(path,data,token,timeoutMs){
@@ -578,7 +578,7 @@ async function recoverUploadAttempt(attempt){
       void refresh();
     }else{
       el('sharedHint').value=attempt.hint;
-      const action=attempt.mode==='search'?'Ieškoti kainų pagal pavadinimą':'Atpažinti ir paruošti aprašymą';
+      const action=attempt.mode==='manual_car'?'Registruoti automobilį':attempt.mode==='search'?'Ieškoti kainų pagal pavadinimą':'Atpažinti ir paruošti aprašymą';
       el('sharedUploadStatus').textContent='Ankstesnio įkėlimo atsakymas dar nepatvirtintas. Atkurtas jo pavadinimas. Pakartokite „'+action+'“ — bus tikrinama ta pati pateiktis.';
     }
   }catch(e){if(admin&&session===sessionGeneration&&g===uploadGeneration&&uploadOperation===token)el('sharedUploadStatus').textContent='Ankstesnio įkėlimo būsenos patikrinti nepavyko. Naujas įkėlimas nepradėtas. '+e.message}
@@ -590,6 +590,7 @@ async function submitUpload(mode){
   const hint=el('sharedHint').value.trim();
   if(hint.length>200){el('sharedUploadStatus').textContent='Pavadinimas arba modelis gali būti iki 200 simbolių.';return;}
   if(uploadAttempt?.queued&&(uploadAttempt.mode!==mode||uploadAttempt.hint!==hint)){await recoverUploadAttempt(uploadAttempt);return;}
+  if(mode==='manual_car'&&hint.length<3){el('sharedUploadStatus').textContent='Įrašykite automobilio markę ir modelį.';return;}
   if(mode==='search'&&hint.length<3){el('sharedUploadStatus').textContent='Kainų paieškai įrašykite bent 3 pavadinimo, modelio arba OEM kodo simbolius.';return;}
   const previous=uploadAttempt,requestId=previous?.id||crypto.randomUUID();
   resetUpload();submissionId=requestId;
@@ -643,6 +644,7 @@ async function submitUpload(mode){
 }
 el('sharedUpload').onclick=()=>submitUpload('recognition');
 el('sharedUploadSearch').onclick=()=>submitUpload('search');
+el('sharedUploadCar').onclick=()=>submitUpload('manual_car');
 el('sharedName').oninput=()=>{
   // A different identity cannot inherit a previous item's quote.
   clearQuote();proposalReviewId=null;el('sharedMarket').value='';el('sharedQuick').value='';quickAuto=true;
@@ -650,7 +652,7 @@ el('sharedName').oninput=()=>{
   editProposal();
 };
 el('sharedDescription').oninput=editProposal;
-el('sharedMarket').oninput=()=>{if(quickAuto){const value=priceInput(el('sharedMarket').value);el('sharedQuick').value=Number.isFinite(value)?(Math.round(value*100*.8)/100).toFixed(2):''}editProposal()};
+el('sharedMarket').oninput=()=>{if(quickAuto&&el('sharedKind').value!=='car'){const value=priceInput(el('sharedMarket').value);el('sharedQuick').value=Number.isFinite(value)?(Math.round(value*100*.8)/100).toFixed(2):''}editProposal()};
 el('sharedQuick').oninput=()=>{quickAuto=false;editProposal()};
 for(const id of ['sharedKind','sharedPurchaseCost','sharedPurchasedOn']){el(id).addEventListener('input',()=>localCostEdits.add(id));el(id).addEventListener('change',()=>localCostEdits.add(id))}
 function dispersedComparables(sources){
@@ -776,7 +778,7 @@ function showComparableEvidence(name,initial,current,note='',restoreConfirmed=fa
   manual.append(heading,url,price,add,error);evidence.append(manual);
   refreshQuote();
 }
-const proposalControlIds=['sharedPhoto','sharedHint','sharedAutoRecognize','sharedName','sharedDescription','sharedMarket','sharedQuick','sharedKind','sharedPurchaseCost','sharedPurchasedOn','sharedUpload','sharedUploadSearch','sharedFind','sharedDraftSave','sharedRecognize','sharedLogout'];
+const proposalControlIds=['sharedPhoto','sharedHint','sharedAutoRecognize','sharedName','sharedDescription','sharedMarket','sharedQuick','sharedKind','sharedPurchaseCost','sharedPurchasedOn','sharedUpload','sharedUploadSearch','sharedUploadCar','sharedFind','sharedDraftSave','sharedRecognize','sharedLogout'];
 function lockProposal(value){for(const id of proposalControlIds)el(id).disabled=value;if(uploadOperation)setUploadBusy(true);updateApprovalState()}
 async function saveProposal(){
   const values=readProposal(),id=submissionId,session=sessionGeneration;

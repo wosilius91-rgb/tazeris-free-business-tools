@@ -167,7 +167,7 @@ frame.addEventListener('load',async()=>{
   check(!$('shared').querySelector('[data-admin-panel="valuation"]').hidden,'Owner starts on valuation');
   check(w.__items.length===0&&w.__approveWrites.length===0,'Fresh fixture has no stock or approval');
   check($('sharedHint').value==='','Identification can begin without a typed product name');
-  check($('sharedAutoRecognize').checked,'Immediate recognition is enabled by default');
+  check(!$('sharedAutoRecognize').checked,'Car-first workspace does not automatically start recognition');$('sharedAutoRecognize').checked=true;
   choosePhoto();
   await until(()=>w.__queueWrites.length===1&&!$('sharedUpload').disabled&&!$('sharedValuation').hidden,'automatic photo upload and private pending draft without another tap');
   const id=w.__queueWrites[0].request_id;

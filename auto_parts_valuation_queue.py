@@ -396,16 +396,19 @@ def enqueue_details(key, photos, hint="", *, mode=None):
     they cannot silently restart or reinterpret an existing draft.
     """
     key=request_id(key)
-    if mode not in (None,"recognition","search"):
+    if mode not in (None,"recognition","search","manual_car"):
         raise ValueError("Invalid upload mode")
     if not isinstance(hint,str) or len(hint.strip())>200:
         raise ValueError("Invalid name")
     hint=hint.strip()
+    manual_car=mode=="manual_car"
     manual=mode=="search" or (mode is None and bool(hint))
-    if manual and len(hint)<3:
+    if (manual or manual_car) and len(hint)<3:
         raise ValueError("Manual search requires at least three name or model characters")
     intent={"mode":mode,"hint":hint} if mode is not None else None
     identity={"name":hint,"description":""} if hint else None
+    if manual_car:
+        identity["kind"]="car"
     search=None
     if manual:
         from datetime import datetime, timezone
@@ -458,11 +461,11 @@ def enqueue_details(key, photos, hint="", *, mode=None):
             VALUES (%s,%s::jsonb,%s::jsonb,%s,%s::jsonb,%s::jsonb,%s::jsonb,%s::jsonb,%s::jsonb)
             ON CONFLICT(id) DO NOTHING""",
             (key,json.dumps(photos),json.dumps(previews),
-             "needs_review" if manual else "pending",
+             "needs_review" if manual or manual_car else "pending",
              json.dumps(identity,ensure_ascii=False) if identity else None,
              json.dumps(search,ensure_ascii=False) if search else None,
              json.dumps(labels,ensure_ascii=False) if labels is not None else None,
-             json.dumps(new_recognition(hint)) if not manual else None,
+             json.dumps(new_recognition(hint)) if not (manual or manual_car) else None,
              json.dumps(intent,ensure_ascii=False) if intent is not None else None))
         return response(conn.execute(query,(key,)).fetchone())
 

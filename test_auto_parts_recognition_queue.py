@@ -267,6 +267,29 @@ class RecognitionPostgres(unittest.TestCase):
         value.update(changes)
         return value
 
+    def test_manual_car_upload_does_not_dispatch_or_publish(self):
+        key=str(uuid.uuid4())
+        initial=queue.enqueue_details(key,[self.photo],"Testinis Golf 2004",mode="manual_car")
+        self.assertEqual(initial["status"],"needs_review")
+        self.assertEqual(initial["identity"]["kind"],"car")
+        self.assertNotIn("recognition",initial)
+        self.assertNotIn("search",initial)
+        self.assertEqual(queue.enqueue_details(key,[self.photo],"Testinis Golf 2004",mode="manual_car"),initial)
+        with self.assertRaises(store.InventoryConflict):
+            queue.enqueue_details(key,[self.photo],"Testinis Golf 2004",mode="search")
+        self.assertIsNone(queue.claim_recognition())
+        self.assertEqual(store.list_items(),[])
+        self.assertEqual(self.job(key)["identity"]["kind"],"car")
+        queue.save_draft(key,dict(name="Testinis Golf 2004",description="Būklę patikrino savininkas",
+            market=800,quick=700,kind="car",purchase_cost="500",purchased_on="2026-12-09",
+            edit_revision=initial["edit_revision"]))
+        self.assertEqual(store.list_items(),[])
+        payload=self.approval(key,kind="car",purchase_cost="500",purchased_on="2026-12-09")
+        store.approve_valuation(key,payload)
+        self.assertTrue(store.approve_valuation(key,payload)["duplicate"])
+        self.assertEqual(len(store.list_items()),1)
+        self.assertEqual(store.list_items()[0]["kind"],"car")
+
     def test_reserve_export_and_results_skip_active_recognition_and_owner_edits(self):
         running=self.upload()
         claim=queue.claim_recognition(running)
