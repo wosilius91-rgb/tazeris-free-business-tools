@@ -835,7 +835,8 @@ def _offer(offer, product, title, now):
     if len(conditions) > 1:
         return None
     condition = next(iter(conditions), "unknown")
-    text = _norm(title + " " + str(product.get("description", "")))
+    text = _norm(" ".join((title, str(product.get("description", "")),
+                           str(offer.get("name", "")), str(offer.get("description", "")))))
     nearly_new = bool(re.search(r"\b(?:like new|beveik nenaudot\w*|kaip nauj[asoi]\w*|lyg nauj[asoi]\w*|practicamente nuevo|como nuevo|casi nuevo|zo goed als nieuw|wie neu|comme neuf)\b", text))
     never_used = bool(re.search(r"\b(?:never used|not used|unused|nenaudot\w*|unbenutzt|ungebraucht)\b", text))
     used_text = re.sub(r"\b(?:never used|not used|unused|nenaudot\w*|unbenutzt|ungebraucht)\b", "", text)
@@ -968,6 +969,11 @@ def parse_product_page(url, html, identity, *, now=None):
                 offers = offers if isinstance(offers, list) else [offers]
                 values = []
                 for offer in offers:
+                    if isinstance(offer, dict) and any(
+                            _extra_included_components(identity, str(offer.get(field, "")))
+                            for field in ("name", "description")):
+                        values = []
+                        break
                     parsed = _offer(offer, product, title, now)
                     if parsed is None:
                         values = []
