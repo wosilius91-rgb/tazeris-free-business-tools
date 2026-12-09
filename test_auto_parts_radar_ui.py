@@ -43,6 +43,7 @@ RADAR_MOCK = r'''<script>
   else if(key==='GET items'){
    const q=(path.searchParams.get('q')||'').toLocaleLowerCase('lt'),status=path.searchParams.get('status')||'all',cursor=path.searchParams.get('cursor');
    const all=window.__radarItems.filter(item=>(status==='all'||item.status===status)&&(!q||[item.title,item.text,item.location,item.group.name].some(v=>v.toLocaleLowerCase('lt').includes(q))));
+   if(path.searchParams.get('order')==='price')all.sort((a,b)=>(a.price??1000001)-(b.price??1000001));
    const offset=cursor?Number(cursor.replace('cursor-','')):0;if(!Number.isInteger(offset)||offset<0)return response({error:'Atnaujinkite sąrašą.'},400);
    value={items:clone(all.slice(offset,offset+24)),total:all.length,has_more:all.length>offset+24,next_cursor:all.length>offset+24?'cursor-'+(offset+24):null};
   }else if(key==='POST settings'){
@@ -58,6 +59,11 @@ RADAR_MOCK = r'''<script>
    if(path.pathname.endsWith('/delete'))window.__radarState.groups=window.__radarState.groups.filter(group=>group.id!==id);
    else{Object.assign(group,{name:data.name,url:data.url,enabled:data.enabled});group.revision++}
    window.__radarState.revision++;value=state();
+  }else if(key==='POST portal'){
+   const existing=window.__radarItems.find(item=>item.url===data.url);
+   const item=existing||{id:'55555555-5555-4555-8555-555555555555',status:'new',revision:1,first_seen_at:'2026-12-09T08:00:00+00:00',updated_at:'2026-12-09T08:00:00+00:00',published_at:null,group:{id:null,name:'Autoplius.lt',url:data.url}};
+   Object.assign(item,data);if(!existing)window.__radarItems.push(item);
+   value={accepted:true,duplicate:!!existing,item:clone(item)};
   }else if(/^POST items\/[a-f0-9-]{36}$/.test(key)){
    const item=window.__radarItems.find(item=>item.id===path.pathname.split('/').pop());if(!item)return response({error:'Skelbimas nerastas.'},404);
    if(item.revision!==data.revision)return response({error:'Skelbimo būsena pasikeitė. Atnaujinkite sąrašą.'},409);
@@ -147,7 +153,10 @@ frame.addEventListener('load',async()=>{
   await until(()=>!$('radarConflict').hidden,'settings conflict');
   check($('radarInclude').value==='Neišsaugota frazė'&&$('radarSettingsSave').disabled,'409 preserves entered rules and blocks stale save');
   $('radarReload').click();await until(()=>ready()&&$('radarInclude').value==='Kito lango frazė','explicit latest reload');check($('radarConflict').hidden,'Explicit reload adopts new baseline');
-  w.__seedRadar();$('radarRefresh').click();await until(()=>cards().length===24&&ready(),'first page');
+  check($('radarSort').value==='price','Cheapest order is the owner default');
+  w.__seedRadar();$('radarRefresh').click();await until(()=>cards().length===24&&ready(),'price page');
+  check(cards()[0].textContent.includes('12,50')&&!cards()[0].textContent.includes('Kaina nenurodyta'),'Known prices precede unknown prices');
+  field('radarSort','recent','change');await until(()=>cards().length===24&&ready(),'recent page');
   const first=cards()[0];check($('radarPage').textContent==='Rodoma 24 iš 30'&&!$('radarMore').hidden,'Only 24 of 30 rendered initially');
   check(d.querySelector('[data-radar-status="all"]').textContent.includes('30'),'Manual refresh updates actual state counts');
   check(first.textContent.includes('<img src=x')&&!first.querySelector('img'),'Listing and group text cannot create HTML');
@@ -193,9 +202,19 @@ frame.addEventListener('load',async()=>{
   w.__radarItems=[];w.__radarHold='GET state';d.querySelector('[data-admin-page="radar"]').click();await until(()=>w.__radarHolds.length===1,'new session load');const newRead=w.__radarHolds.shift();oldRead.resolve();await wait(30);
   check($('radarSettingsFields').disabled&&cards().length===0,'Old request finally cannot unlock a new session load or restore listings');
   newRead.resolve();await until(()=>ready(),'new session radar ready');
+  $('radarPortalEditor').open=true;check(!$('radarPortalFields').disabled,'Portal capture needs no Facebook group');
+  const portalWrites=w.__radarWrites.length;
+  field('radarPortalUrl','https://autoplius.lt.invalid.example/skelbimai/test-12345678.html');field('radarPortalTitle','Testinis automobilis');field('radarPortalPrice','500,25');field('radarPortalLocation','Klaipėda');$('radarPortalForm').requestSubmit();
+  check(w.__radarWrites.length===portalWrites&&$('radarPortalStatus').textContent.includes('originalią'),'Lookalike portal URL rejected');
+  field('radarPortalUrl','https://autoplius.lt/skelbimai/test-12345678.html?tracking=private');$('radarPortalForm').requestSubmit();
+  await until(()=>cards().length===1&&ready()&&$('radarPortalStatus').textContent.includes('išsaugotas'),'portal capture');
+  const portal=w.__radarWrites.at(-1);check(portal.key==='POST portal'&&portal.data.price===500.25&&portal.data.location==='Klaipėda'&&!portal.data.url.includes('tracking'),'Actual entered price and original link preserved');
+  check(cards()[0].textContent.includes('Šaltinis: Autoplius.lt')&&cards()[0].querySelector('a').href==='https://autoplius.lt/skelbimai/test-12345678.html'&&cards()[0].querySelector('a').rel==='noopener noreferrer','Portal link opens safely');
+  for(const size of [320,390]){frame.style.width=size+'px';await wait(30);check(d.documentElement.scrollWidth<=d.documentElement.clientWidth+2,'Portal form fits '+size)}
+  field('radarPortalTitle','Privatus nepateiktas tekstas');
   w.__radarHold='POST settings';field('radarInclude','Privatus testinis tekstas');$('radarSettingsForm').requestSubmit();await until(()=>w.__radarHolds.length===1,'old session save');const oldSave=w.__radarHolds.shift();
   $('sharedLogout').click();await until(()=>$('sharedAdmin').hidden,'logout while saving');oldSave.resolve();await wait(30);
-  check(oldSave.signal.aborted&&$('radarInclude').value===''&&$('radarSettingsStatus').textContent==='','Late write never restores private settings after logout');
+  check(oldSave.signal.aborted&&$('radarInclude').value===''&&$('radarSettingsStatus').textContent===''&&$('radarPortalTitle').value==='','Late write never restores private settings or portal inputs after logout');
   $('sharedPassword').value='synthetic';$('sharedLogin').requestSubmit();await until(()=>!$('sharedAdmin').hidden,'login for expiry');d.querySelector('[data-admin-page="radar"]').click();await until(()=>ready(),'radar before401');
   w.__radarFail='GET items';w.__radarFailCode=401;$('radarRefresh').click();await until(()=>$('sharedAdmin').hidden,'expired session');
   check(!$('loginPanel').hidden&&cards().length===0&&$('radarInclude').value===''&&$('radarGroups').children.length===0,'401 revokes radar access and clears private caches');

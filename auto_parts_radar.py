@@ -522,13 +522,16 @@ def item_filters(query=""):
         values = parse_qs(query, keep_blank_values=True, max_num_fields=4)
     except ValueError:
         raise RadarError("Netinkamas radaro filtras.") from None
-    if set(values) - {"status", "q", "cursor"} or any(len(value) != 1 for value in values.values()):
+    if set(values) - {"status", "q", "cursor", "order"} or any(len(value) != 1 for value in values.values()):
         raise RadarError("Netinkamas radaro filtras.")
     status, q, cursor = (values.get(key, [default])[0] for key, default in (("status", "all"), ("q", ""), ("cursor", "")))
     if status not in ("all", *STATUSES):
         raise RadarError("Pasirinkite skelbimų būseną.")
     q = normalize(_text(q, 200, "Skelbimų paieška"))
-    return {"status": status, "q": q, "cursor": cursor}
+    order = values.get("order", ["recent"])[0]
+    if order not in ("recent", "price"):
+        raise RadarError("Pasirinkite tinkamą skelbimų rikiavimą.")
+    return {"status": status, "q": q, "cursor": cursor, "order": order}
 
 
 def _b64(value):
@@ -540,9 +543,25 @@ def _sign(value):
     return hmac.new(_secret(), _CURSOR_AAD + value, hashlib.sha256).digest()
 
 
+# Unknown prices sort after the maximum accepted price, never as free cars.
+_PRICE_ORDER = "COALESCE((payload->>'price')::numeric,1000001)"
+_UNKNOWN_PRICE_ORDER = 1000001
+
+
+def _filter_signature(options):
+    parts = [options["status"], options["q"]]
+    if options["order"] == "price":
+        parts.append("price")
+    return _hash(parts)
+
+
 def _cursor(options, generation, row):
-    raw = json.dumps({"v": 1, "at": int(_now().timestamp()), "f": _hash([options["status"], options["q"]]),
-                      "g": generation, "k": [_iso(row[4]), str(row[0])]}, separators=(",", ":")).encode()
+    key = [_iso(row[4]), str(row[0])]
+    if options["order"] == "price":
+        amount = row[1]["price"]
+        key.append(str(_UNKNOWN_PRICE_ORDER if amount is None else amount))
+    raw = json.dumps({"v": 1, "at": int(_now().timestamp()), "f": _filter_signature(options),
+                      "g": generation, "k": key}, separators=(",", ":")).encode()
     return _b64(raw) + "." + _b64(_sign(raw))
 
 
@@ -563,14 +582,23 @@ def _read_cursor(options, generation):
                 or type(data["v"]) is not int or data["v"] != 1 or type(data["at"]) is not int
                 or type(data["g"]) is not int or data["g"] != generation
                 or not 0 <= _now().timestamp() - data["at"] <= CURSOR_TTL
-                or data["f"] != _hash([options["status"], options["q"]])
-                or not isinstance(data["k"], list) or len(data["k"]) != 2
+                or data["f"] != _filter_signature(options)
+                or not isinstance(data["k"], list) or len(data["k"]) != (3 if options["order"] == "price" else 2)
                 or not isinstance(data["k"][0], str) or len(data["k"][0]) > 40):
             raise ValueError
         stamp = datetime.fromisoformat(data["k"][0])
         if stamp.tzinfo is None:
             raise ValueError
-        return stamp, _identifier(data["k"][1])
+        key = (stamp, _identifier(data["k"][1]))
+        if options["order"] == "price":
+            value = data["k"][2]
+            if not isinstance(value, str) or not re.fullmatch(r"[0-9]{1,7}(?:\.[0-9]{1,2})?", value):
+                raise ValueError
+            amount = Decimal(value)
+            if not (0 <= amount <= MAX_PRICE or amount == _UNKNOWN_PRICE_ORDER):
+                raise ValueError
+            return (*key, amount)
+        return key
     except (ValueError, TypeError, KeyError, UnicodeError, OverflowError):
         raise RadarError("Skelbimų sąrašas pasikeitė arba nuoroda paseno. Atnaujinkite sąrašą.") from None
 
@@ -590,11 +618,17 @@ def items(query=""):
             params.append(options["q"])
         where = " WHERE " + " AND ".join(clauses) if clauses else ""
         total = conn.execute("SELECT count(*) FROM auto_parts_radar_items" + where, params).fetchone()[0]
-        if cursor:
+        order = "first_seen_at DESC,id DESC"
+        if options["order"] == "price":
+            order = _PRICE_ORDER + " ASC," + order
+            if cursor:
+                clauses.append(f"({_PRICE_ORDER}>%s OR ({_PRICE_ORDER}=%s AND (first_seen_at,id)<(%s,%s::uuid)))")
+                params.extend((cursor[2], cursor[2], cursor[0], cursor[1]))
+        elif cursor:
             clauses.append("(first_seen_at,id)<(%s,%s::uuid)")
             params.extend(cursor)
         where = " WHERE " + " AND ".join(clauses) if clauses else ""
-        rows = conn.execute(_ITEM_SELECT + where + " ORDER BY first_seen_at DESC,id DESC LIMIT %s", (*params, PAGE_SIZE + 1)).fetchall()
+        rows = conn.execute(_ITEM_SELECT + where + " ORDER BY " + order + " LIMIT %s", (*params, PAGE_SIZE + 1)).fetchall()
         has_more = len(rows) > PAGE_SIZE
         rows = rows[:PAGE_SIZE]
         return {"items": [_item(row) for row in rows], "total": total, "has_more": has_more,

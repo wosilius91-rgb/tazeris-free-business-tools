@@ -563,6 +563,29 @@ class RadarPostgresTests(unittest.TestCase):
             self.assertIn("Atnaujinkite", problem["error"])
         self.assertEqual(radar.items()["total"], 65)
 
+    def test_cheapest_order_is_global_and_unknown_prices_sort_last(self):
+        for index in range(65):
+            amount = None if index % 7 == 0 else (index % 5) * 100 + 0.25
+            result = radar.ingest_portal(listing(url=f"https://autoplius.lt/skelbimai/test-car-{100000+index}.html",
+                                               price=amount, title="Testinis automobilis"))
+            self.assertTrue(result["accepted"])
+        values, ids, cursor = [], [], ""
+        while True:
+            page = radar.items(urlencode({"order": "price", "cursor": cursor}))
+            self.assertEqual(page["total"], 65)
+            values.extend(item["price"] for item in page["items"])
+            ids.extend(item["id"] for item in page["items"])
+            if not page["has_more"]:
+                break
+            cursor = page["next_cursor"]
+            with self.assertRaises(radar.RadarError):
+                radar.items(urlencode({"order": "recent", "cursor": cursor}))
+        self.assertEqual(len(set(ids)), 65)
+        self.assertEqual(values, sorted(values, key=lambda value: (value is None, value or 0)))
+        self.assertEqual(values[-1], None)
+        with self.assertRaises(radar.RadarError):
+            radar.items("order=invalid")
+
     def test_standalone_portal_capture_requires_owner_and_deduplicates_by_source_id(self):
         raw = listing(url="https://autoplius.lt/skelbimai/test-car-12345678.html?tracking=private",
                       title="Testinis automobilis", price=500, location="Klaipėda")
