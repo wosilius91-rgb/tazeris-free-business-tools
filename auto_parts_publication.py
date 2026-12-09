@@ -7,11 +7,14 @@ from datetime import datetime, timezone
 
 SUPPORTED_ACTIONS = ("publish", "update", "close")
 PLATFORMS = ("skelbiu_lt", "facebook_marketplace")
+# Additional owner-linked portals are manual-only, not publication destinations.
+MANUAL_PLATFORMS = ("autoplius_lt", "autogidas_lt")
+LISTING_PLATFORMS = PLATFORMS + MANUAL_PLATFORMS
 # Neither platform is enabled without a documented authorized write integration.
 ENABLED_CONNECTORS = frozenset()
 
 def validate_job(platform, action, quick_price_cents):
-    if platform not in PLATFORMS:
+    if platform not in LISTING_PLATFORMS:
         raise ValueError("Unknown platform")
     if action not in SUPPORTED_ACTIONS:
         raise ValueError("Unknown action")
@@ -33,8 +36,29 @@ def initialize(conn):
         last_error text,
         updated_at timestamptz NOT NULL DEFAULT now(),
         PRIMARY KEY (inventory_id, platform),
-        CHECK (platform IN ('skelbiu_lt','facebook_marketplace'))
+        CONSTRAINT auto_parts_external_listings_platform_v2_check
+            CHECK (platform IN ('skelbiu_lt','facebook_marketplace','autoplius_lt','autogidas_lt'))
     )""")
+    # Existing deployments have the original automatically named CHECK.
+    # Preserve all rows and only widen the allowed portal names. Serialize
+    # the one-time schema change, then recheck after acquiring the lock.
+    conn.execute("""DO $migration$
+        BEGIN
+            IF EXISTS (SELECT 1 FROM pg_constraint
+                WHERE conrelid='auto_parts_external_listings'::regclass
+                  AND conname='auto_parts_external_listings_platform_check') THEN
+                PERFORM pg_advisory_xact_lock(hashtext('autovalta:listing-platform-v2')::bigint);
+                IF EXISTS (SELECT 1 FROM pg_constraint
+                    WHERE conrelid='auto_parts_external_listings'::regclass
+                      AND conname='auto_parts_external_listings_platform_check') THEN
+                    ALTER TABLE auto_parts_external_listings
+                        ADD CONSTRAINT auto_parts_external_listings_platform_v2_check
+                        CHECK (platform IN ('skelbiu_lt','facebook_marketplace','autoplius_lt','autogidas_lt'));
+                    ALTER TABLE auto_parts_external_listings
+                        DROP CONSTRAINT auto_parts_external_listings_platform_check;
+                END IF;
+            END IF;
+        END $migration$""")
     conn.execute("""CREATE TABLE IF NOT EXISTS auto_parts_listing_jobs (
         id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
         inventory_id uuid NOT NULL REFERENCES auto_parts_inventory(id),
@@ -51,7 +75,7 @@ def initialize(conn):
 
 def record_blocked(conn, inventory_id, platform, action, quick_price_cents):
     """Record intent for administrator visibility; never pretend it was posted."""
-    if platform not in PLATFORMS or action not in SUPPORTED_ACTIONS:
+    if platform not in LISTING_PLATFORMS or action not in SUPPORTED_ACTIONS:
         raise ValueError("Invalid platform/action")
     if (type(quick_price_cents) is not int or quick_price_cents < 0
             or (action in ("publish", "update") and quick_price_cents == 0)):
@@ -114,7 +138,7 @@ def listing_status(conn, inventory_id):
             created_at=created.isoformat() if created else None)
             for p,a,price,status,attempts,error,created in jobs],
         "connectors": {platform: ("enabled" if platform in ENABLED_CONNECTORS
-            else "not_connected") for platform in PLATFORMS},
+            else "not_connected") for platform in LISTING_PLATFORMS},
     }
 
 def record_price_update_intents(conn, inventory_id, quick_price_cents):
@@ -220,7 +244,8 @@ def record_manual_observation(inventory_id, data):
         raise ValueError("Invalid observation fields")
     if action == "link":
         url, source_key, label = portal_original(data["url"])
-        platform = {"Skelbiu.lt": "skelbiu_lt", "Facebook Marketplace": "facebook_marketplace"}.get(label)
+        platform = {"Skelbiu.lt": "skelbiu_lt", "Facebook Marketplace": "facebook_marketplace",
+                    "Autoplius.lt": "autoplius_lt", "Autogidas.lt": "autogidas_lt"}.get(label)
         if platform is None:
             raise ValueError("Unsupported manual listing platform")
         external_id = source_key.rsplit(":", 1)[-1]
@@ -231,7 +256,7 @@ def record_manual_observation(inventory_id, data):
             raise ValueError("Invalid observed price")
     else:
         platform, external_id = data["platform"], data["external_id"]
-        if platform not in PLATFORMS or not isinstance(external_id, str) or not external_id.isascii() or not external_id.isdigit() or not 5 <= len(external_id) <= 30:
+        if platform not in LISTING_PLATFORMS or not isinstance(external_id, str) or not external_id.isascii() or not external_id.isdigit() or not 5 <= len(external_id) <= 30:
             raise ValueError("Invalid listing identity")
 
     with store.connection() as conn:

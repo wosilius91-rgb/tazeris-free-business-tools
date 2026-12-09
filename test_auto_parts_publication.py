@@ -2,13 +2,13 @@
 import unittest
 from unittest.mock import Mock
 from auto_parts_publication import (
-    PLATFORMS, ENABLED_CONNECTORS, validate_job, record_blocked, record_sale_closures, listing_status, record_price_update_intents
+    PLATFORMS, LISTING_PLATFORMS, ENABLED_CONNECTORS, validate_job, record_blocked, record_sale_closures, listing_status, record_price_update_intents
 )
 
 class PublicationSafetyTests(unittest.TestCase):
     def test_no_unverified_connector_is_active(self):
         self.assertEqual(ENABLED_CONNECTORS, frozenset())
-        for platform in PLATFORMS:
+        for platform in LISTING_PLATFORMS:
             with self.subTest(platform=platform), self.assertRaises(RuntimeError):
                 validate_job(platform, "publish", 1000)
 
@@ -18,7 +18,7 @@ class PublicationSafetyTests(unittest.TestCase):
                 validate_job("skelbiu_lt", "publish", price)
 
     def test_zero_price_cannot_be_published_or_updated(self):
-        for platform in PLATFORMS:
+        for platform in LISTING_PLATFORMS:
             for action in ("publish", "update"):
                 with self.subTest(platform=platform, action=action), self.assertRaises(ValueError):
                     validate_job(platform, action, 0)
@@ -49,13 +49,13 @@ class PublicationSafetyTests(unittest.TestCase):
         self.assertEqual(state["listings"][0]["status"], "active")
         self.assertEqual(state["jobs"][0]["status"], "blocked")
         self.assertEqual(state["connectors"]["facebook_marketplace"], "not_connected")
-        self.assertEqual(conn.execute.call_count, 4)
+        self.assertEqual(conn.execute.call_count, 5)
 
     def test_sale_only_queues_existing_unclosed_listings(self):
         conn = Mock()
         conn.execute.return_value.fetchall.return_value = []
         self.assertEqual(record_sale_closures(conn, "item-id"), 0)
-        self.assertEqual(conn.execute.call_count, 3)  # two CREATE TABLEs + SELECT
+        self.assertEqual(conn.execute.call_count, 4)  # two CREATE TABLEs + migration + SELECT
 
     def test_price_update_only_for_active_external_listings(self):
         conn = Mock()
@@ -66,7 +66,7 @@ class PublicationSafetyTests(unittest.TestCase):
         self.assertIn("last_price_cents IS DISTINCT FROM %s", sql)
         self.assertEqual(params, ("item-id", 3499))
         # Two CREATE TABLEs, supersede obsolete updates, then select active listings.
-        self.assertEqual(conn.execute.call_count, 4)
+        self.assertEqual(conn.execute.call_count, 5)
         supersede_sql, supersede_params = conn.execute.call_args_list[-2].args
         self.assertIn("UPDATE auto_parts_listing_jobs", supersede_sql)
         self.assertIn("status=\'superseded\'", supersede_sql)

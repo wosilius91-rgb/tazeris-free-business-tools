@@ -395,6 +395,27 @@ class EndToEnd(unittest.TestCase):
                 self.assertTrue(all(set(c)=={"item_id","name","platform","status"} for c in closures))
                 self.assertTrue(any(j["action"]=="close" and j["status"]=="blocked" for j in reported["jobs"]))
                 self.assertEqual(post(observed_path,close,200)[0],reported)
+                # Additional portals may only be linked as owner observations.
+                # A sold car discovered on either portal must immediately appear
+                # in the closure queue without any publish/update intention.
+                for platform, remote_id, original in (
+                    ("autoplius_lt", "123456789", "https://autoplius.lt/skelbimai/test-car-123456789.html"),
+                    ("autogidas_lt", "987654321", "https://autogidas.lt/skelbimas/test-car-987654321.html"),
+                ):
+                    late = dict(observation, revision=sold_car["revision"], url=original)
+                    linked = post(observed_path, late, 200)[0]
+                    self.assertEqual(post(observed_path, late, 200)[0], linked)
+                    observed = next(l for l in linked["listings"] if l["platform"] == platform)
+                    self.assertEqual(observed["external_url"], original)
+                    self.assertEqual(observed["status"], "owner_reported_active")
+                    self.assertEqual(linked["connectors"][platform], "not_connected")
+                    self.assertEqual([(j["action"], j["status"]) for j in linked["jobs"] if j["platform"] == platform],
+                                     [("close", "blocked")])
+                    closed = post(observed_path, dict(close, platform=platform, external_id=remote_id), 200)[0]
+                    self.assertEqual(next(l for l in closed["listings"] if l["platform"] == platform)["status"],
+                                     "owner_reported_closed")
+                    self.assertIn((platform,"owner_reported_closed"), [(c["platform"],c["status"])
+                        for c in get("/api/publication-closures",200,True)["closures"] if c["item_id"]==manual_key])
                 get(listing_path,401)
                 self.assertEqual(get("/api/items",200),{"items":[]})
                 with store.connection() as conn:
