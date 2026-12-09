@@ -155,7 +155,7 @@ frame.addEventListener('load',async()=>{
   $('radarReload').click();await until(()=>ready()&&$('radarInclude').value==='Kito lango frazė','explicit latest reload');check($('radarConflict').hidden,'Explicit reload adopts new baseline');
   check($('radarSort').value==='price','Cheapest order is the owner default');
   w.__seedRadar();$('radarRefresh').click();await until(()=>cards().length===24&&ready(),'price page');
-  check(cards()[0].textContent.includes('12,50')&&!cards()[0].textContent.includes('Kaina nenurodyta'),'Known prices precede unknown prices');
+  check(cards()[0].textContent.includes('12.50 €')&&!cards()[0].textContent.includes('Kaina nenurodyta'),'Known prices precede unknown prices');
   field('radarSort','recent','change');await until(()=>cards().length===24&&ready(),'recent page');
   const first=cards()[0];check($('radarPage').textContent==='Rodoma 24 iš 30'&&!$('radarMore').hidden,'Only 24 of 30 rendered initially');
   check(d.querySelector('[data-radar-status="all"]').textContent.includes('30'),'Manual refresh updates actual state counts');
