@@ -26,6 +26,18 @@ PAGE_SIZE = 24
 MAX_GROUPS = 500
 CURSOR_TTL = 1800
 MAX_PRICE = Decimal("1000000")
+DEFAULT_CAR_BUDGET = 1000
+# An opportunity is only an owner-assessed candidate, not an independently verified offer.
+_OPPORTUNITY_WHERE = """status IN ('new','seen','contacted')
+    AND (payload->>'price')::numeric <= %s
+    AND payload->'assessment'->>'verification' = 'owner_reported'
+    AND (payload->'assessment'->>'purchase')::numeric = (payload->>'price')::numeric
+    AND (payload->'assessment'->>'estimated_profit')::numeric >= 100"""
+
+
+def _car_budget(settings):
+    maximum = settings.get("max_price")
+    return DEFAULT_CAR_BUDGET if maximum is None else maximum
 _HOSTS = frozenset(("facebook.com", "www.facebook.com", "m.facebook.com", "mbasic.facebook.com"))
 _GROUP_ID = r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}"
 _UUID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\Z")
@@ -268,9 +280,11 @@ def _state(conn, config=None):
         WHERE deleted_at IS NULL ORDER BY created_at DESC,id DESC""").fetchall()
     counts = dict.fromkeys(STATUSES, 0)
     counts.update(dict(conn.execute("SELECT status,count(*) FROM auto_parts_radar_items GROUP BY status").fetchall()))
+    opportunities = conn.execute("SELECT count(*) FROM auto_parts_radar_items WHERE " + _OPPORTUNITY_WHERE,
+                                 (_car_budget(config[0]),)).fetchone()[0]
     return {"connection": "disconnected", "monitoring": False, "can_enable": False,
             "notifications_active": False, "max_groups": MAX_GROUPS, "revision": config[1], "settings": config[0],
-            "groups": [_group(row) for row in groups], "counts": {"all": sum(counts.values()) - counts["sold"], **counts},
+            "groups": [_group(row) for row in groups], "counts": {"all": sum(counts.values()) - counts["sold"], "opportunities": opportunities, **counts},
             "last_checked_at": None}
 
 
@@ -288,8 +302,9 @@ def update_settings(data):
         current = _config(conn, write=True)
         _check_revision(expected, current[1])
         if settings != current[0]:
-            conn.execute("UPDATE auto_parts_radar_config SET settings=%s::jsonb,revision=revision+1 WHERE id=1",
-                         (json.dumps(settings, ensure_ascii=False),))
+            conn.execute("UPDATE auto_parts_radar_config SET settings=%s::jsonb,revision=revision+1,"
+                         "feed_revision=feed_revision+%s WHERE id=1",
+                         (json.dumps(settings, ensure_ascii=False), int(_car_budget(settings) != _car_budget(current[0]))))
         return _state(conn)
 
 
@@ -537,7 +552,7 @@ def item_filters(query=""):
     if set(values) - {"status", "q", "cursor", "order"} or any(len(value) != 1 for value in values.values()):
         raise RadarError("Netinkamas radaro filtras.")
     status, q, cursor = (values.get(key, [default])[0] for key, default in (("status", "all"), ("q", ""), ("cursor", "")))
-    if status not in ("all", *STATUSES):
+    if status not in ("all", "opportunities", *STATUSES):
         raise RadarError("Pasirinkite skelbimų būseną.")
     q = normalize(_text(q, 200, "Skelbimų paieška"))
     order = values.get("order", ["recent"])[0]
@@ -624,6 +639,9 @@ def items(query=""):
         clauses, params = [], []
         if options["status"] == "all":
             clauses.append("status<>'sold'")
+        elif options["status"] == "opportunities":
+            clauses.append(_OPPORTUNITY_WHERE)
+            params.append(_car_budget(config[0]))
         else:
             clauses.append("status=%s")
             params.append(options["status"])
