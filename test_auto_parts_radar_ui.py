@@ -213,16 +213,18 @@ frame.addEventListener('load',async()=>{
   newRead.resolve();await until(()=>ready(),'new session radar ready');
   $('radarProviderSetup').open=true;
   const providerLinks=Array.from($('radarProviderSetup').querySelectorAll('a'));
-  check(providerLinks.length===2&&providerLinks.every(a=>a.rel==='noopener noreferrer'&&a.target==='_blank')&&providerLinks[0].href==='https://radaras.ai/auto-verslui'&&providerLinks[1].href==='https://autoplius.lt/informacija/sprendimai-verslui','Official onboarding links do not activate providers');
+  check(providerLinks.length===3&&providerLinks.every(a=>a.rel==='noopener noreferrer'&&a.target==='_blank')&&providerLinks[0].href==='https://radaras.ai/auto-verslui'&&providerLinks[1].href==='https://autoplius.lt/informacija/sprendimai-verslui'&&providerLinks[2].href==='https://play.google.com/store/apps/details?id=lt.plius.auto','Official onboarding links do not activate providers');
   for(const size of [320,390]){frame.style.width=size+'px';await wait(30);check(d.documentElement.scrollWidth<=d.documentElement.clientWidth+2,'Provider onboarding fits '+size)}
   $('radarOpenImport').click();check($('radarPortalEditor').open&&!$('radarPortalFields').disabled&&d.activeElement===$('radarPortalUrl'),'Mobile direct import opens and focuses without a saved group');
   $('radarProviderSetup').open=false;
   const portalWrites=w.__radarWrites.length;
   field('radarPortalUrl','https://autoplius.lt.invalid.example/skelbimai/test-12345678.html');field('radarPortalTitle','Testinis automobilis');field('radarPortalPrice','500,25');field('radarPortalLocation','Klaipėda');$('radarPortalForm').requestSubmit();
   check(w.__radarWrites.length===portalWrites&&$('radarPortalStatus').textContent.includes('originalią'),'Lookalike portal URL rejected');
-  field('radarPortalUrl','https://autoplius.lt/skelbimai/test-12345678.html?tracking=private');$('radarPortalForm').requestSubmit();
+  field('radarPortalUrl','https://autoplius.lt/skelbimai/test-12345678.html https://autoplius.lt/skelbimai/test-87654321.html');$('radarPortalForm').requestSubmit();
+  check(w.__radarWrites.length===portalWrites&&$('radarPortalStatus').textContent.includes('vieną'),'Ambiguous shared text cannot silently choose listing');
+  field('radarPortalUrl','Testinis bendrinimas: 9999 EUR PRIVATE-TEXT https://autoplius.lt/skelbimai/test-12345678.html?tracking=private');$('radarPortalForm').requestSubmit();
   await until(()=>cards().length===1&&ready()&&$('radarPortalStatus').textContent.includes('išsaugotas'),'portal capture');
-  const portal=w.__radarWrites.at(-1);check(portal.key==='POST portal'&&portal.data.price===500.25&&portal.data.location==='Klaipėda'&&!portal.data.url.includes('tracking'),'Actual entered price and original link preserved');
+  const portal=w.__radarWrites.at(-1);check(portal.key==='POST portal'&&portal.data.price===500.25&&portal.data.location==='Klaipėda'&&!portal.data.url.includes('tracking')&&!JSON.stringify(portal.data).includes('PRIVATE-TEXT'),'Actual entered price and original link preserved; share text stays local');
   check(cards()[0].textContent.includes('Šaltinis: Autoplius.lt')&&cards()[0].querySelector('a').href==='https://autoplius.lt/skelbimai/test-12345678.html'&&cards()[0].querySelector('a').rel==='noopener noreferrer','Portal link opens safely');
   const estimate=cards()[0].querySelector('details');estimate.open=true;
   const [sale,cost]=estimate.querySelectorAll('input');sale.value='800,25';cost.value='200';
