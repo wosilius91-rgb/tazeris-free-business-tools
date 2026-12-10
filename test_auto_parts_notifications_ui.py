@@ -187,20 +187,23 @@ async function dispatch(name,data){const work=[];handlers.get(name)({...data,wai
  check(shown.at(-1).options.data.url==='/valdymas?skiltis=klientai','Malformed JSON has safe fallback');
  await dispatch('notificationclick',{notification:{data:{url:'https://evil.example/'},close:()=>closed++}});
  check(opened.at(-1)===origin+'/valdymas?skiltis=klientai','Click never opens an external destination');
- windows=[{url:origin+'/valdymas',navigate:async url=>{navigated.push(url);return {focus:async()=>focused.push(true)}}}];
+ windows=[{url:origin+'/valdymas?skiltis=vertinimas',navigate:async url=>{navigated.push(url);throw Error('Unsaved registration must not navigate')},focus:async()=>focused.push('registration')}];
  const before=opened.length;
  await dispatch('notificationclick',{notification:{data:{url:'/valdymas?skiltis=nustatymai'},close:()=>closed++}});
- check(navigated.at(-1)===origin+'/valdymas?skiltis=nustatymai'&&focused.length===1&&opened.length===before,'Existing owner window is reused at a known route');
+ check(navigated.length===0&&focused.length===0&&opened.length===before+1&&opened.at(-1)===origin+'/valdymas?skiltis=nustatymai','Different owner tab is preserved and target opens separately');
+ windows.push({url:origin+'/valdymas?skiltis=nustatymai',navigate:async url=>{navigated.push(url);throw Error('Exact target must not reload')},focus:async()=>focused.push('settings')});
+ await dispatch('notificationclick',{notification:{data:{url:'/valdymas?skiltis=nustatymai'},close:()=>closed++}});
+ check(navigated.length===0&&focused.join(',')==='settings'&&opened.length===before+1,'Exact target is focused without reload or duplicate tab');
  windows=[{url:'https://evil.example/valdymas',navigate:async()=>{throw Error('Foreign window must not navigate')},focus:async()=>{}}];
  await dispatch('notificationclick',{notification:{data:{url:'/valdymas?skiltis=klientai'},close:()=>closed++}});
  check(opened.at(-1)===origin+'/valdymas?skiltis=klientai','Foreign windows are ignored');
- windows=[{url:origin+'/valdymas',navigate:async()=>{throw Error('Closed fixture window')}}];
+ windows=[{url:origin+'/valdymas?skiltis=nustatymai',focus:async()=>{throw Error('Closed fixture window')}}];
  await dispatch('notificationclick',{notification:{data:{url:'/valdymas?skiltis=nustatymai'},close:()=>closed++}});
  check(opened.at(-1)===origin+'/valdymas?skiltis=nustatymai','Closed owner window falls back to opening the intended local page');
  windows=[];
  await dispatch('notificationclick',{notification:{data:{url:'/valdymas?skiltis=radaras'},close:()=>closed++}});
  check(opened.at(-1)===origin+'/valdymas?skiltis=radaras','Radar test opens private radar in a fresh window');
- check(closed===5,'Notification closes on each click');
+ check(closed===6,'Notification closes on each click');
  console.log('PASS '+checks+' notification worker assertions');
 })().catch(error=>{console.error(error.stack);process.exitCode=1});
 """
