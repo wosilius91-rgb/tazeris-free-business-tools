@@ -83,10 +83,22 @@ def _unsuitable(value):
     return unsuitable_comparison(value) or bool(_DAMAGED_GLOBAL.search(_norm(value)))
 
 
+def _without_explicit_no_defects(value):
+    """Ignore only a complete affirmative Lithuanian 'no defects' clause.
+
+    A real seller may describe a working item as "be defektų". Do not
+    interpret this as damage, but retain all other damage words, questions,
+    double negatives and qualified/uncertain descriptions.
+    """
+    return re.sub(r"(^|[,.;:!]\s*)be\s+(?:matomu\s+)?defektu(?=\s*(?:[,.;:!]|$))",
+                  r"\1", _norm(value))
+
+
 def _seller_description_conflicts(value):
     """Seller notes must not contradict active, usable offer evidence."""
-    status = " ".join(_norm(value).split()).rstrip(" .!…:")
-    return bool(_unsuitable(value) or _RECOGNITION_DAMAGE.search(status)
+    cleaned = _without_explicit_no_defects(value)
+    status = " ".join(cleaned.split()).rstrip(" .!…:")
+    return bool(_unsuitable(cleaned) or _RECOGNITION_DAMAGE.search(status)
                 or _SOLD_TEXT.fullmatch(status) or _LOCAL_ENDED_STATUS.fullmatch(status)
                 or _ENDED_TEXT.search(status)
                 or re.search(r"\b(?:skelbimas\s+(?:nebegalioja|neaktyvus|pasibaiges|pasalintas|istrintas)|preke\s+(?:jau\s+)?(?:parduota|isparduota|nepasiekiama)|item\s+(?:has\s+been|is)\s+sold)\b", status))
@@ -1118,11 +1130,11 @@ def estimate(identity, *, permission=None):
     # The model's condition enum may contradict its own visible-damage notes.
     # An exact OEM and a used-condition flag do not establish usable condition.
     # Keep contradictory descriptions private and do not request healthy prices.
-    condition_notes = " ".join(str(identity.get(field, "")) for field in
+    condition_notes = " ".join(_without_explicit_no_defects(identity.get(field, "")) for field in
                                ("name", "description", "search_query"))
     uncertainties = identity.get("uncertainties", [])
     if isinstance(uncertainties, list):
-        condition_notes += " " + " ".join(str(note) for note in uncertainties)
+        condition_notes += " " + " ".join(_without_explicit_no_defects(note) for note in uncertainties)
     if (_RECOGNITION_DAMAGE.search(_norm(condition_notes)) or _DAMAGED_GLOBAL.search(_norm(condition_notes))):
         result["notice"] = "Atpažinimo aprašyme minima galima žala ar gedimas. Tvarkingų prekių kainos netinka; patikrinkite tokios pačios būklės skelbimus ir įveskite kainas rankiniu būdu."
         return result
