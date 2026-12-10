@@ -656,7 +656,17 @@ def _matching(identity, title, url):
         if not _code_in_text(code, t):
             return False
     # Search URLs and adjacent recommendations must not supply model identity.
+    # Treat magnetola as a category synonym, not a model token, for exact
+    # VW RCD/RNS stereo queries. The title still needs the actual model and
+    # an explicit stereo term; the accessory/bundle guards below still apply.
+    vw_stereo = (
+        re.search(r"\b(?:vw|volkswagen)\b", q)
+        and re.search(r"\b(?:rcd|rns)[\s-]*\d{3}\b", q)
+        and re.search(r"\b(?:magnetol\w*|radij\w*|radio|grotuv\w*|head\s+unit)\b", t)
+    )
     for word in _specific_words(query):
+        if vw_stereo and re.fullmatch(r"magnetol\w*", word):
+            continue
         if not _code_in_text(word, t):
             return False
     for word in set(re.findall(r"\b(?:cb|tetra|uhf|vhf|dab|[ivx]{1,4}|\d+(?:v|w|mhz))\b", q)):
