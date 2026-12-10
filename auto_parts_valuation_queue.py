@@ -923,6 +923,46 @@ def reject(key, expected_revision=None):
                 rejected_at=now(),recognition_payload=NULL,updated_at=now(),note=NULL,edit_revision=edit_revision+1 WHERE id=%s""",(key,))
     return True
 
+def restore_radar(key, expected_revision):
+    """Explicitly reopen the same private car draft, never create inventory."""
+    key=request_id(key)
+    if type(expected_revision) is not int or expected_revision<0:
+        raise ValueError("Missing draft revision")
+    with store.connection() as conn:
+        initialize(conn)
+        row=conn.execute("""SELECT status,rejected_at,edit_revision,upload_intent,photos,draft_payload
+            FROM auto_parts_valuation_queue WHERE id=%s FOR UPDATE""",(key,)).fetchone()
+        if not row:
+            return None
+        intent=row[3] or {}
+        if intent.get("mode")!="manual_car" or intent.get("radar_id")!=key:
+            raise ValueError("Atkurti galima tik su radaru susietą automobilio juodraštį.")
+        if row[0]=="completed" or conn.execute(
+                "SELECT 1 FROM auto_parts_inventory WHERE id=%s",(key,)).fetchone():
+            raise store.InventoryConflict("Automobilis jau įrašytas į sandėlį.")
+        check_edit_revision(expected_revision,row[2])
+        if row[1] is None:
+            return {"ok":True,"edit_revision":row[2],"duplicate":True}
+        import auto_parts_radar as radar
+        radar.initialize(conn)
+        source=conn.execute("SELECT status FROM auto_parts_radar_items WHERE id=%s FOR SHARE",(key,)).fetchone()
+        if not source or source[0] in ("sold","dismissed"):
+            raise store.InventoryConflict("Radaro skelbimas neaktyvus. Pirmiausia patikrinkite jo būseną.")
+        store.lock_image_references(conn,row[4])
+        draft=row[5]
+        if draft is not None:
+            draft=dict(draft)
+            # Old approval tokens cannot approve a restored draft. Preserve
+            # factual inputs, photos and the saved proposal for explicit review.
+            draft.pop("review_id",None)
+            draft["notice"]="Atkurti anksčiau įvesti duomenys. Prieš patvirtindami patikrinkite kainas ir išlaidas."
+        conn.execute("""UPDATE auto_parts_valuation_queue SET status='needs_review',rejected_at=NULL,
+            recognition_payload=NULL,search_payload=NULL,note=NULL,draft_payload=%s::jsonb,
+            edit_revision=edit_revision+1,updated_at=now() WHERE id=%s""",
+            (json.dumps(draft,ensure_ascii=False) if draft is not None else None,key))
+        return {"ok":True,"edit_revision":row[2]+1,"duplicate":False}
+
+
 def valuation(result):
     from auto_parts_market import lithuanian_offer_url
     name=result.get("name")
