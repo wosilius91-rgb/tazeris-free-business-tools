@@ -782,6 +782,33 @@ class EstimateTests(unittest.TestCase):
         self.assertFalse(any("autodetal" in query or "naudota detalė" in query for query in queries))
         self.assertTrue(all("site:.lt" in query for query in queries))
 
+    def test_confirmed_oem_discovery_gets_original_page_budget(self):
+        code = "281154759R"
+        identity = {**IDENTITY, "name": "Dacia radijas " + code,
+                    "search_query": "Dacia radijas " + code,
+                    "visible_codes": [code]}
+        title = "Dacia radijas " + code
+        original = "https://example.lt/used-part/" + code.lower()
+        broad = [{"href": f"https://example.lt/search-{i}", "title": title}
+                 for i in range(market.MAX_PAGES)]
+        queries = []
+        def lookup(query, deadline, **options):
+            queries.append(query)
+            if query == '"' + code + '" site:.lt':
+                return [{"href": original, "title": title, "price": 1}]
+            return broad
+        def fetch(url, deadline, **options):
+            if url == original:
+                return url, page(product("85", title=title))
+            return None
+        with patch.object(market, "_lookup", side_effect=lookup), \
+             patch.object(market, "_fetch_page", side_effect=fetch):
+            result = market.estimate(identity)
+        self.assertIn('"' + code + '" site:.lt', queries)
+        self.assertEqual((result["market"], result["quick"]), (85, 68))
+        self.assertTrue(result["preliminary"])
+        self.assertEqual([source["url"] for source in result["sources"]], [original])
+
     def test_wide_spread_remains_review_only(self):
         result = self.estimate_pages({URL1: page(product("20")), URL2: page(product("200"))})
         self.assertIsNone(result["market"])
