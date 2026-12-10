@@ -120,15 +120,18 @@ window.fetch=async (url,options={})=>{
   if(!job)return response({error:'Testinis juodraštis nerastas'},404);
   if(change[2]==='draft'){
    window.__draftWrites.push({id:job.id,...data});
-   const required=['name','description','market','quick','edit_revision'],optional=['kind','purchase_cost','purchased_on','sources'];
+   const required=['name','description','market','quick','edit_revision'],optional=['kind','purchase_cost','purchased_on','sources','initial_expense'];
    if(required.some(key=>!Object.hasOwn(data,key))||Object.keys(data).some(key=>!required.includes(key)&&!optional.includes(key)))return response({error:'Netikslūs juodraščio laukai'},400);
    const hasCost=Object.hasOwn(data,'purchase_cost'),hasDate=Object.hasOwn(data,'purchased_on');
    if((Object.hasOwn(data,'kind')&&!['car','part'].includes(data.kind))||hasCost!==hasDate)return response({error:'Netikslūs savikainos laukai'},400);
+   const expense=data.initial_expense;
+   if(expense!=null&&(typeof expense!=='object'||Object.keys(expense).sort().join(',')!=='amount,date,note'||!(Number(expense.amount)>0)||!/^\d{4}-\d{2}-\d{2}$/.test(expense.date)||typeof expense.note!=='string'))return response({error:'Netikslūs išlaidų laukai'},400);
    if(data.edit_revision!==job.edit_revision)return response({error:'Pasenusi testinio juodraščio versija'},409);
    job.edit_revision++;job.status='ready';job.recognition=null;
    const sources=Array.isArray(data.sources)?clone(data.sources):(job.draft?.name===data.name?clone(job.draft.sources||[]):[]);
    job.draft={...clone(job.draft||fixtureDraft),name:data.name,description:data.description,market:data.market,quick:data.quick,kind:data.kind||job.draft?.kind||'part',sources,review_id:crypto.randomUUID(),owner_prepared:true};
    if(['kind','purchase_cost','purchased_on'].some(key=>Object.hasOwn(data,key))){delete job.draft.purchase_cost_cents;delete job.draft.purchased_on;if(hasCost){job.draft.purchase_cost_cents=Math.round(Number(data.purchase_cost)*100);job.draft.purchased_on=data.purchased_on}}
+   if(Object.hasOwn(data,'initial_expense')){delete job.draft.initial_expense;if(expense!=null)job.draft.initial_expense={amount_cents:Math.round(Number(expense.amount)*100),date:expense.date,note:expense.note}}
    return response({ok:true,draft:clone(job.draft),edit_revision:job.edit_revision,review_id:job.draft.review_id});
   }
   window.__approveWrites.push({id:job.id,...data});
@@ -212,8 +215,9 @@ frame.addEventListener('load',async()=>{
   check(saved.name==='Savininko patikslinta TESTINĖ racija'&&saved.description==='Savininko patikslintas testinis aprašymas.','Draft save contains edited text');
   check(saved.market===45.5&&saved.quick===33.25,'Lithuanian decimal prices are saved exactly');
   check(saved.kind==='part'&&!Object.hasOwn(saved,'purchase_cost')&&!Object.hasOwn(saved,'purchased_on'),'Draft saves the selected category without inventing unknown acquisition cost');
+  check(saved.initial_expense===null,'Unknown additional expenses stay unknown');
   check(w.__approveWrites.length===0&&w.__items.length===0,'Saving a draft never approves it');
-  field('sharedQuick','30,75');w.__deferApprove=true;$('sharedCommit').click();
+  field('sharedQuick','30,75');field('sharedInitialExpense','7,50');field('sharedInitialExpenseDate','2026-12-03');field('sharedInitialExpenseNote','Testinės išlaidos');w.__deferApprove=true;$('sharedCommit').click();
   await until(()=>w.__approveWrites.length===1&&w.__resolveApprove,'pending explicit approval');
   check(w.__draftWrites.length===2,'Final local changes are saved before approval');
   const finalDraft=w.__draftWrites[1],approved=w.__approveWrites[0];
@@ -221,6 +225,7 @@ frame.addEventListener('load',async()=>{
   check(approved.id===id&&approved.edit_revision===3&&approved.review_id===w.__jobs.find(x=>x.id===id).draft.review_id,'Approval binds the newly saved review and revision');
   check(approved.name===saved.name&&approved.description===saved.description&&approved.market===45.5&&approved.quick===30.75,'Approval contains the exact owner-edited proposal');
   check(approved.kind==='part'&&!Object.hasOwn(approved,'purchase_cost'),'Unknown acquisition cost stays unknown');
+  check(finalDraft.initial_expense.amount==='7.50'&&JSON.stringify(approved.initial_expense)===JSON.stringify(finalDraft.initial_expense),'Explicit approval sends the exact saved additional expenses');
   check(['sharedCommit','sharedName','sharedDescription','sharedMarket','sharedQuick','sharedPhoto','sharedHint','sharedUpload','sharedUploadSearch'].every(id=>$(id).matches(':disabled')),'Approval locks all editable proposal fields and both upload actions');
   $('sharedCommit').click();await wait(40);
   check(w.__approveWrites.length===1&&w.__draftWrites.length===2,'A repeated approval tap cannot submit twice');
@@ -241,21 +246,25 @@ frame.addEventListener('load',async()=>{
   field('sharedName','Mano vietinis patikslinimas');field('sharedDescription','Nebaigtas vietinis testinis aprašymas.');field('sharedMarket','25');field('sharedQuick','19');await refreshRequests();
   check($('sharedName').value==='Mano vietinis patikslinimas'&&$('sharedMarket').value==='25'&&$('sharedQuick').value==='19','Polling preserves manual completion of a partial result');
   check(w.__approveWrites.length===1&&w.__items.length===1,'Manual completion still requires a separate approval click');
-  field('sharedKind','car');field('sharedPurchaseCost','12.34');field('sharedPurchasedOn','2026-12-03');$('sharedDraftSave').click();
+  field('sharedKind','car');field('sharedPurchaseCost','12.34');field('sharedPurchasedOn','2026-12-03');field('sharedInitialExpense','50,25');field('sharedInitialExpenseDate','2026-12-04');field('sharedInitialExpenseNote','Testinis parvežimas');$('sharedDraftSave').click();
   await until(()=>w.__draftWrites.length===3&&!$('sharedDraftSave').disabled,'draft including acquisition details');
   const costSave=w.__draftWrites[2];
   check(costSave.id===partialId&&costSave.kind==='car'&&Number(costSave.purchase_cost)===12.34&&costSave.purchased_on==='2026-12-03','Explicit draft save persists category, acquisition cost and date');
+  check(costSave.initial_expense.amount==='50.25'&&costSave.initial_expense.date==='2026-12-04'&&costSave.initial_expense.note==='Testinis parvežimas','Draft includes actual additional expenses');
   const otherId='ffffffff-ffff-4fff-8fff-ffffffffffff';
   w.__jobs.unshift({id:otherId,status:'ready',photo:'/api/image/'+'d'.repeat(64),photos:['/api/image/'+'d'.repeat(64)],edit_revision:1,recognition:{state:'ready'},created_at:'2026-12-04T13:00:00+00:00',draft:{name:'KITAS TESTINIS juodraštis',description:'Kitas izoliuotas testinis įrašas.',market:20,quick:16,kind:'part',sources:[],review_id:'abababab-abab-4bab-8bab-abababababab'}});
   await refreshRequests();$('sharedRequests').querySelectorAll('article')[0].querySelector('button').click();
   check($('sharedName').value==='KITAS TESTINIS juodraštis'&&$('sharedKind').value==='part'&&$('sharedPurchaseCost').value==='','Opening another draft does not inherit the previous draft cost or category');
+  check($('sharedInitialExpense').value===''&&$('sharedInitialExpenseNote').value==='','Another draft never inherits expenses');
   const savedIndex=w.__jobs.findIndex(job=>job.id===partialId);$('sharedRequests').querySelectorAll('article')[savedIndex].querySelector('button').click();
   check($('sharedName').value==='Mano vietinis patikslinimas'&&$('sharedKind').value==='car'&&Number($('sharedPurchaseCost').value)===12.34&&$('sharedPurchasedOn').value==='2026-12-03','Reopening a saved draft restores its own category, cost and date');
+  check($('sharedInitialExpense').value==='50.25'&&$('sharedInitialExpenseDate').value==='2026-12-04'&&$('sharedInitialExpenseNote').value==='Testinis parvežimas','Reopening restores private expense amount, date and note');
   check(w.__approveWrites.length===1&&w.__items.length===1,'Saving and reopening acquisition details never approves stock');
   choosePhoto();$('sharedUpload').click();
   await until(()=>w.__queueWrites.length===3&&!$('sharedUpload').disabled,'third pending photo draft');
   const conflictId=w.__queueWrites[2].request_id;
   check($('sharedKind').value==='part'&&$('sharedPurchaseCost').value==='','New photo draft starts without stale acquisition fields');
+  check($('sharedInitialExpense').value===''&&$('sharedInitialExpenseNote').value==='','New draft starts without stale expenses');
   field('sharedName','Savininko pataisymai atpažinimo metu');field('sharedDescription','Testinis savininko tekstas prieš serverio rezultatą.');field('sharedMarket','70');field('sharedQuick','52,25');
   w.__setReady(conflictId);await refreshRequests();
   check($('sharedName').value==='Savininko pataisymai atpažinimo metu'&&$('sharedMarket').value==='70'&&$('sharedQuick').value==='52,25','Recognition completion cannot replace unsaved local edits');
