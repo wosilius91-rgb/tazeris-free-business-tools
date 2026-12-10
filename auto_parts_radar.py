@@ -38,9 +38,20 @@ _OPPORTUNITY_WHERE = """status IN ('new','seen','contacted')
         AND owned.payload->>'radar_source_id'=auto_parts_radar_items.id::text)"""
 
 
-def _car_budget(settings):
+def _car_budget(settings, business_budget=DEFAULT_CAR_BUDGET):
+    """A search preference can narrow, but never override, the business cap."""
     maximum = settings.get("max_price")
-    return DEFAULT_CAR_BUDGET if maximum is None else maximum
+    return business_budget if maximum is None else min(business_budget, maximum)
+
+
+def _business_budget(conn):
+    from auto_parts_settings import initialize as initialize_settings, DEFAULTS
+    initialize_settings(conn)
+    row = conn.execute("SELECT payload FROM auto_parts_business_settings WHERE singleton").fetchone()
+    cents = (row[0] if row else DEFAULTS).get("purchase_budget_cents", DEFAULTS["purchase_budget_cents"])
+    if type(cents) is not int or cents < 0:
+        raise RuntimeError("Invalid business purchase budget")
+    return Decimal(cents) / 100
 _HOSTS = frozenset(("facebook.com", "www.facebook.com", "m.facebook.com", "mbasic.facebook.com"))
 _GROUP_ID = r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}"
 _UUID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\Z")
@@ -283,10 +294,12 @@ def _state(conn, config=None):
         WHERE deleted_at IS NULL ORDER BY created_at DESC,id DESC""").fetchall()
     counts = dict.fromkeys(STATUSES, 0)
     counts.update(dict(conn.execute("SELECT status,count(*) FROM auto_parts_radar_items GROUP BY status").fetchall()))
+    cap = _car_budget(config[0], _business_budget(conn))
     opportunities = conn.execute("SELECT count(*) FROM auto_parts_radar_items WHERE " + _OPPORTUNITY_WHERE,
-                                 (_car_budget(config[0]),)).fetchone()[0]
+                                 (cap,)).fetchone()[0]
     return {"connection": "disconnected", "monitoring": False, "can_enable": False,
             "notifications_active": False, "max_groups": MAX_GROUPS, "revision": config[1], "settings": config[0],
+            "opportunity_budget": float(cap),
             "groups": [_group(row) for row in groups], "counts": {"all": sum(counts.values()) - counts["sold"], "opportunities": opportunities, **counts},
             "last_checked_at": None}
 
@@ -612,6 +625,8 @@ def _filter_signature(options):
     parts = [options["status"], options["q"]]
     if options["order"] == "price":
         parts.append("price")
+    if "opportunity_budget" in options:
+        parts.append(str(options["opportunity_budget"]))
     return _hash(parts)
 
 
@@ -668,13 +683,16 @@ def items(query=""):
     with store.connection() as conn:
         initialize(conn)
         config = _config(conn)
+        if options["status"] == "opportunities":
+            # Bind pagination to the effective budget as well as radar revision.
+            options["opportunity_budget"] = Decimal(str(_car_budget(config[0], _business_budget(conn)))).quantize(Decimal("0.01"))
         cursor = _read_cursor(options, config[2])
         clauses, params = [], []
         if options["status"] == "all":
             clauses.append("status<>'sold'")
         elif options["status"] == "opportunities":
             clauses.append(_OPPORTUNITY_WHERE)
-            params.append(_car_budget(config[0]))
+            params.append(options["opportunity_budget"])
         else:
             clauses.append("status=%s")
             params.append(options["status"])

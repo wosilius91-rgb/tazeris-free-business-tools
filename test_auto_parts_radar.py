@@ -405,6 +405,36 @@ class RadarPostgresTests(unittest.TestCase):
         radar.ingest_portal({**first_raw, "price": 701})
         self.assertEqual(radar.items("status=opportunities")["total"], 1)
 
+    def test_business_budget_caps_opportunities_and_invalidates_old_cursor(self):
+        import auto_parts_settings as settings
+        def budget(value):
+            current = settings.read()
+            return settings.save({"name": current["name"], "phone": current["phone"],
+                "territory": current["territory"], "purchase_budget": str(value),
+                "services": current["services"], "revision": current["revision"]})
+        for index in range(radar.PAGE_SIZE + 1):
+            item = radar.ingest_portal(listing(
+                url=f"https://autoplius.lt/skelbimai/test-car-{12346000+index}.html",
+                price=900))["item"]
+            radar.assess_item(item["id"], {"revision": item["revision"],
+                "resale": 1100, "expenses": 50, "evidence_type": "buyer_offer",
+                "evidence": "Sintetinis pasiūlymas"})
+        budget(1200)
+        self.settings(max_price=1500)
+        self.assertEqual(radar.state()["opportunity_budget"], 1200)
+        page = radar.items("status=opportunities&order=price")
+        self.assertTrue(page["has_more"])
+        budget(800)
+        self.assertEqual(radar.state()["opportunity_budget"], 800)
+        self.assertEqual(radar.state()["counts"]["opportunities"], 0)
+        self.assertEqual(radar.items("status=opportunities")["total"], 0)
+        with self.assertRaises(radar.RadarError):
+            radar.items("status=opportunities&order=price&cursor="+page["next_cursor"])
+        budget(1200)
+        self.settings(max_price=850)
+        self.assertEqual(radar.state()["opportunity_budget"], 850)
+        self.assertEqual(radar.items("status=opportunities")["total"], 0)
+
     def seed_groups(self, count=499):
         # Prepare capacity efficiently in this test's disposable schema. The
         # boundary writes below still use the real API and transaction locks.
