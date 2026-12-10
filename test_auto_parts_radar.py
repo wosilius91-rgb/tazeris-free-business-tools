@@ -718,7 +718,8 @@ class RadarPostgresTests(unittest.TestCase):
         from io import BytesIO
         import auto_parts_valuation_queue as queue
         from auto_parts_api import public_item
-        item=radar.ingest_portal(listing(title='Testinis automobilis',price=500))['item']
+        item=radar.ingest_portal(listing(title='Testinis automobilis',price=500,
+            url='https://autoplius.lt/skelbimai/testinis-automobilis-123456789.html'))['item']
         key=item['id']
         item=radar.assess_item(key,{'revision':item['revision'],'resale':750,'expenses':50,
             'evidence_type':'buyer_offer','evidence':'Sintetinis testinis pasiūlymas'})['item']
