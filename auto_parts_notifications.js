@@ -58,6 +58,20 @@
     const a = new Uint8Array(actual), b = decode(publicKey);
     return a.length === b.length && a.every((value, i) => value === b[i]);
   }
+  function latestTestMessage() {
+    const latest = device?.latest_test;
+    if (!latest) return false;
+    const messages = {
+      queued: latest.attempts ? 'Bandomasis radaro pranešimas laukia pakartotinio siuntimo.' : 'Bandomasis radaro pranešimas laukia siuntimo.',
+      processing: 'Bandomasis radaro pranešimas siunčiamas.',
+      sent: 'Pranešimų teikėjas priėmė bandomąjį radaro pranešimą. Patikrinkite telefono pranešimų juostą; gavimas telefone dar nepatvirtintas.',
+      failed: 'Bandomojo radaro pranešimo siuntimas nepavyko. Patikrinkite telefono leidimus ir bandykite dar kartą.',
+      cancelled: 'Bandomojo radaro pranešimo siuntimas atšauktas.'
+    };
+    if (!Object.hasOwn(messages, latest.status)) return false;
+    status(messages[latest.status], latest.status === 'failed' || latest.status === 'cancelled');
+    return true;
+  }
   function readyMessage() {
     if (!supported()) {
       status('Ši naršyklė pranešimų nepalaiko. Telefone atverkite svetainę per Chrome.');
@@ -67,8 +81,9 @@
       status('Naršyklėje pranešimai užblokuoti. Svetainės leidimuose leiskite pranešimus, tada atnaujinkite būseną.', true);
       return;
     }
-    if (device?.enabled) status(device.needs_attention ? 'Pranešimai įjungti, tačiau paskutinis siuntimas nepavyko. Patikrinkite bandomuoju pranešimu.' : 'Pranešimai šiame įrenginyje įjungti. Patikrinkite juos bandomuoju pranešimu.', !!device.needs_attention);
-    else status('Pranešimai šiame įrenginyje dar neįjungti.');
+    if (device?.enabled) {
+      if (!latestTestMessage()) status(device.needs_attention ? 'Pranešimai įjungti, tačiau paskutinis siuntimas nepavyko. Patikrinkite bandomuoju pranešimu.' : 'Pranešimai šiame įrenginyje įjungti. Patikrinkite juos bandomuoju pranešimu.', !!device.needs_attention);
+    } else if (!latestTestMessage()) status('Pranešimai šiame įrenginyje dar neįjungti.');
     if (config) byId('notificationDeviceNote').textContent = 'Prijungtų įrenginių: ' + config.active_devices + ' iš ' + config.max_devices + '. Leidimas galioja šiai naršyklei ir svetainės adresui.';
   }
   async function load(force = false) {
@@ -171,7 +186,19 @@
     if (!device?.id) throw Error('Pirmiausia įjunkite pranešimus šiame įrenginyje.');
     await api('test', {id: device.id}, version);
     requireCurrent(version);
-    status('Bandomasis radaro pranešimas paruoštas siųsti. Patikrinkite telefono pranešimų juostą.');
+    status('Bandomasis radaro pranešimas paruoštas siųsti. Tikrinama siuntimo būsena…');
+    const endpoint = currentSubscription?.endpoint;
+    if (!endpoint) return;
+    // Bounded polling only while the same owner session is active.
+    // A provider accepting the push does not prove that the phone displayed it.
+    for (let i = 0; i < 10; i++) {
+      if (i) await new Promise(resolve => setTimeout(resolve, 2000));
+      requireCurrent(version);
+      device = await api('device', {endpoint}, version);
+      requireCurrent(version);
+      latestTestMessage();
+      if (['sent', 'failed', 'cancelled'].includes(device?.latest_test?.status)) break;
+    }
   }));
   byId('notificationRefresh').addEventListener('click', () => load(true));
   const observer = new MutationObserver(() => {
