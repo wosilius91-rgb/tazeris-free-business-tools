@@ -708,23 +708,31 @@ class RadarPostgresTests(unittest.TestCase):
             self.assertEqual(conn.execute('SELECT count(*) FROM auto_parts_inventory').fetchone()[0],0)
         draft={'name':item['title'],'description':'Sintetinė būklė','market':800,'quick':750,'kind':'car',
                'purchase_cost':500,'purchased_on':datetime.now(timezone.utc).date().isoformat(),'edit_revision':entry['edit_revision']}
-        reviewed=queue.save_draft(key,draft)
+        expense={'amount':'50.00','date':draft['purchased_on'],'note':'Sintetinės parvežimo išlaidos'}
+        reviewed=queue.save_draft(key,{**draft,'initial_expense':expense})
+        reopened=next(j for j in queue.list_requests(key) if j['id']==key)
+        self.assertEqual(reopened['draft']['initial_expense'],{'amount_cents':5000,'date':expense['date'],'note':expense['note']})
+        with store.connection() as conn:
+            self.assertEqual(conn.execute('SELECT count(*) FROM auto_parts_inventory').fetchone()[0],0)
+        reviewed=queue.save_draft(key,{**draft,'edit_revision':reviewed['edit_revision']})
+        self.assertEqual(reviewed['draft']['initial_expense']['amount_cents'],5000)
         approval={**draft,'review_id':reviewed['review_id'],'edit_revision':reviewed['edit_revision']}
         self.assertEqual(radar.items('status=opportunities')['total'],1)
         with store.connection() as conn:
             generation=conn.execute('SELECT feed_revision FROM auto_parts_radar_config WHERE id=1').fetchone()[0]
         missing_cost={k:v for k,v in approval.items() if k not in ('purchase_cost','purchased_on')}
         with self.assertRaisesRegex(ValueError,'faktinę automobilio įsigijimo sumą'):
-            store.approve_valuation(key,missing_cost)
+            store.approve_valuation(key,{**missing_cost,'initial_expense':expense})
         with self.assertRaisesRegex(ValueError,'registracija skirta automobiliui'):
-            store.approve_valuation(key,{**approval,'kind':'part'})
+            store.approve_valuation(key,{**approval,'kind':'part','initial_expense':expense})
         legacy={'name':draft['name'],'description':draft['description'],'market':800,'quick':750,
                 'photo':photo,'photos':[photo],'kind':'car','status':'available','sources':[]}
         with self.assertRaisesRegex(store.InventoryConflict,'susietą juodraštį'):
             store.insert_item(legacy,key,reviewed['review_id'],reviewed['edit_revision'])
         with store.connection() as conn:
             self.assertEqual(conn.execute('SELECT count(*) FROM auto_parts_inventory').fetchone()[0],0)
-        expense={'amount':'50.00','date':draft['purchased_on'],'note':'Sintetinės parvežimo išlaidos'}
+        with self.assertRaises(store.InventoryConflict):
+            store.approve_valuation(key,approval)
         with self.assertRaises(ValueError):
             store.approve_valuation(key,{**approval,'initial_expense':{**expense,'amount':'-50.00'}})
         approval['initial_expense']=expense

@@ -150,6 +150,8 @@ def approve_valuation(key, data):
         queue.check_edit_revision(revision,row[4])
         if row[1] is not None or row[2]=="completed": raise InventoryConflict("Juodraštis nebegalioja.")
         draft=row[3] or {}
+        if draft.get("initial_expense") and expense is None:
+            raise InventoryConflict("Juodraštyje yra papildomų išlaidų. Patvirtinkite jas arba išsaugokite juodraštį be jų.")
         if draft.get("review_id")!=review_id:
             raise InventoryConflict("Vertinimas pasikeitė. Peržiūrėkite naujausią juodraštį.")
         if (row[5] or {}).get("state") in ("pending","running") or (row[6] or {}).get("state") in ("queued","evaluating"):

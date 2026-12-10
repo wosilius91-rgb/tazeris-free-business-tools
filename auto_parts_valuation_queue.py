@@ -346,7 +346,7 @@ def finish_recognition(key, token, result=None, *, error=None, retryable=False):
         # The most recent saved owner facts may be in the private identity
         # after a manual search invalidated the previous price.
         acquisition=_saved_acquisition(prior,row[5])
-        for field in ("purchase_cost_cents","purchased_on"):
+        for field in ("purchase_cost_cents","purchased_on","initial_expense"):
             if field in acquisition:
                 draft[field]=acquisition[field]
         # A saved owner category is a factual input, not a model prediction.
@@ -537,7 +537,7 @@ def _saved_acquisition(draft, identity, recognition=None):
     prior=(recognition or {}).get("prior_draft")
     for value in (draft, prior, identity):
         if isinstance(value,dict) and "kind" in value:
-            return {field:value[field] for field in ("kind","purchase_cost_cents","purchased_on") if field in value}
+            return {field:value[field] for field in ("kind","purchase_cost_cents","purchased_on","initial_expense") if field in value}
     return {}
 
 
@@ -546,7 +546,7 @@ def save_draft(key, data):
     key=request_id(key)
     fields={"name","description","market","quick","edit_revision"}
     cost_keys={"kind","purchase_cost","purchased_on"}
-    if not isinstance(data,dict) or not fields.issubset(data) or set(data)-fields-cost_keys-{"sources"}:
+    if not isinstance(data,dict) or not fields.issubset(data) or set(data)-fields-cost_keys-{"sources","initial_expense"}:
         raise ValueError("Invalid draft fields")
     name,description=data["name"],data["description"]
     if not isinstance(name,str) or not 1<=len(name.strip())<=200: raise ValueError("Invalid name")
@@ -592,6 +592,18 @@ def save_draft(key, data):
             # Older clients omit acquisition fields entirely. A current client
             # sends kind even when the owner deliberately clears the cost.
             acquisition={"kind":"part",**saved_acquisition}
+        if "initial_expense" in data:
+            raw=data["initial_expense"]
+            if raw is not None:
+                from auto_parts_finance import normalize
+                if not isinstance(raw,dict) or set(raw)!={"amount","date","note"}:
+                    raise ValueError("Invalid initial expense")
+                normalized=normalize(dict(raw,category="item_cost",activity="cars" if acquisition["kind"]=="car" else "parts",item_id=key))
+                acquisition["initial_expense"]={k:normalized[k] for k in ("amount_cents","date","note")}
+            else:
+                acquisition.pop("initial_expense",None)
+        elif "initial_expense" in saved_acquisition:
+            acquisition["initial_expense"]=saved_acquisition["initial_expense"]
         same_identity=previous.get("name")==name.strip()
         # A manual override must not inherit evidence for a different quote,
         # regardless of whether the old quote came from the owner or recognition.
