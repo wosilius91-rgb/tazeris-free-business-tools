@@ -1129,14 +1129,26 @@ def estimate(identity, *, permission=None):
     local_condition = "naujas" if condition == "new" else "naudotas"
     queries = [query + " kaina " + condition_term + " site:.lt",
                model_terms + " " + local_condition + " kaina " + condition_term + " site:.lt"]
+    # Exact OEM results are frequently indexed without Lithuanian item names
+    # or explicit condition words (for example English-language listings on
+    # Lithuanian-market platforms). Search the confirmed code independently.
+    # This is discovery only: every original page must still pass the same
+    # identity, condition, availability, currency and canonical checks.
+    codes = list(dict.fromkeys(_codes(identity)))
+    if len(codes) == 1 and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ._-]{3,39}", codes[0]) and re.search(r"\d", codes[0]):
+        queries.append('"' + codes[0] + '" site:.lt')
     # Keep time for original pages after slower engines.
     search_deadline = min(deadline - 15, time.monotonic() + SEARCH_SECONDS)
     batches = run_stage([(_lookup, (q, search_deadline)) for q in queries], search_deadline)
     urls, seen, search_leads = [], set(), []
-    for batch in batches:
-        if not isinstance(batch, list):
-            continue
-        for hit in batch:
+    # Interleave results so one broad search cannot consume all original-page
+    # slots before the more precise OEM search is considered.
+    batches = [batch for batch in batches if isinstance(batch, list)]
+    for rank in range(max((len(batch) for batch in batches), default=0)):
+        for batch in batches:
+            if rank >= len(batch):
+                continue
+            hit = batch[rank]
             if not isinstance(hit, dict):
                 continue
             try:
