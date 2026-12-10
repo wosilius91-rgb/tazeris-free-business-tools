@@ -1298,6 +1298,41 @@ class ProviderPostgresTests(unittest.TestCase):
         self.assertNotIn(TOKEN, json.dumps(job))
         self.assertEqual(store.list_items(), [])
 
+    def test_recognition_retry_rebuilds_from_original_not_legacy_preview(self):
+        self.connect()
+        key = self.upload()
+        old_preview = BytesIO()
+        Image.new("RGB", (20, 20), "red").save(old_preview, "JPEG", quality=30)
+        stale = base64.b64encode(old_preview.getvalue()).decode()
+        with store.connection() as conn:
+            conn.execute("UPDATE auto_parts_valuation_queue SET previews=%s::jsonb WHERE id=%s",
+                         (json.dumps([stale]), key))
+        first = queue.claim_recognition(key)
+        self.assertTrue(queue.finish_recognition(key, first["token"], error="Provider unavailable"))
+        queue.enqueue_recognition(key, self.job(key)["edit_revision"])
+        expected = queue.preview(store.get_image(self.photo.rsplit("/", 1)[-1])[1])
+        with provider({**IDENTITY, "confidence": "low"}) as calls:
+            self.assertTrue(queue.process_recognition(recognition.recognise))
+        self.assertEqual(len(calls), 1)
+        message = json.loads(calls[0][1].data)["messages"][1]["content"]
+        sent = message[1]["image_url"]["url"].split(",", 1)[1]
+        self.assertEqual(sent, expected)
+        self.assertNotEqual(sent, stale)
+        with Image.open(BytesIO(base64.b64decode(sent))) as image:
+            self.assertGreater(image.getpixel((10, 10))[2], 200)
+            self.assertFalse(image.getexif())
+        self.assertEqual(store.list_items(), [])
+
+    def test_missing_original_never_sends_stale_preview(self):
+        self.connect()
+        key = self.upload()
+        claim = queue.claim_recognition(key)
+        with patch.object(store, "get_image", return_value=None), provider(IDENTITY) as calls:
+            with self.assertRaises(recognition.RecognitionUnavailable):
+                recognition.recognise(claim)
+        self.assertEqual(calls, [])
+        self.assertEqual(store.list_items(), [])
+
     def test_recognition_retry_preserves_private_draft_on_terminal_failure(self):
         key = self.upload()
         original = queue.save_draft(key, {"name": "Savininko detalė", "description": "Patikrinta",

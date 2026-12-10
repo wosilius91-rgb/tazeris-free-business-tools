@@ -519,26 +519,46 @@ def recognise(claim):
     if not isinstance(claim, dict):
         raise RecognitionUnavailable("Atpažinimo užklausa netinkama. Nuotraukos išsaugotos.")
     previews = claim.get("previews", [])
-    if not isinstance(previews, list) or not 1 <= len(previews) <= 6:
+    photos = claim.get("photos")
+    leased = "id" in claim or "token" in claim
+    if leased:
+        # Production claims reference durable originals. Rebuild directly from
+        # those originals, not an already compressed legacy preview: explicit
+        # retries benefit from the current encoder without a second upload.
+        if (not isinstance(photos, list) or not 1 <= len(photos) <= 6 or
+                any(not isinstance(path, str) or not re.fullmatch(r"/api/image/[0-9a-f]{64}", path)
+                    for path in photos)):
+            raise RecognitionUnavailable("Nuotraukos atpažinimui nerastos. Atverkite išsaugotą juodraštį.")
+        _check_recognition_permission(claim, config)
+    elif not isinstance(previews, list) or not 1 <= len(previews) <= 6:
         raise RecognitionUnavailable("Nuotraukos atpažinimui nerastos. Atverkite išsaugotą juodraštį.")
     hint = claim.get("hint", "")
     if not isinstance(hint, str):
         raise RecognitionUnavailable("Atpažinimo pastaba netinkama.")
     content = [{"type": "text", "text": "Atpažink nuotraukose matomą vieną daiktą. Savininko orientacinė pastaba: " + hint[:200]}]
-    for preview in previews:
-        if not isinstance(preview, str) or len(preview) > 65_000:
-            raise RecognitionUnavailable("Atpažinimo nuotrauka netinkama.")
+    for entry in photos if leased else previews:
         try:
-            raw = base64.b64decode(preview, validate=True)
-            if len(raw) > 45_000 or not raw.startswith(b"\xff\xd8"):
-                raise ValueError("Not JPEG")
-            with store._IMAGE_DECODER, Image.open(BytesIO(raw)) as photo:
-                if photo.format != "JPEG" or not 0 < photo.width <= 768 or not 0 < photo.height <= 768:
-                    raise ValueError("Not a bounded preview")
-                photo.load()
-            # Rebuild even legacy queue previews from pixels before sending.
-            # Never forward EXIF, XMP, comments, ICC or trailing bytes from
-            # a stored JPEG to the external provider.
+            if leased:
+                _check_recognition_permission(claim, config)
+                key = entry.rsplit("/", 1)[-1]
+                photo = store.get_image(key)
+                if (photo is None or not 0 < len(photo[1]) <= store.MAX_IMAGE
+                        or hashlib.sha256(photo[1]).hexdigest() != key):
+                    raise ValueError("Missing or invalid original")
+                raw = photo[1]
+            else:
+                # The standalone preview path is also bounded and sanitized.
+                if not isinstance(entry, str) or len(entry) > 65_000:
+                    raise ValueError("Invalid preview")
+                raw = base64.b64decode(entry, validate=True)
+                if len(raw) > 45_000 or not raw.startswith(b"\xff\xd8"):
+                    raise ValueError("Not JPEG")
+                with store._IMAGE_DECODER, Image.open(BytesIO(raw)) as photo:
+                    if photo.format != "JPEG" or not 0 < photo.width <= 768 or not 0 < photo.height <= 768:
+                        raise ValueError("Not a bounded preview")
+                    photo.load()
+            # Send only one newly encoded, metadata-free bounded JPEG. Never
+            # transmit the original bytes or alter the durable photograph.
             from auto_parts_valuation_queue import preview as safe_preview
             sanitized = safe_preview(raw)
         except (ValueError, OSError, Image.DecompressionBombError):
