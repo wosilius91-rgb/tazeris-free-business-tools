@@ -801,6 +801,20 @@ class RadarPostgresTests(unittest.TestCase):
         with store.connection() as conn:
             self.assertEqual(conn.execute('SELECT count(*) FROM auto_parts_external_listings WHERE inventory_id=%s AND external_id IS NOT NULL',(key,)).fetchone()[0],0)
         self.assertEqual(next(j for j in queue.list_requests(key) if j['id']==key)['status'],'completed')
+        # Opening a different car must not bypass the purchase source guard.
+        second=store.insert_item({**legacy,'name':'Kitas sintetinis automobilis'})
+        with store.connection() as conn:
+            second_revision=conn.execute('SELECT revision FROM auto_parts_inventory WHERE id=%s',(second,)).fetchone()[0]
+        with self.assertRaises(publication.PurchaseListingConflict):
+            publication.record_manual_observation(second,{**observation,'revision':second_revision,
+                'url':'https://autoplius.lt/skelbimai/kita-antraste-123456789.html?utm_source=test'})
+        with store.connection() as conn:
+            self.assertEqual(conn.execute('SELECT count(*) FROM auto_parts_external_listings WHERE inventory_id=%s AND external_id IS NOT NULL',(second,)).fetchone()[0],0)
+        # A distinct owner-reported sale URL is still accepted; no remote posting.
+        state=publication.record_manual_observation(second,{**observation,'revision':second_revision,
+            'url':'https://autoplius.lt/skelbimai/sintetinis-pardavimas-987654321.html'})
+        self.assertEqual(state['listings'][0]['external_id'],'987654321')
+        self.assertEqual(state['listings'][0]['status'],'owner_reported_active')
 
     def test_rejected_radar_draft_can_be_restored_without_inventory_or_duplicate(self):
         from PIL import Image

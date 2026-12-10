@@ -271,15 +271,22 @@ def record_manual_observation(inventory_id, data):
         payload, revision = item
         if revision != data["revision"] or payload.get("kind") != "car" or payload.get("status") not in ("available", "sold"):
             raise store.InventoryConflict("Inventory changed")
-        if action == "link" and payload.get("radar_source_id"):
-            # Never mistake the original seller's listing for our own advert.
-            # Compare stable source identity, not a mutable title or tracking URL.
+        if action == "link":
+            # Never mistake an original seller's listing for our own advert,
+            # even if the owner opened a different car's inventory card.
+            # Compare stable source identity, not mutable titles/tracking URLs.
             from auto_parts_radar import initialize as initialize_radar
             initialize_radar(conn)
-            source = conn.execute("SELECT source_key FROM auto_parts_radar_items WHERE id=%s",
-                                  (payload["radar_source_id"],)).fetchone()
-            if source is None or source[0] == source_key:
-                raise PurchaseListingConflict("Susiekite tik savo pardavimo skelbimą, ne automobilio pirkimo šaltinį.")
+            if payload.get("radar_source_id"):
+                source = conn.execute("SELECT source_key FROM auto_parts_radar_items WHERE id=%s",
+                                      (payload["radar_source_id"],)).fetchone()
+                if source is None or source[0] == source_key:
+                    raise PurchaseListingConflict("Susiekite tik savo pardavimo skelbimą, ne automobilio pirkimo šaltinį.")
+            purchased_source = conn.execute("""SELECT 1 FROM auto_parts_radar_items r
+                JOIN auto_parts_inventory i ON i.payload->>'radar_source_id'=r.id::text
+                WHERE r.source_key=%s LIMIT 1""", (source_key,)).fetchone()
+            if purchased_source:
+                raise PurchaseListingConflict("Ši nuoroda yra kito sandėlio automobilio pirkimo šaltinis, ne jūsų pardavimo skelbimas.")
         initialize(conn)
         # Serialize attempts to assign the same original to different cars.
         conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s)::bigint)", ("autovalta:listing:" + platform + ":" + external_id,))
