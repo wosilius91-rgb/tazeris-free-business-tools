@@ -402,13 +402,14 @@ function editProposal(){
   proposalDirty=true;searchGeneration++;waitingPhotoDraft=null;activeSearch=null;sharedQuote=null;
   updateApprovalState();
 }
-let radarRegistrationId=null;
+let radarRegistrationId=null, activeRadarDraft=false;
 function setRadarRegistration(id){radarRegistrationId=id;el("radarRegistrationNote").hidden=!id;}
 el("radarRegistrationCancel").onclick=()=>{if(!admin||uploadOperation||uploadAttempt||commitBusy)return;setRadarRegistration(null);el("sharedUploadStatus").textContent="Radaro sąsaja atšaukta. Naują automobilį galite registruoti atskirai.";};
 function openDraft(job, hint='',keepLocalCosts=false){
   setRadarRegistration(null);
   const costs=keepLocalCosts?[...localCostEdits].map(id=>[id,el(id).value]):[];
   resetUpload();el('sharedPhoto').value='';
+  activeRadarDraft=job.radar_id===job.id;
   submissionId=job.id;draftRevision=job.edit_revision??0;sharedPhotos=job.photos||[job.photo];el('sharedUploadStatus').dataset.photo=job.photo;
   el('sharedPreview').src=job.photo;el('sharedPreview').hidden=false;
   for(const path of sharedPhotos.slice(1)){const im=document.createElement('img');im.src=path;im.alt='Papildoma prekės nuotrauka';im.style.maxWidth='100px';el('sharedExtraPreview').append(im)}
@@ -534,6 +535,7 @@ function resetUpload(){
   el('sharedPurchasedOn').value=financeToday();
   sharedPhotos=[];
   submissionId=null;
+  activeRadarDraft=false;
   draftRevision=null;
   uploadAttempt=null;
   el('sharedExtraPreview').replaceChildren();
@@ -1005,7 +1007,7 @@ function approvalCostFields(kind,value,date){
 el('sharedCommit').onclick=async()=>{
   if(!admin||!submissionId||commitBusy||el('sharedDraftSave').disabled||el('sharedCommit').disabled)return;
   const id=submissionId,generation=sessionGeneration;let values,cost;
-  try{values=readProposal(true);cost=approvalCostFields(el('sharedKind').value,el('sharedPurchaseCost').value,el('sharedPurchasedOn').value)}catch(e){el('sharedUploadStatus').textContent=e.message;return}
+  try{values=readProposal(true);cost=approvalCostFields(el('sharedKind').value,el('sharedPurchaseCost').value,el('sharedPurchasedOn').value);if(activeRadarDraft&&cost.kind!=='car')throw Error('Radaro registracija skirta automobiliui.');if(activeRadarDraft&&cost.purchase_cost===undefined)throw Error('Įveskite faktinę įsigijimo sumą ir datą. Jei automobilį gavote nemokamai, įrašykite 0.')}catch(e){el('sharedUploadStatus').textContent=e.message;return}
   commitBusy=true;lockProposal(true);el('sharedUploadStatus').textContent='Prekė įrašoma į sandėlį…';
   try{
     if(proposalDirty||!proposalReviewId)await saveProposal();

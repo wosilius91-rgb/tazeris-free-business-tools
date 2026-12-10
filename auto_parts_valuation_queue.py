@@ -430,6 +430,7 @@ def enqueue_details(key, photos, hint="", *, mode=None, radar_id=None):
         result=dict(status=row[1],edit_revision=row[6])
         if intent is not None:
             result["mode"]=intent["mode"]
+            if intent.get("radar_id"): result["radar_id"]=intent["radar_id"]
         if row[1] not in ("completed","rejected"):
             if row[7] is not None: result["recognition"]=row[7]
             if row[2] is not None: result["identity"]=row[2]

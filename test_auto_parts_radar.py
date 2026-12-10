@@ -698,6 +698,7 @@ class RadarPostgresTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             queue.enqueue_details(key,[photo],item['title'],mode='recognition',radar_id=key)
         first=queue.enqueue_details(key,[photo],item['title'],mode='manual_car',radar_id=key)
+        self.assertEqual(first['radar_id'],key)
         self.assertEqual(first,queue.enqueue_details(key,[photo],item['title'],mode='manual_car',radar_id=key))
         with self.assertRaises(store.InventoryConflict):
             queue.enqueue_details(key,[photo],'Kitoks modelis',mode='manual_car',radar_id=key)
@@ -712,6 +713,17 @@ class RadarPostgresTests(unittest.TestCase):
         self.assertEqual(radar.items('status=opportunities')['total'],1)
         with store.connection() as conn:
             generation=conn.execute('SELECT feed_revision FROM auto_parts_radar_config WHERE id=1').fetchone()[0]
+        missing_cost={k:v for k,v in approval.items() if k not in ('purchase_cost','purchased_on')}
+        with self.assertRaisesRegex(ValueError,'faktinę automobilio įsigijimo sumą'):
+            store.approve_valuation(key,missing_cost)
+        with self.assertRaisesRegex(ValueError,'registracija skirta automobiliui'):
+            store.approve_valuation(key,{**approval,'kind':'part'})
+        legacy={'name':draft['name'],'description':draft['description'],'market':800,'quick':750,
+                'photo':photo,'photos':[photo],'kind':'car','status':'available','sources':[]}
+        with self.assertRaisesRegex(store.InventoryConflict,'susietą juodraštį'):
+            store.insert_item(legacy,key,reviewed['review_id'],reviewed['edit_revision'])
+        with store.connection() as conn:
+            self.assertEqual(conn.execute('SELECT count(*) FROM auto_parts_inventory').fetchone()[0],0)
         self.assertFalse(store.approve_valuation(key,approval)['duplicate'])
         self.assertTrue(store.approve_valuation(key,approval)['duplicate'])
         self.assertEqual(radar.items('status=opportunities')['total'],0)

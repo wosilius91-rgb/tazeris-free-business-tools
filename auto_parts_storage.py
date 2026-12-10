@@ -167,6 +167,8 @@ def approve_valuation(key, data):
         radar_id=(row[7] or {}).get("radar_id")
         if radar_id is not None:
             if fields["kind"]!="car": raise ValueError("Radaro registracija skirta automobiliui.")
+            if "purchase_cost_cents" not in fields:
+                raise ValueError("Nurodykite faktinę automobilio įsigijimo sumą ir datą (jei gautas nemokamai, įrašykite 0).")
             payload["radar_source_id"]=radar_id
             # Serialize the approval with radar feed reads and invalidate older
             # cursors when a candidate becomes an owned vehicle. This does not
@@ -195,8 +197,10 @@ def insert_item(payload, request_id=None, search_id=None, edit_revision=None):
             from auto_parts_valuation_queue import initialize as initialize_queue, check_edit_revision
             initialize_queue(conn)
             queued = conn.execute(
-                "SELECT photos,rejected_at,status,search_payload,draft_payload,edit_revision,recognition_payload FROM auto_parts_valuation_queue WHERE id=%s FOR UPDATE",
+                "SELECT photos,rejected_at,status,search_payload,draft_payload,edit_revision,recognition_payload,upload_intent FROM auto_parts_valuation_queue WHERE id=%s FOR UPDATE",
                 (key,)).fetchone()
+            if queued is not None and (queued[7] or {}).get("radar_id"):
+                raise InventoryConflict("Radaro automobilį patvirtinkite per susietą juodraštį.")
             if queued is not None and queued[1] is not None:
                 raise InventoryConflict("Rejected valuation request")
             if queued is not None and queued[0] != payload.get("photos"):
