@@ -680,6 +680,40 @@ class RadarPostgresTests(unittest.TestCase):
         with store.connection() as conn:
             self.assertEqual(conn.execute("SELECT count(*) FROM auto_parts_inventory").fetchone()[0], 0)
 
+    def test_radar_registration_has_stable_private_draft_and_one_inventory_record(self):
+        from PIL import Image
+        from io import BytesIO
+        import auto_parts_valuation_queue as queue
+        from auto_parts_api import public_item
+        item=radar.ingest_portal(listing(title='Testinis automobilis',price=500))['item']
+        key=item['id']
+        image=BytesIO(); Image.new('RGB',(64,64),'blue').save(image,format='PNG')
+        photo='/api/image/'+store.put_image(image.getvalue(),'image/png')
+        with self.assertRaises(ValueError):
+            queue.enqueue_details(str(uuid.uuid4()),[photo],item['title'],mode='manual_car',radar_id=key)
+        with self.assertRaises(ValueError):
+            queue.enqueue_details(key,[photo],item['title'],mode='recognition',radar_id=key)
+        first=queue.enqueue_details(key,[photo],item['title'],mode='manual_car',radar_id=key)
+        self.assertEqual(first,queue.enqueue_details(key,[photo],item['title'],mode='manual_car',radar_id=key))
+        with self.assertRaises(store.InventoryConflict):
+            queue.enqueue_details(key,[photo],'Kitoks modelis',mode='manual_car',radar_id=key)
+        entry=next(j for j in queue.list_requests(key) if j['id']==key)
+        self.assertEqual(entry['radar_id'],key)
+        with store.connection() as conn:
+            self.assertEqual(conn.execute('SELECT count(*) FROM auto_parts_inventory').fetchone()[0],0)
+        draft={'name':item['title'],'description':'Sintetinė būklė','market':800,'quick':750,'kind':'car',
+               'purchase_cost':500,'purchased_on':datetime.now(timezone.utc).date().isoformat(),'edit_revision':entry['edit_revision']}
+        reviewed=queue.save_draft(key,draft)
+        approval={**draft,'review_id':reviewed['review_id'],'edit_revision':reviewed['edit_revision']}
+        self.assertFalse(store.approve_valuation(key,approval)['duplicate'])
+        self.assertTrue(store.approve_valuation(key,approval)['duplicate'])
+        with store.connection() as conn:
+            rows=conn.execute('SELECT payload FROM auto_parts_inventory').fetchall()
+        self.assertEqual(len(rows),1)
+        self.assertEqual(rows[0][0]['radar_source_id'],key)
+        self.assertNotIn('radar_source_id',public_item(dict(rows[0][0],id=key)))
+        self.assertEqual(next(j for j in queue.list_requests(key) if j['id']==key)['status'],'completed')
+
     def test_direct_group_alert_import_deduplicates_with_saved_group_and_preserves_sold(self):
         raw = listing(title="Testinis automobilis", price=500)
         with self.http() as call:

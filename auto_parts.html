@@ -68,7 +68,7 @@ button {background:#42a5f5;color:#071b2e} a{color:#8bcaff}
 <div id="recognitionBanner" class="valuation-notice" role="status"></div><button id="recognitionOpenSettings" type="button" class="secondary-button" hidden>Prijungti atpažinimą</button>
 <label for="sharedHint">Pavadinimas ar modelis, jei žinote (neprivaloma)</label><input id="sharedHint" maxlength="200" placeholder="Pvz., VW Golf 2004 1.9 TDI" aria-describedby="uploadActionNote"><label for="sharedAutoRecognize"><input id="sharedAutoRecognize" type="checkbox" style="width:auto;min-height:20px;margin-right:8px;vertical-align:middle">Pasirinkus nuotraukas iškart pradėti atpažinimą</label><p class="panelNote">Automatiškai pradedama tik prijungus atpažinimo paslaugą. Jei norite tik ieškoti pagal modelį ar OEM, nuimkite varnelę prieš pasirinkdami nuotraukas.</p>
 <label for="sharedPhoto">Prekės nuotraukos (iki 6)</label><input id="sharedPhoto" type="file" multiple accept="image/jpeg,image/png,image/webp"><p class="panelNote">Pridėkite bendrą vaizdą ir aiškią modelio etiketę, jei ji yra. Venkite veidų, asmens dokumentų, kontaktų ir kitų privačių duomenų nuotraukose bei pavadinime.</p><div class="valuation-actions"><button id="sharedUploadCar" type="button">Registruoti automobilį</button><button id="sharedUpload" type="button">Atpažinti ir paruošti aprašymą</button><button id="sharedUploadSearch" class="secondary-button" type="button">Ieškoti kainų pagal pavadinimą</button></div><p id="uploadActionNote" class="panelNote">Atpažinimas ruošia aprašymą ir kainų pasiūlymą pagal rastus šaltinius. Paieška pagal pavadinimą arba OEM kodą pateikia skelbimus jūsų peržiūrai.</p>
-<p id="sharedUploadStatus" class="valuation-notice" role="status"></p><img id="sharedPreview" alt="Įkelta prekės nuotrauka" hidden><div id="sharedExtraPreview"></div>
+<div id="radarRegistrationNote" class="valuation-notice" hidden><span>Registracija susieta su radaro skelbimu. </span><button type="button" class="secondary-button" id="radarRegistrationCancel">Atsieti skelbimą</button></div><p id="sharedUploadStatus" class="valuation-notice" role="status"></p><img id="sharedPreview" alt="Įkelta prekės nuotrauka" hidden><div id="sharedExtraPreview"></div>
 <div id="sharedValuation" hidden><h3>Prekės juodraštis</h3><p id="sharedRecognitionNote" class="panelNote" role="status"></p>
 <label for="sharedName">Prekės pavadinimas</label><input id="sharedName" maxlength="200" placeholder="Prekės pavadinimas ir tikslus modelis, jei žinomas">
 <label for="sharedDescription">Aprašymas</label><textarea id="sharedDescription" maxlength="10000" placeholder="Prekės aprašymas lietuviškai" rows="6"></textarea>
@@ -321,7 +321,7 @@ async function usePasskey(registration){
 }
 el('sharedPasskeyLogin').onclick=()=>void usePasskey(false);
 el('sharedPasskeyRegister').onclick=()=>void usePasskey(true);
-function clearAdminView(invalidateCatalog=true){admin=false;sessionGeneration++;cancelUploadOperation();if(invalidateCatalog)catalogGeneration++;clearPrivateRequests();resetUpload();el('sharedPhoto').value='';el('sharedUploadStatus').textContent='';el('sharedReport').textContent='';clearFinance();clearSettings();clearAdvertisingPlan();clearRecognitionConfig();clearCustomers();radar.clear();el('stockClosures').open=false;el('stockClosureList').replaceChildren();el('sharedList').replaceChildren();el('sharedAdmin').hidden=true;el('localArchive').hidden=true;el('localArchive').open=false;el('loginPanel').hidden=false;}
+function clearAdminView(invalidateCatalog=true){setRadarRegistration(null);admin=false;sessionGeneration++;cancelUploadOperation();if(invalidateCatalog)catalogGeneration++;clearPrivateRequests();resetUpload();el('sharedPhoto').value='';el('sharedUploadStatus').textContent='';el('sharedReport').textContent='';clearFinance();clearSettings();clearAdvertisingPlan();clearRecognitionConfig();clearCustomers();radar.clear();el('stockClosures').open=false;el('stockClosureList').replaceChildren();el('sharedList').replaceChildren();el('sharedAdmin').hidden=true;el('localArchive').hidden=true;el('localArchive').open=false;el('loginPanel').hidden=false;}
 el('sharedLogout').onclick=async()=>{try{await api('logout',{});clearAdminView();await refresh()}catch(e){msg(e.message)}};
 
 let sharedPhotos=[], sharedQuote=null, evidenceSearchId=null, draftRevision=null, autoDescription='', uploadGeneration=0, searchGeneration=0, commitBusy=false, submissionId=null, uploadAttempt=null, uploadOperation=null;
@@ -402,7 +402,11 @@ function editProposal(){
   proposalDirty=true;searchGeneration++;waitingPhotoDraft=null;activeSearch=null;sharedQuote=null;
   updateApprovalState();
 }
+let radarRegistrationId=null;
+function setRadarRegistration(id){radarRegistrationId=id;el("radarRegistrationNote").hidden=!id;}
+el("radarRegistrationCancel").onclick=()=>{if(!admin||uploadOperation||uploadAttempt||commitBusy)return;setRadarRegistration(null);el("sharedUploadStatus").textContent="Radaro sąsaja atšaukta. Naują automobilį galite registruoti atskirai.";};
 function openDraft(job, hint='',keepLocalCosts=false){
+  setRadarRegistration(null);
   const costs=keepLocalCosts?[...localCostEdits].map(id=>[id,el(id).value]):[];
   resetUpload();el('sharedPhoto').value='';
   submissionId=job.id;draftRevision=job.edit_revision??0;sharedPhotos=job.photos||[job.photo];el('sharedUploadStatus').dataset.photo=job.photo;
@@ -687,12 +691,13 @@ async function recoverUploadAttempt(attempt){
     const {requests}=await uploadApi('valuation-requests?focus='+encodeURIComponent(attempt.id),undefined,token,20000);
     if(!admin||session!==sessionGeneration||g!==uploadGeneration||uploadOperation!==token)return;
     const job=requests.find(value=>value.id===attempt.id);
+    if(job&&attempt.radarId&&job.radar_id!==attempt.radarId)throw Error('Registracijos identifikatorius jau naudojamas kitai prekei.');
     if(job&&['pending','needs_review','ready'].includes(job.status)){
       openDraft(job);el('sharedHint').value='';
       el('sharedUploadStatus').textContent='Atvertas ankstesnis įkėlimas. '+recognitionMessage(job)+' Kitą veiksmą galite pasirinkti šiame juodraštyje.';
       void refreshRequests();
     }else if(job){
-      resetUpload();el('sharedPhoto').value='';el('sharedHint').value='';
+      setRadarRegistration(null);resetUpload();el('sharedPhoto').value='';el('sharedHint').value='';
       el('sharedUploadStatus').textContent=job.status==='completed'?'Ankstesnė prekė jau įrašyta į sandėlį.':'Ankstesnis juodraštis atmestas. Naujam įkėlimui pasirinkite nuotraukas.';
       void refresh();
     }else{
@@ -711,9 +716,11 @@ async function submitUpload(mode){
   if(uploadAttempt?.queued&&(uploadAttempt.mode!==mode||uploadAttempt.hint!==hint)){await recoverUploadAttempt(uploadAttempt);return;}
   if(mode==='manual_car'&&hint.length<3){el('sharedUploadStatus').textContent='Įrašykite automobilio markę ir modelį.';return;}
   if(mode==='search'&&hint.length<3){el('sharedUploadStatus').textContent='Kainų paieškai įrašykite bent 3 pavadinimo, modelio arba OEM kodo simbolius.';return;}
-  const previous=uploadAttempt,requestId=previous?.id||crypto.randomUUID();
+  const radarId=uploadAttempt?.radarId||radarRegistrationId;
+  if(radarId&&mode!=='manual_car'){el('sharedUploadStatus').textContent='Susietam skelbimui spauskite „Registruoti automobilį“ arba atsiekite skelbimą.';return;}
+  const previous=uploadAttempt,requestId=previous?.id||radarId||crypto.randomUUID();
   resetUpload();submissionId=requestId;
-  const attempt={id:requestId,mode,hint,photos:previous?.photos||null,queued:!!previous?.queued};uploadAttempt=attempt;
+  const attempt={id:requestId,mode,hint,radarId,photos:previous?.photos||null,queued:!!previous?.queued};uploadAttempt=attempt;
   const token={},g=uploadGeneration,session=sessionGeneration;
   const current=()=>admin&&session===sessionGeneration&&g===uploadGeneration&&uploadOperation===token;
   uploadOperation=token;setUploadBusy(true);
@@ -743,7 +750,7 @@ async function submitUpload(mode){
       const im=document.createElement('img');im.src=path;im.alt='Papildoma detalės nuotrauka';im.style.maxWidth='100px';im.style.margin='4px';el('sharedExtraPreview').append(im);
     }
     attempt.photos=[...paths];attempt.queued=true;
-    const queued=await uploadApi('valuation-requests',{request_id:requestId,photo:paths[0],photos:paths,hint,mode},token,20000);
+    const queued=await uploadApi('valuation-requests',{request_id:requestId,photo:paths[0],photos:paths,hint,mode,...(radarId?{radar_id:radarId}:{})},token,20000);
     if(!current())return;
     if(queued.mode!==mode)throw Error('Įkėlimo veiksmas nepatvirtintas. Pakartokite šį veiksmą arba atverkite išsaugotą juodraštį.');
     if(['pending','needs_review','ready'].includes(queued.status)){
@@ -754,7 +761,7 @@ async function submitUpload(mode){
       // complete even if the browser closes before receiving this response.
       if(mode==='recognition'&&!hint&&!queued.identity&&scanFiles.length&&(queued.labels?.codes?.length||0)<12)void offerLabelCodes(scanFiles,uploadGeneration,requestId,queued.labels?.codes||[]);
     }else{
-      resetUpload();el('sharedPhoto').value='';el('sharedHint').value='';
+      setRadarRegistration(null);resetUpload();el('sharedPhoto').value='';el('sharedHint').value='';
       el('sharedUploadStatus').textContent='Nuotraukos išsaugotos. Peržiūrėkite juodraščio būseną.';
     }
     void refreshRequests();
@@ -1443,17 +1450,28 @@ const radar=(()=>{
   if(url&&!['sold','dismissed'].includes(item.status)){
    const register=node('button','Registruoti nupirktą automobilį','secondary-button');
    register.type='button';register.dataset.radarRegister='true';
-   register.onclick=()=>{
-    if(!admin||session!==sessionGeneration||!article.isConnected||write||stateRead||listRead||conflict)return;
-    // Never replace an open draft, pending upload, or unsubmitted model.
-    if(submissionId||uploadOperation||commitBusy||uploadAttempt||el('sharedPhoto').files.length||el('sharedHint').value.trim()||el('sharedDraftSave').disabled){
-     el('radarFeedStatus').textContent='Registracijoje jau yra duomenų. Pirmiausia užbaikite arba išsaugokite atvertą juodraštį.';return;
-    }
-    el('sharedAutoRecognize').checked=false;
-    el('sharedHint').value=text(item.title).slice(0,200);
-    showAdminPage('valuation');
-    el('sharedUploadStatus').textContent='Pavadinimas perkeltas iš radaro. Patikrinkite markę ir modelį, pridėkite savo nuotraukas. Faktinę savikainą ir pardavimo kainas įveskite patys.';
-    el('sharedHint').scrollIntoView({block:'center'});
+   register.onclick=async()=>{
+    if(!admin||session!==sessionGeneration||!article.isConnected||write||stateRead||listRead||conflict||register.disabled)return;
+    const occupied=()=>submissionId||uploadOperation||commitBusy||uploadAttempt||el('sharedPhoto').files.length||el('sharedHint').value.trim()||el('sharedDraftSave').disabled;
+    if(occupied()){el('radarFeedStatus').textContent='Registracijoje jau yra duomenų. Pirmiausia užbaikite arba išsaugokite atvertą juodraštį.';return;}
+    register.disabled=true;
+    try{
+     const {requests}=await api('valuation-requests?focus='+encodeURIComponent(item.id));
+     if(!admin||session!==sessionGeneration||!article.isConnected||occupied())return;
+     const existing=requests.find(job=>job.id===item.id);
+     if(existing){
+      if(existing.radar_id!==item.id){el('radarFeedStatus').textContent='Registracijos identifikatorius jau naudojamas. Patikrinkite sandėlį.';return;}
+      if(existing.status==='completed'){showAdminPage('stock');el('sharedStatus').textContent='Šis radaro automobilis jau įrašytas į sandėlį.';return;}
+      if(existing.status==='rejected'){el('radarFeedStatus').textContent='Susietas juodraštis anksčiau atmestas. Jei automobilį vis dėlto įsigijote, registruokite jį atskirai.';return;}
+      openDraft(existing);showAdminPage('valuation');el('sharedUploadStatus').textContent='Atvertas jau išsaugotas šio radaro automobilio juodraštis.';el('sharedValuation').scrollIntoView({block:'start'});return;
+     }
+     setRadarRegistration(item.id);el('sharedAutoRecognize').checked=false;
+     el('sharedHint').value=text(item.title).slice(0,200);
+     showAdminPage('valuation');
+     el('sharedUploadStatus').textContent='Pavadinimas perkeltas iš radaro. Patikrinkite markę ir modelį, pridėkite savo nuotraukas. Faktinę savikainą ir pardavimo kainas įveskite patys.';
+     el('sharedHint').scrollIntoView({block:'center'});
+    }catch(e){if(admin&&session===sessionGeneration&&article.isConnected)el('radarFeedStatus').textContent='Nepavyko patikrinti registracijos. '+e.message;}
+    finally{if(admin&&session===sessionGeneration&&article.isConnected)controls();}
    };
    actions.append(register);
   }

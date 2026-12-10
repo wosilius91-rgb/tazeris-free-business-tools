@@ -131,7 +131,7 @@ def approve_valuation(key, data):
         ensure_ascii=False,sort_keys=True,separators=(",",":")).encode()).hexdigest()
     with connection() as conn:
         queue.initialize(conn)
-        row=conn.execute("""SELECT photos,rejected_at,status,draft_payload,edit_revision,recognition_payload,search_payload
+        row=conn.execute("""SELECT photos,rejected_at,status,draft_payload,edit_revision,recognition_payload,search_payload,upload_intent
             FROM auto_parts_valuation_queue WHERE id=%s FOR UPDATE""",(key,)).fetchone()
         if not row: raise InventoryConflict("Nerastas vertinimo juodraštis.")
         existing=conn.execute("SELECT payload FROM auto_parts_inventory WHERE id=%s",(key,)).fetchone()
@@ -164,6 +164,10 @@ def approve_valuation(key, data):
             suggested_quick=draft.get("quick") if same_identity else None,
             suggestion_pricing_state=draft.get("pricing_state","priced") if same_identity else "needs_price",
             user_price_override=price_override)
+        radar_id=(row[7] or {}).get("radar_id")
+        if radar_id is not None:
+            if fields["kind"]!="car": raise ValueError("Radaro registracija skirta automobiliui.")
+            payload["radar_source_id"]=radar_id
         conn.execute("INSERT INTO auto_parts_inventory (id,payload) VALUES (%s,%s::jsonb)",(key,json.dumps(payload,ensure_ascii=False)))
         if "purchase_cost_cents" in payload: cost_audit(conn,key,1,payload)
         import auto_parts_publication as publication

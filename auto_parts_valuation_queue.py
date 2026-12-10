@@ -387,7 +387,7 @@ def process_recognition(recognise):
         finish_recognition(claim["id"],claim["token"],error=message,retryable=getattr(exc,"retryable",False) is True)
     return True
 
-def enqueue_details(key, photos, hint="", *, mode=None):
+def enqueue_details(key, photos, hint="", *, mode=None, radar_id=None):
     """Atomically queue the owner's chosen recognition or manual search.
 
     An explicit mode is independent of the optional recognition hint. Older
@@ -406,6 +406,11 @@ def enqueue_details(key, photos, hint="", *, mode=None):
     if (manual or manual_car) and len(hint)<3:
         raise ValueError("Manual search requires at least three name or model characters")
     intent={"mode":mode,"hint":hint} if mode is not None else None
+    if radar_id is not None:
+        radar_id=request_id(radar_id)
+        if not manual_car or radar_id!=key:
+            raise ValueError("Radaro automobilio registracijai reikalingas tas pats skelbimo ID.")
+        intent["radar_id"]=radar_id
     identity={"name":hint,"description":""} if hint else None
     if manual_car:
         identity["kind"]="car"
@@ -436,6 +441,12 @@ def enqueue_details(key, photos, hint="", *, mode=None):
         initialize(conn)
         existing=conn.execute(query,(key,)).fetchone()
         if existing: return response(existing)
+        if radar_id is not None:
+            import auto_parts_radar as radar
+            radar.initialize(conn)
+            row=conn.execute("SELECT status FROM auto_parts_radar_items WHERE id=%s",(radar_id,)).fetchone()
+            if not row or row[0] in ("sold","dismissed"):
+                raise ValueError("Radaro skelbimas nebegalioja. Atnaujinkite radarą.")
     previews=[]
     label_results=[]
     for path in photos:
@@ -455,6 +466,16 @@ def enqueue_details(key, photos, hint="", *, mode=None):
         labels=merge_candidates(label_results)
     with store.connection() as conn:
         initialize(conn)
+        if radar_id is not None:
+            # Keep source validation and insertion atomic. Existing retries are
+            # allowed even if the original listing was subsequently archived.
+            import auto_parts_radar as radar
+            radar.initialize(conn)
+            source=conn.execute("SELECT status FROM auto_parts_radar_items WHERE id=%s FOR SHARE",(radar_id,)).fetchone()
+            existing=conn.execute(query,(key,)).fetchone()
+            if existing: return response(existing)
+            if not source or source[0] in ("sold","dismissed"):
+                raise ValueError("Radaro skelbimas nebegalioja. Atnaujinkite radarą.")
         store.lock_image_references(conn, photos)
         conn.execute("""INSERT INTO auto_parts_valuation_queue
             (id,photos,previews,status,identity_payload,search_payload,label_payload,recognition_payload,upload_intent)
@@ -487,7 +508,8 @@ def list_requests(focus=None):
                 CASE WHEN i.id IS NULL AND q.rejected_at IS NULL THEN q.draft_payload ELSE NULL END AS draft,
                 CASE WHEN i.id IS NULL AND q.rejected_at IS NULL THEN q.identity_payload ELSE NULL END AS identity,
                 CASE WHEN i.id IS NULL AND q.rejected_at IS NULL THEN q.label_payload ELSE NULL END AS labels,
-                CASE WHEN i.id IS NULL AND q.rejected_at IS NULL THEN q.recognition_payload - 'token' - 'prior_draft' ELSE NULL END AS recognition
+                CASE WHEN i.id IS NULL AND q.rejected_at IS NULL THEN q.recognition_payload - 'token' - 'prior_draft' ELSE NULL END AS recognition,
+                q.upload_intent->>'radar_id' AS radar_id
             FROM auto_parts_valuation_queue q LEFT JOIN auto_parts_inventory i ON i.id=q.id
         ), ranked AS (
             SELECT *,ROW_NUMBER() OVER (PARTITION BY status ORDER BY
@@ -495,11 +517,11 @@ def list_requests(focus=None):
                 updated_at DESC,id ASC) AS position
             FROM jobs
         )
-        SELECT id,status,note,photos,created_at,draft,identity,search,labels,edit_revision,recognition FROM ranked
+        SELECT id,status,note,photos,created_at,draft,identity,search,labels,edit_revision,recognition,radar_id FROM ranked
         WHERE position<=50 OR id=%s::uuid
         ORDER BY CASE status WHEN 'ready' THEN 0 WHEN 'needs_review' THEN 1 WHEN 'pending' THEN 2 ELSE 3 END,position""",(focus,)).fetchall()
-        return [dict(id=str(k),status=s,note=n,photo=p[0],photos=p,created_at=t.isoformat(),draft=d,identity=identity,search=search,labels=labels,edit_revision=revision,recognition=recognition)
-                for k,s,n,p,t,d,identity,search,labels,revision,recognition in rows]
+        return [dict(id=str(k),status=s,note=n,photo=p[0],photos=p,created_at=t.isoformat(),draft=d,identity=identity,search=search,labels=labels,edit_revision=revision,recognition=recognition,radar_id=radar_id)
+                for k,s,n,p,t,d,identity,search,labels,revision,recognition,radar_id in rows]
 
 def check_edit_revision(expected, actual):
     # Older clients omit the optional fence; current browser always sends it.
