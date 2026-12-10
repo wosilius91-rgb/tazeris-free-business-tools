@@ -182,6 +182,48 @@ class RadarAnonymousHttpTests(unittest.TestCase):
 
 @unittest.skipUnless(os.environ.get("AUTO_PARTS_TEST_DATABASE_URL"), "isolated PostgreSQL required")
 class RadarPostgresTests(unittest.TestCase):
+    def test_confirmed_phone_import_preserves_settings_and_never_reapplies(self):
+        import auto_parts_settings as settings
+        import auto_parts_website as website
+        old = settings.save({"name":"AUTOVALTA","phone":"+37061111111",
+                             "territory":"Klaipėda","purchase_budget":875,
+                             "services":{"buy":True,"transport":False,"parts":True},
+                             "advertising_plan":{"buy":False,"transport":False},
+                             "transport_details":"Išsaugotas šablonas","revision":0})
+        with patch.dict(os.environ,{settings.CONTACT_IMPORT_KEY:"+37062222222",
+                                    "AUTO_PARTS_WEBSITE_PUBLIC":"0"}):
+            self.assertEqual(settings.import_confirmed_phone(),"applied")
+            current = settings.read()
+            self.assertEqual(current, {**old,"phone":"+37062222222","revision":old["revision"]+1})
+            self.assertTrue(settings.verify_confirmed_phone())
+            self.assertFalse(website.public_enabled())
+            self.assertEqual(settings.import_confirmed_phone(),"already_applied")
+            self.assertEqual(settings.read(),current)
+            edited=settings.save({"name":current["name"],"phone":"+37063333333",
+                                  "territory":current["territory"],"purchase_budget":875,
+                                  "services":current["services"],"revision":current["revision"]})
+            self.assertEqual(settings.import_confirmed_phone(),"already_applied")
+            self.assertEqual(settings.read(),edited)
+            self.assertFalse(settings.verify_confirmed_phone())
+
+    def test_confirmed_phone_import_invalid_or_public_mode_does_not_mutate(self):
+        import auto_parts_settings as settings
+        before=settings.read()
+        with patch.dict(os.environ,{settings.CONTACT_IMPORT_KEY:"+37062222222",
+                                    "AUTO_PARTS_WEBSITE_PUBLIC":"1"}):
+            self.assertEqual(settings.import_confirmed_phone(),"blocked_public")
+        with patch.dict(os.environ,{settings.CONTACT_IMPORT_KEY:"+37060000000",
+                                    "AUTO_PARTS_WEBSITE_PUBLIC":"0"}):
+            with self.assertRaises(ValueError):
+                settings.import_confirmed_phone()
+        self.assertEqual(settings.read(),before)
+        with patch.dict(os.environ,{settings.CONTACT_IMPORT_KEY:"+37062222222",
+                                    "AUTO_PARTS_WEBSITE_PUBLIC":"0"}):
+            self.assertEqual(settings.import_confirmed_phone(),"applied")
+            current=settings.read()
+            self.assertEqual(current,{**before,"phone":"+37062222222","revision":1})
+            self.assertTrue(settings.verify_confirmed_phone())
+
     def setUp(self):
         from psycopg import sql
         self.url = os.environ["AUTO_PARTS_TEST_DATABASE_URL"]

@@ -87,3 +87,51 @@ def save(data):
                 (json.dumps(payload),expected)).fetchone()
         if row is None: raise store.InventoryConflict("Stale settings")
         return dict({**deepcopy(DEFAULTS),**row[0]},revision=row[1],public_launch=False,external_advertising=False)
+
+
+# One-time, deployment-authorized contact update. The actual number stays in
+# Render's environment and the durable settings row, never in source control.
+CONTACT_IMPORT_KEY = "AUTO_PARTS_CONFIRMED_PHONE_IMPORT"
+_CONTACT_IMPORT_ID = "confirmed-business-phone-v1"
+
+def import_confirmed_phone():
+    import os
+    from auto_parts_inquiries import phone_number
+    raw = os.getenv(CONTACT_IMPORT_KEY)
+    if not raw:
+        return "not_configured"
+    # This operation is for a private deployment only, not a launch action.
+    if os.getenv("AUTO_PARTS_WEBSITE_PUBLIC") == "1":
+        return "blocked_public"
+    phone = phone_number(raw)
+    if not re.fullmatch(r"\+3706[0-9]{7}", phone) or phone == "+37060000000":
+        raise ValueError("Invalid confirmed business mobile")
+    with store.connection() as conn:
+        initialize(conn)
+        conn.execute("""CREATE TABLE IF NOT EXISTS auto_parts_settings_imports (
+            id text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())""")
+        marker = conn.execute("""INSERT INTO auto_parts_settings_imports (id)
+            VALUES (%s) ON CONFLICT DO NOTHING RETURNING id""", (_CONTACT_IMPORT_ID,)).fetchone()
+        if marker is None:
+            return "already_applied"
+        # Serialize against normal settings saves; preserve every unrelated key.
+        conn.execute("""INSERT INTO auto_parts_business_settings (singleton,payload,revision)
+            VALUES (true,%s::jsonb,1)
+            ON CONFLICT (singleton) DO UPDATE SET
+              payload=auto_parts_business_settings.payload || jsonb_build_object('phone',%s::text),
+              revision=auto_parts_business_settings.revision+1,updated_at=now()
+            WHERE auto_parts_business_settings.payload->>'phone' IS DISTINCT FROM %s""",
+            (json.dumps({**deepcopy(DEFAULTS),"phone":phone}), phone, phone))
+    return "applied"
+
+def verify_confirmed_phone():
+    """Read back central settings and the website's contact projection, no phone in logs."""
+    import os
+    from auto_parts_inquiries import phone_number
+    from auto_parts_website import _contacts, public_enabled
+    raw = os.getenv(CONTACT_IMPORT_KEY)
+    if not raw:
+        return False
+    expected = phone_number(raw)
+    current = read()
+    return current["phone"] == expected and _contacts(current)[0] == expected and not public_enabled(current)

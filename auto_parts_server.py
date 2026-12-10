@@ -667,6 +667,17 @@ if __name__=='__main__':
  from threading import Thread
  # Prepare durable core tables without deleting or replacing existing records.
  auto_parts_api.store.initialize()
+ # Apply only an explicitly configured, one-time private contact update.
+ from auto_parts_settings import import_confirmed_phone, verify_confirmed_phone
+ try:
+  contact_import=import_confirmed_phone()
+  if contact_import in ('applied','already_applied'):
+   logging.warning('AUTOVALTA confirmed contact persistence: %s (%s; private projection)',
+                   'PASS' if verify_confirmed_phone() else 'FAIL',contact_import)
+  elif contact_import!='not_configured':
+   logging.warning('AUTOVALTA confirmed contact import: %s',contact_import)
+ except Exception as exc:
+  logging.warning('AUTOVALTA confirmed contact import: FAIL (%s)',type(exc).__name__)
  apply_worker_results()
  server=ThreadingHTTPServer(('0.0.0.0',int(os.getenv('PORT','10000'))),Handler)
  Thread(target=run_private_search_worker,daemon=True).start()
