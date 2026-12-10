@@ -370,6 +370,15 @@ class EndToEnd(unittest.TestCase):
                 pending=get(listing_path,200,True)
                 self.assertTrue(any(j["platform"]=="facebook_marketplace" and j["action"]=="update" and j["price_cents"]==7500 and j["status"]=="blocked" for j in pending["jobs"]))
                 sold_car=post("/api/items/"+manual_key+"/sell",{"actual_price":75,"revision":updated_car["revision"]},200)[0]
+                summary_path="/api/items/"+manual_key+"/finance-summary"
+                get(summary_path,401)
+                result_summary=get(summary_path,200,True)
+                self.assertEqual(result_summary["purchase_cost_cents"],4250)
+                self.assertEqual(result_summary["additional_cost_cents"],0)
+                self.assertEqual(result_summary["actual_sale_cents"],7500)
+                self.assertEqual(result_summary["margin_cents"],3250)
+                self.assertEqual(result_summary["revision"],sold_car["revision"])
+                get("/api/items/"+str(uuid.uuid4())+"/finance-summary",404,True)
                 close["revision"]=sold_car["revision"]
                 get("/api/publication-closures",401)
                 closures=get("/api/publication-closures",200,True)["closures"]

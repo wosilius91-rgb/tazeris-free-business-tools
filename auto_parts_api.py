@@ -158,6 +158,12 @@ def handle(h):
                                     authorized=True,public=not is_admin)
                 if not item: reply(h,404,{"error":"Not found"})
                 else: h.send(200,item[1],item[0])
+            elif re.fullmatch(r"/api/items/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/finance-summary",path):
+                if not admin(h): reply(h,401,{"error":"Unauthorized"})
+                else:
+                    from auto_parts_finance import load_item_financial_summary
+                    result=load_item_financial_summary(path.split("/")[3])
+                    reply(h,200 if result is not None else 404,result if result is not None else {"error":"Not found"})
             elif path=="/api/publication-closures":
                 if not admin(h): reply(h,401,{"error":"Unauthorized"})
                 else:

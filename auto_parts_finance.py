@@ -186,6 +186,38 @@ def report(items,manual,period,now,activity="all"):
         missing_stock_cost_count=missing_stock,missing_sale_amount_count=missing_sale_amount,
         undated_sales_count=undated_sales,entries=selected)
 
+def item_financial_summary(item, manual, now):
+    """Private, dated facts for a single item; no estimate is treated as revenue."""
+    purchase = purchase_fact(item, now)
+    end = now.astimezone(LT).date().isoformat()
+    extra = sum(x["amount_cents"] for x in manual
+                if x.get("category") == "item_cost" and x.get("item_id") == item["id"]
+                and x["date"] <= end)
+    acquired = purchase[0] if purchase is not None else None
+    total = acquired + extra if acquired is not None else None
+    sold = sale_timestamp(item, now) if item.get("status") == "sold" else None
+    actual = item["actual_price_cents"] if sold is not None and sale_amount_known(item) else None
+    return dict(item_id=item["id"], status=item["status"], revision=item["revision"],
+                purchase_cost_cents=acquired, additional_cost_cents=extra,
+                total_cost_cents=total, actual_sale_cents=actual,
+                margin_cents=actual-total if actual is not None and total is not None else None)
+
+
+def load_item_financial_summary(key):
+    key = uuid(key)
+    with store.connection() as conn:
+        conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+        initialize(conn)
+        row = conn.execute("SELECT payload,revision FROM auto_parts_inventory WHERE id=%s", (key,)).fetchone()
+        if row is None:
+            return None
+        payload, revision = row
+        manual = [p for (p,) in conn.execute(
+            "SELECT payload FROM auto_parts_cashbook WHERE payload->>'item_id'=%s AND payload->>'category'='item_cost'",
+            (key,)).fetchall()]
+        return item_financial_summary(dict(payload,id=key,revision=revision),manual,datetime.now(timezone.utc))
+
+
 def load_report(period,activity):
     with store.connection() as conn:
         conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")

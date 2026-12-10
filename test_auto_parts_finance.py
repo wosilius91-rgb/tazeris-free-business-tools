@@ -1,7 +1,21 @@
 import unittest
 from datetime import datetime,timezone
-from auto_parts_finance import report
+from auto_parts_finance import report, item_financial_summary
 class FinanceTests(unittest.TestCase):
+    def test_car_summary_uses_only_actual_linked_facts(self):
+        now=datetime(2026,12,10,12,tzinfo=timezone.utc)
+        car=dict(id="a",revision=2,status="sold",purchase_cost_cents=40000,
+                 purchased_on="2026-12-01",actual_price_cents=65000,sold_at="2026-12-09T12:00:00Z",quick=900)
+        manual=[dict(category="item_cost",item_id="a",amount_cents=5000,date="2026-12-02"),
+                dict(category="item_cost",item_id="b",amount_cents=2000,date="2026-12-02"),
+                dict(category="item_cost",item_id="a",amount_cents=8000,date="2026-12-11")]
+        result=item_financial_summary(car,manual,now)
+        self.assertEqual((result["purchase_cost_cents"],result["additional_cost_cents"],result["total_cost_cents"],result["actual_sale_cents"],result["margin_cents"]),(40000,5000,45000,65000,20000))
+        self.assertIsNone(item_financial_summary(dict(car,status="available"),manual,now)["margin_cents"])
+        self.assertIsNone(item_financial_summary(dict(car,purchased_on=None),manual,now)["margin_cents"])
+        self.assertIsNone(item_financial_summary(dict(car,actual_price_cents=None),manual,now)["margin_cents"])
+        self.assertEqual(item_financial_summary(dict(car,actual_price_cents=0),manual,now)["margin_cents"],-45000)
+
     def test_cashflow_and_margin(self):
         now=datetime(2026,12,3,12,tzinfo=timezone.utc)
         items=[dict(id="a",name="A",kind="part",status="sold",purchase_cost_cents=4000,purchased_on="2026-10-01",actual_price_cents=7321,sold_at="2026-12-03T10:00:00+00:00"),
