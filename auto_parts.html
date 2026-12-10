@@ -66,7 +66,7 @@ button {background:#42a5f5;color:#071b2e} a{color:#8bcaff}
 <p class="panelNote">Įrašykite automobilio markę, modelį ir metus, pasirinkite nuotraukas ir spauskite „Registruoti automobilį“. Įveskite faktinę savikainą, būklę ir savo patvirtintas kainas. Automatinio atpažinimo nereikia.</p>
 <ol class="valuation-steps"><li>Įkelkite nuotrauką</li><li>Peržiūrėkite aprašymą ir kainas</li><li>Patvirtinkite į sandėlį</li></ol>
 <div id="recognitionBanner" class="valuation-notice" role="status"></div><button id="recognitionOpenSettings" type="button" class="secondary-button" hidden>Prijungti atpažinimą</button>
-<label for="sharedHint">Pavadinimas ar modelis, jei žinote (neprivaloma)</label><input id="sharedHint" maxlength="200" placeholder="Pvz., VW Golf 2004 1.9 TDI" aria-describedby="uploadActionNote"><label for="sharedAutoRecognize"><input id="sharedAutoRecognize" type="checkbox" checked style="width:auto;min-height:20px;margin-right:8px;vertical-align:middle">Pasirinkus nuotraukas iškart pradėti atpažinimą</label><p class="panelNote">Automatiškai pradedama tik prijungus atpažinimo paslaugą. Jei norite tik ieškoti pagal modelį ar OEM, nuimkite varnelę prieš pasirinkdami nuotraukas.</p>
+<label for="sharedHint">Pavadinimas ar modelis, jei žinote (neprivaloma)</label><input id="sharedHint" maxlength="200" placeholder="Pvz., VW Golf 2004 1.9 TDI" aria-describedby="uploadActionNote"><label for="sharedAutoRecognize"><input id="sharedAutoRecognize" type="checkbox" checked style="width:auto;min-height:20px;margin-right:8px;vertical-align:middle">Pasirinkus nuotraukas iškart pradėti atpažinimą</label><p class="panelNote">Prijungus atpažinimą, vertinimas pradedamas automatiškai. Kitu atveju išsaugomas privatus juodraštis arba ieškoma pagal jau įvestą modelį. Jei registruojate automobilį ar norite pasirinkti veiksmą patys, nuimkite varnelę prieš pasirinkdami nuotraukas.</p>
 <label for="sharedPhoto">Prekės nuotraukos (iki 6)</label><input id="sharedPhoto" type="file" multiple accept="image/jpeg,image/png,image/webp"><p class="panelNote">Pridėkite bendrą vaizdą ir aiškią modelio etiketę, jei ji yra. Venkite veidų, asmens dokumentų, kontaktų ir kitų privačių duomenų nuotraukose bei pavadinime.</p><div class="valuation-actions"><button id="sharedUploadCar" type="button">Registruoti automobilį</button><button id="sharedUpload" type="button">Atpažinti ir paruošti aprašymą</button><button id="sharedUploadSearch" class="secondary-button" type="button">Ieškoti kainų pagal pavadinimą</button></div><p id="uploadActionNote" class="panelNote">Atpažinimas ruošia aprašymą ir kainų pasiūlymą pagal rastus šaltinius. Paieška pagal pavadinimą arba OEM kodą pateikia skelbimus jūsų peržiūrai.</p>
 <div id="radarRegistrationNote" class="valuation-notice" hidden><span>Registracija susieta su radaro skelbimu. </span><button type="button" class="secondary-button" id="radarRegistrationCancel">Atsieti skelbimą</button></div><p id="sharedUploadStatus" class="valuation-notice" role="status"></p><img id="sharedPreview" alt="Įkelta prekės nuotrauka" hidden><div id="sharedExtraPreview"></div>
 <div id="sharedValuation" hidden><h3>Prekės juodraštis</h3><p id="sharedRecognitionNote" class="panelNote" role="status"></p>
@@ -437,6 +437,7 @@ function openDraft(job, hint='',keepLocalCosts=false){
     waitingPhotoDraft={id:job.id,g:searchGeneration,name:el('sharedName').value,description:el('sharedDescription').value};
   }
   if(!identity.name&&job.labels)renderLabelCodes(job.labels.codes||[],()=>admin&&submissionId===job.id,job.labels.state==='failed'?'Etiketė nenuskaityta.':'');
+  if(job.status==='needs_review'&&!job.recognition&&!job.search&&!job.draft&&!identity.name)el('sharedManualSearch').open=true;
   if(!['pending','running','ready'].includes(job.recognition?.state)&&job.search?.search_id&&job.search.name===el('sharedName').value.trim()){
     const search=job.search;
     const a={id:job.id,searchId:search.search_id,name:search.name,g:searchGeneration,session:sessionGeneration};
@@ -569,8 +570,9 @@ el('sharedPhoto').onchange=async()=>{
     if(el('sharedAutoRecognize').checked&&!radarRegistrationId){
       const model=el('sharedHint').value.trim();
       if(model.length>=3&&model.length<=200){void submitUpload('search');return;}
-      el('sharedUploadStatus').textContent='Automatinis atpažinimas neprijungtas arba nepavyko patikrinti prijungimo. Prijunkite Nustatymuose arba įrašykite modelį / OEM kodą ir spauskite „Ieškoti kainų pagal pavadinimą“.';
-      return;
+      // No configured provider: persist a private photo-only draft without
+      // enqueueing recognition or a reserve-worker export.
+      void submitUpload('private_photo');return;
     }
   }
   el('sharedUploadStatus').textContent=hasPhotos?'Pasirinktos nuotraukos. Automobiliui spauskite „Registruoti automobilį“.':'';
@@ -776,7 +778,7 @@ async function submitUpload(mode){
       el('sharedValuation').scrollIntoView({block:'start'});
       // A known model/OEM search is already saved server-side and will
       // complete even if the browser closes before receiving this response.
-      if(mode==='recognition'&&!hint&&!queued.identity&&scanFiles.length&&(queued.labels?.codes?.length||0)<12)void offerLabelCodes(scanFiles,uploadGeneration,requestId,queued.labels?.codes||[]);
+      if(['recognition','private_photo'].includes(mode)&&!hint&&!queued.identity&&scanFiles.length&&(queued.labels?.codes?.length||0)<12)void offerLabelCodes(scanFiles,uploadGeneration,requestId,queued.labels?.codes||[]);
     }else{
       setRadarRegistration(null);resetUpload();el('sharedPhoto').value='';el('sharedHint').value='';
       el('sharedUploadStatus').textContent='Nuotraukos išsaugotos. Peržiūrėkite juodraščio būseną.';
@@ -785,7 +787,7 @@ async function submitUpload(mode){
   }catch(e){if(current()){if(attempt.queued&&e.status===409)await recoverUploadAttempt(attempt);else el('sharedUploadStatus').textContent=e.message}}
   finally{finishUploadOperation(token)}
 }
-el('sharedUpload').onclick=()=>submitUpload('recognition');
+el('sharedUpload').onclick=()=>submitUpload(uploadAttempt?.mode==='private_photo'?'private_photo':'recognition');
 el('sharedUploadSearch').onclick=()=>submitUpload('search');
 el('sharedUploadCar').onclick=()=>submitUpload('manual_car');
 el('sharedName').oninput=()=>{

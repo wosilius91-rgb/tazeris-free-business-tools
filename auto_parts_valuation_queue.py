@@ -396,12 +396,15 @@ def enqueue_details(key, photos, hint="", *, mode=None, radar_id=None):
     they cannot silently restart or reinterpret an existing draft.
     """
     key=request_id(key)
-    if mode not in (None,"recognition","search","manual_car"):
+    if mode not in (None,"recognition","search","manual_car","private_photo"):
         raise ValueError("Invalid upload mode")
     if not isinstance(hint,str) or len(hint.strip())>200:
         raise ValueError("Invalid name")
     hint=hint.strip()
     manual_car=mode=="manual_car"
+    # Explicit private capture without consent to contact a vision/search provider.
+    private_photo=mode=="private_photo"
+    private_note="Nuotraukos išsaugotos privačiai be automatinio atpažinimo. Įrašykite tikslų modelį arba OEM kodą." if private_photo else None
     manual=mode=="search" or (mode is None and bool(hint))
     if (manual or manual_car) and len(hint)<3:
         raise ValueError("Manual search requires at least three name or model characters")
@@ -421,7 +424,7 @@ def enqueue_details(key, photos, hint="", *, mode=None, radar_id=None):
                     queued_at=datetime.now(timezone.utc).timestamp())
     query="""SELECT photos,CASE WHEN rejected_at IS NOT NULL THEN 'rejected'
         WHEN status='needs_review' AND draft_payload IS NOT NULL THEN 'ready'
-        ELSE status END,identity_payload,search_payload - 'token',label_payload,draft_payload,edit_revision,recognition_payload - 'token' - 'prior_draft',upload_intent
+        ELSE status END,identity_payload,search_payload - 'token',label_payload,draft_payload,edit_revision,recognition_payload - 'token' - 'prior_draft',upload_intent,note
         FROM auto_parts_valuation_queue WHERE id=%s"""
     def response(row):
         if row[0]!=photos: raise store.InventoryConflict("Different photos for same request")
@@ -432,6 +435,7 @@ def enqueue_details(key, photos, hint="", *, mode=None, radar_id=None):
             result["mode"]=intent["mode"]
             if intent.get("radar_id"): result["radar_id"]=intent["radar_id"]
         if row[1] not in ("completed","rejected"):
+            if private_photo and row[9]: result["note"]=row[9]
             if row[7] is not None: result["recognition"]=row[7]
             if row[2] is not None: result["identity"]=row[2]
             if row[3] is not None: result["search"]=row[3]
@@ -479,16 +483,16 @@ def enqueue_details(key, photos, hint="", *, mode=None, radar_id=None):
                 raise ValueError("Radaro skelbimas nebegalioja. Atnaujinkite radarą.")
         store.lock_image_references(conn, photos)
         conn.execute("""INSERT INTO auto_parts_valuation_queue
-            (id,photos,previews,status,identity_payload,search_payload,label_payload,recognition_payload,upload_intent)
-            VALUES (%s,%s::jsonb,%s::jsonb,%s,%s::jsonb,%s::jsonb,%s::jsonb,%s::jsonb,%s::jsonb)
+            (id,photos,previews,status,identity_payload,search_payload,label_payload,recognition_payload,upload_intent,note)
+            VALUES (%s,%s::jsonb,%s::jsonb,%s,%s::jsonb,%s::jsonb,%s::jsonb,%s::jsonb,%s::jsonb,%s)
             ON CONFLICT(id) DO NOTHING""",
             (key,json.dumps(photos),json.dumps(previews),
-             "needs_review" if manual or manual_car else "pending",
+             "needs_review" if manual or manual_car or private_photo else "pending",
              json.dumps(identity,ensure_ascii=False) if identity else None,
              json.dumps(search,ensure_ascii=False) if search else None,
              json.dumps(labels,ensure_ascii=False) if labels is not None else None,
-             json.dumps(new_recognition(hint)) if not (manual or manual_car) else None,
-             json.dumps(intent,ensure_ascii=False) if intent is not None else None))
+             json.dumps(new_recognition(hint)) if not (manual or manual_car or private_photo) else None,
+             json.dumps(intent,ensure_ascii=False) if intent is not None else None,private_note))
         return response(conn.execute(query,(key,)).fetchone())
 
 def enqueue(key, photos):
