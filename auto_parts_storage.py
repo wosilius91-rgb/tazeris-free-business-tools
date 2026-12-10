@@ -111,11 +111,11 @@ def approve_valuation(key, data):
     """Approve an editable draft explicitly; never rely on provider approval flags."""
     import auto_parts_valuation_queue as queue
     from auto_parts_domain import owner_prices
-    from auto_parts_finance import cost_fields, cost_audit
+    from auto_parts_finance import cost_fields, cost_audit, normalize as normalize_expense, initialize as initialize_finance
     from datetime import datetime, timezone
     key=queue.request_id(key)
     required={"review_id","edit_revision","name","description","market","quick"}
-    optional={"kind","purchase_cost","purchased_on"}
+    optional={"kind","purchase_cost","purchased_on","initial_expense"}
     if not isinstance(data,dict) or not required.issubset(data) or set(data)-required-optional:
         raise ValueError("Invalid approval fields")
     review_id=queue.request_id(data["review_id"])
@@ -127,7 +127,15 @@ def approve_valuation(key, data):
     market,quick=owner_prices(data["market"],data["quick"])
     fields=dict(name=name.strip(),description=description.strip(),market=market/100,quick=quick/100)
     fields.update(cost_fields(data))
-    fingerprint=hashlib.sha256(json.dumps(dict(fields,review_id=review_id,edit_revision=revision),
+    expense=None
+    if "initial_expense" in data:
+        raw=data["initial_expense"]
+        if not isinstance(raw,dict) or set(raw)!={"amount","date","note"}:
+            raise ValueError("Netinkami papildomų išlaidų duomenys.")
+        expense=normalize_expense(dict(raw,category="item_cost",activity="cars" if fields["kind"]=="car" else "parts",item_id=key))
+    fingerprint_fields=dict(fields,review_id=review_id,edit_revision=revision)
+    if expense is not None: fingerprint_fields["initial_expense"]=expense
+    fingerprint=hashlib.sha256(json.dumps(fingerprint_fields,
         ensure_ascii=False,sort_keys=True,separators=(",",":")).encode()).hexdigest()
     with connection() as conn:
         queue.initialize(conn)
@@ -178,6 +186,12 @@ def approve_valuation(key, data):
             conn.execute("UPDATE auto_parts_radar_config SET feed_revision=feed_revision+1 WHERE id=1")
         conn.execute("INSERT INTO auto_parts_inventory (id,payload) VALUES (%s,%s::jsonb)",(key,json.dumps(payload,ensure_ascii=False)))
         if "purchase_cost_cents" in payload: cost_audit(conn,key,1,payload)
+        if expense is not None:
+            initialize_finance(conn)
+            expense_id=str(uuid.uuid4())
+            encoded=json.dumps(expense,ensure_ascii=False)
+            conn.execute("INSERT INTO auto_parts_cashbook(id,payload) VALUES (%s,%s::jsonb)",(expense_id,encoded))
+            conn.execute("INSERT INTO auto_parts_cashbook_audit(entry_id,revision,payload) VALUES (%s,1,%s::jsonb)",(expense_id,encoded))
         import auto_parts_publication as publication
         for platform in publication.PLATFORMS:
             publication.record_blocked(conn,key,platform,"publish",quick)

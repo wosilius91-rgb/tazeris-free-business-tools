@@ -75,7 +75,7 @@ button {background:#42a5f5;color:#071b2e} a{color:#8bcaff}
 <div class="valuation-prices"><div><label for="sharedMarket">Rinkos kaina (€)</label><input id="sharedMarket" inputmode="decimal" placeholder="Dar nenustatyta"></div><div><label for="sharedQuick">Greito pardavimo kaina (€)</label><input id="sharedQuick" inputmode="decimal" placeholder="Dar nenustatyta"></div></div><p class="panelNote">Automobiliui abi kainas patvirtinkite patys pagal realius pasiūlymus. Dalių vertinime greito pardavimo kainos pasiūlymas gali būti 20 % mažesnis už rinkos kainą.</p><div id="sharedSources"></div>
 <div class="valuation-actions"><button id="sharedDraftSave" class="secondary-button" type="button">Išsaugoti juodraštį</button><button id="sharedRecognize" class="secondary-button" type="button">Pakartoti atpažinimą</button></div>
 <details id="sharedManualSearch"><summary>Papildomai patikrinti kainas ar modelio kodą</summary><button id="sharedFind" class="secondary-button" type="button">Ieškoti papildomų kainų</button><div id="sharedLabelCodes" role="status"></div><div id="sharedEvidence" aria-live="polite"></div></details>
-<div id="sharedApprovalFields"><label for="sharedKind">Prekės kategorija</label><select id="sharedKind"><option value="part">Detalė / kita prekė</option><option value="car">Automobilis</option></select><label for="sharedPurchaseCost">Faktinė įsigijimo suma (€), jei žinoma</label><input id="sharedPurchaseCost" inputmode="decimal" placeholder="Neįvesta – savikaina nežinoma"><label for="sharedPurchasedOn">Įsigijimo data (jei įvesta suma)</label><input id="sharedPurchasedOn" type="date"></div>
+<div id="sharedApprovalFields"><label for="sharedKind">Prekės kategorija</label><select id="sharedKind"><option value="part">Detalė / kita prekė</option><option value="car">Automobilis</option></select><label for="sharedPurchaseCost">Faktinė įsigijimo suma (€), jei žinoma</label><input id="sharedPurchaseCost" inputmode="decimal" placeholder="Neįvesta – savikaina nežinoma"><label for="sharedPurchasedOn">Įsigijimo data (jei įvesta suma)</label><input id="sharedPurchasedOn" type="date"><label for="sharedInitialExpense">Papildomos faktinės išlaidos (€), neprivaloma</label><input id="sharedInitialExpense" inputmode="decimal" placeholder="Pvz., 50,00"><label for="sharedInitialExpenseDate">Išlaidų data</label><input id="sharedInitialExpenseDate" type="date"><label for="sharedInitialExpenseNote">Išlaidų pastaba</label><input id="sharedInitialExpenseNote" maxlength="500" placeholder="Pvz., remontas arba parvežimas"><small>Ši suma įrašoma į finansus tik patvirtinus „Į sandėlį“. Išsaugant vien juodraštį, šiuos tris laukus reikės įvesti iš naujo jį atvėrus. Neskaičiuokite tos pačios sumos du kartus.</small></div>
 <div id="sharedConflict" class="valuation-notice" role="status" hidden></div><p id="sharedApprovalNote" role="status">Į sandėlį bus įrašyta tik patvirtinus šį juodraštį.</p><button id="sharedCommit" disabled>Patvirtinti ir įrašyti į sandėlį</button></div>
 <details id="requestHistory" open><summary style="font-size:19px;margin-top:24px">Išsaugoti vertinimai</summary><button id="sharedRequestsRefresh" class="secondary-button" type="button">Atnaujinti būsenas</button><div id="sharedRequests" role="status"></div></details></div><div id="sharedStock" data-admin-panel="stock" hidden><h3 class="panelTitle">Sandėlis</h3><button type="button" id="stockRefresh" class="secondary-button">Atnaujinti sandėlį</button><details id="stockClosures"><summary>Neuždarytų skelbimų kontrolė</summary><button type="button" id="stockClosuresRefresh" class="secondary-button">Atnaujinti uždarymo būsenas</button><div id="stockClosureList" role="status"></div></details><label for="stockKind">Kategorija</label><select id="stockKind"><option value="all">Visos prekės</option><option value="car">Automobiliai</option><option value="part">Detalės</option></select><label for="stockStatus">Būsena</label><select id="stockStatus"><option value="available">Parduodama</option><option value="sold">Parduota (visa istorija)</option><option value="all">Visos</option></select><div id="sharedList"></div></div>
 <div data-admin-panel="buy" hidden><h3 class="panelTitle">Supirkimas</h3><p id="buyBudget">Vidinis supirkimo biudžetas: 1 000 €.</p><p class="panelNote">Registruokite siūlomus automobilius, klientų kontaktus ir pageidaujamas kainas. Užklausos saugomos skiltyje „Klientai“.</p><p><a class="workspace-link" href="/svetaine/kontaktai?paslauga=buy">Įrašyti automobilio užklausą ↗</a></p><button type="button" data-customer-service="buy">Supirkimo užklausos</button> <button type="button" data-admin-go="settings">Keisti biudžetą</button></div>
@@ -533,6 +533,7 @@ function resetUpload(){
   el('sharedKind').value='part';
   el('sharedPurchaseCost').value='';
   el('sharedPurchasedOn').value=financeToday();
+  el('sharedInitialExpense').value='';el('sharedInitialExpenseDate').value=financeToday();el('sharedInitialExpenseNote').value='';
   sharedPhotos=[];
   submissionId=null;
   activeRadarDraft=false;
@@ -782,7 +783,7 @@ el('sharedName').oninput=()=>{
 el('sharedDescription').oninput=editProposal;
 el('sharedMarket').oninput=()=>{if(quickAuto&&el('sharedKind').value!=='car'){const value=priceInput(el('sharedMarket').value);el('sharedQuick').value=Number.isFinite(value)?(Math.round(value*100*.8)/100).toFixed(2):''}editProposal()};
 el('sharedQuick').oninput=()=>{quickAuto=false;editProposal()};
-for(const id of ['sharedKind','sharedPurchaseCost','sharedPurchasedOn']){el(id).addEventListener('input',()=>localCostEdits.add(id));el(id).addEventListener('change',()=>localCostEdits.add(id))}
+for(const id of ['sharedKind','sharedPurchaseCost','sharedPurchasedOn','sharedInitialExpense','sharedInitialExpenseDate','sharedInitialExpenseNote']){el(id).addEventListener('input',()=>localCostEdits.add(id));el(id).addEventListener('change',()=>localCostEdits.add(id))}
 function dispersedComparables(sources){
   if(sources.length<2)return false;
   const cents=sources.map(x=>Math.round(x.price*100));
@@ -906,7 +907,7 @@ function showComparableEvidence(name,initial,current,note='',restoreConfirmed=fa
   manual.append(heading,url,price,add,error);evidence.append(manual);
   refreshQuote();
 }
-const proposalControlIds=['sharedPhoto','sharedHint','sharedAutoRecognize','sharedName','sharedDescription','sharedMarket','sharedQuick','sharedKind','sharedPurchaseCost','sharedPurchasedOn','sharedUpload','sharedUploadSearch','sharedUploadCar','sharedFind','sharedDraftSave','sharedRecognize','sharedLogout'];
+const proposalControlIds=['sharedPhoto','sharedHint','sharedAutoRecognize','sharedName','sharedDescription','sharedMarket','sharedQuick','sharedKind','sharedPurchaseCost','sharedPurchasedOn','sharedInitialExpense','sharedInitialExpenseDate','sharedInitialExpenseNote','sharedUpload','sharedUploadSearch','sharedUploadCar','sharedFind','sharedDraftSave','sharedRecognize','sharedLogout'];
 function lockProposal(value){for(const id of proposalControlIds)el(id).disabled=value;if(uploadOperation)setUploadBusy(true);updateApprovalState()}
 async function saveProposal(){
   const values=readProposal(),id=submissionId,session=sessionGeneration;
@@ -1006,12 +1007,12 @@ function approvalCostFields(kind,value,date){
 }
 el('sharedCommit').onclick=async()=>{
   if(!admin||!submissionId||commitBusy||el('sharedDraftSave').disabled||el('sharedCommit').disabled)return;
-  const id=submissionId,generation=sessionGeneration;let values,cost;
-  try{values=readProposal(true);cost=approvalCostFields(el('sharedKind').value,el('sharedPurchaseCost').value,el('sharedPurchasedOn').value);if(activeRadarDraft&&cost.kind!=='car')throw Error('Radaro registracija skirta automobiliui.');if(activeRadarDraft&&cost.purchase_cost===undefined)throw Error('Įveskite faktinę įsigijimo sumą ir datą. Jei automobilį gavote nemokamai, įrašykite 0.')}catch(e){el('sharedUploadStatus').textContent=e.message;return}
+  const id=submissionId,generation=sessionGeneration;let values,cost,expense;
+  try{values=readProposal(true);cost=approvalCostFields(el('sharedKind').value,el('sharedPurchaseCost').value,el('sharedPurchasedOn').value);if(activeRadarDraft&&cost.kind!=='car')throw Error('Radaro registracija skirta automobiliui.');if(activeRadarDraft&&cost.purchase_cost===undefined)throw Error('Įveskite faktinę įsigijimo sumą ir datą. Jei automobilį gavote nemokamai, įrašykite 0.');const raw=el('sharedInitialExpense').value.trim();if(raw){const date=el('sharedInitialExpenseDate').value;const amount=approvalCostFields(cost.kind,raw,date).purchase_cost;if(Number(amount)<=0)throw Error('Papildomų išlaidų suma turi būti teigiama.');expense={amount,date,note:el('sharedInitialExpenseNote').value}}}catch(e){el('sharedUploadStatus').textContent=e.message;return}
   commitBusy=true;lockProposal(true);el('sharedUploadStatus').textContent='Prekė įrašoma į sandėlį…';
   try{
     if(proposalDirty||!proposalReviewId)await saveProposal();
-    await api('valuation-requests/'+id+'/approve',{...values,...cost,review_id:proposalReviewId,edit_revision:draftRevision});
+    await api('valuation-requests/'+id+'/approve',{...values,...cost,...(expense?{initial_expense:expense}:{}),review_id:proposalReviewId,edit_revision:draftRevision});
     if(!admin||generation!==sessionGeneration||id!==submissionId)return;
     resetUpload();el('sharedPhoto').value='';
     await refresh();showAdminPage('stock');msg('Prekė patvirtinta ir įrašyta į sandėlį.');

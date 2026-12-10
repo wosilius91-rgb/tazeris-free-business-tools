@@ -724,8 +724,21 @@ class RadarPostgresTests(unittest.TestCase):
             store.insert_item(legacy,key,reviewed['review_id'],reviewed['edit_revision'])
         with store.connection() as conn:
             self.assertEqual(conn.execute('SELECT count(*) FROM auto_parts_inventory').fetchone()[0],0)
+        expense={'amount':'50.00','date':draft['purchased_on'],'note':'Sintetinės parvežimo išlaidos'}
+        with self.assertRaises(ValueError):
+            store.approve_valuation(key,{**approval,'initial_expense':{**expense,'amount':'-50.00'}})
+        approval['initial_expense']=expense
         self.assertFalse(store.approve_valuation(key,approval)['duplicate'])
         self.assertTrue(store.approve_valuation(key,approval)['duplicate'])
+        with self.assertRaises(store.InventoryConflict):
+            store.approve_valuation(key,{**approval,'initial_expense':{**expense,'amount':'60.00'}})
+        from auto_parts_finance import load_item_financial_summary
+        summary=load_item_financial_summary(key)
+        self.assertEqual(summary['additional_cost_cents'],5000)
+        self.assertEqual(summary['total_cost_cents'],55000)
+        with store.connection() as conn:
+            self.assertEqual(conn.execute('SELECT count(*) FROM auto_parts_cashbook').fetchone()[0],1)
+            self.assertEqual(conn.execute('SELECT count(*) FROM auto_parts_cashbook_audit').fetchone()[0],1)
         self.assertEqual(radar.items('status=opportunities')['total'],0)
         self.assertEqual(radar.state()['counts']['opportunities'],0)
         self.assertEqual(radar.items()['items'][0]['status'],item['status'])
