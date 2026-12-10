@@ -62,10 +62,13 @@ def preview(data):
         image.info.clear()
         for size in (768,600,480,360):
             image.thumbnail((size,size))
-            out=BytesIO()
-            image.save(out,"JPEG",quality=50,optimize=True)
-            if out.tell()<=45000:
-                return base64.b64encode(out.getvalue()).decode("ascii")
+            # Preserve the small model/OEM markings whenever the fixed byte
+            # budget allows. Prefer spatial detail before shrinking the copy.
+            for quality in (90,80,70,60,50):
+                out=BytesIO()
+                image.save(out,"JPEG",quality=quality,optimize=True)
+                if out.tell()<=45000:
+                    return base64.b64encode(out.getvalue()).decode("ascii")
     raise ValueError("Preview too large")
 
 def new_recognition(hint=""):

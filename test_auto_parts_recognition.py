@@ -67,6 +67,46 @@ def provider(value=None, *, error=None, raw=None):
         yield calls
 
 
+class RecognitionPreviewQualityTests(unittest.TestCase):
+    def test_preview_keeps_high_quality_when_byte_budget_allows(self):
+        # Synthetic small-print fixture; no owner's photos or metadata in Git.
+        from PIL import ImageDraw
+        source = Image.new("RGB", (1536, 710), (38, 38, 38))
+        draw = ImageDraw.Draw(source)
+        for y in range(40, 670, 45):
+            draw.text((120, y), "MODEL TEST 1234567890", fill=(240, 240, 240))
+        raw = BytesIO()
+        source.save(raw, "PNG")
+        encoded = base64.b64decode(queue.preview(raw.getvalue()))
+        self.assertLessEqual(len(encoded), 45000)
+        with Image.open(BytesIO(encoded)) as actual:
+            self.assertEqual(actual.size, (768, 355))
+            reference = BytesIO()
+            Image.new("RGB", (16, 16)).save(reference, "JPEG", quality=90)
+            with Image.open(reference) as expected:
+                self.assertEqual(actual.quantization, expected.quantization)
+            self.assertFalse(actual.getexif())
+        # Provider sanitization applies the same bounded encoder a second time.
+        sanitized = base64.b64decode(queue.preview(encoded))
+        self.assertLessEqual(len(sanitized), 45000)
+        with Image.open(BytesIO(sanitized)) as actual:
+            self.assertEqual(actual.size, (768, 355))
+            self.assertFalse(actual.getexif())
+
+    def test_complex_preview_remains_bounded(self):
+        import random
+        rng = random.Random(20261210)
+        source = Image.frombytes("RGB", (768, 768), rng.randbytes(768 * 768 * 3))
+        raw = BytesIO()
+        source.save(raw, "PNG")
+        encoded = base64.b64decode(queue.preview(raw.getvalue()))
+        self.assertLessEqual(len(encoded), 45000)
+        with Image.open(BytesIO(encoded)) as actual:
+            self.assertEqual(actual.format, "JPEG")
+            self.assertLessEqual(max(actual.size), 768)
+            self.assertFalse(actual.getexif())
+
+
 class RecognitionDraftEvidenceTests(unittest.TestCase):
     @staticmethod
     def offer(url, price=100, condition="used"):
