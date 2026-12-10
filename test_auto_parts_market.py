@@ -424,6 +424,25 @@ class OriginalOfferTests(unittest.TestCase):
         self.assertIsNone(market.parse_product_page(URL1, meta + '<meta property="og:description" content="Broken housing">', IDENTITY, now=NOW))
         self.assertIsNotNone(self.parse(extra='<meta name="description" content="Veikimas nepatikrintas">'))
 
+    def test_explicit_no_defects_is_not_damage_but_real_defects_still_veto(self):
+        # A Lithuanian RCD 310 seller used this affirmative clause. Fixture
+        # only: active status and price still require the original offer.
+        identity = dict(name="VW RCD 310 magnetola", visible_codes=["RCD 310"],
+                        kind="part", confidence="high", condition="used")
+        note = "Puikiai veikia, puikios būklės, be defektų, skaito MP3."
+        data = product("50", title="VW radija RCD - 310")
+        data["description"] = note
+        self.assertEqual(self.parse(data, identity=identity)["price"], 50)
+        self.assertEqual(self.parse(product("50", title="VW radija RCD - 310"),
+                         identity=identity, extra='<meta name="description" content="' +
+                         html.escape(note, quote=True) + '">')["price"], 50)
+        for note in ("Be defektų, bet neveikia", "Be matomų defektų, pažeistas korpusas",
+                     "Ne be defektų", "Nežinau ar be defektų", "Be defektų?",
+                     "Be defektų, prekė jau parduota", "Su defektu"):
+            with self.subTest(note=note):
+                data["description"] = note
+                self.assertIsNone(self.parse(data, identity=identity))
+
     def test_ended_seller_notes_veto_stale_in_stock_metadata(self):
         for note in ("Prekė jau parduota. Dėkojame.", "Skelbimas nebegalioja.", "Item has been sold.", "Parduota"):
             with self.subTest(note=note):
@@ -687,6 +706,19 @@ class EstimateTests(unittest.TestCase):
                 self.assertEqual(result["sources"], [])
                 self.assertEqual(result["pricing_state"], "needs_price")
                 self.assertIn("galima žala", result["notice"])
+
+    def test_recognition_without_visible_defects_can_find_verified_offers(self):
+        identity = dict(IDENTITY, description="Naudota stotelė, be matomų defektų.")
+        result = self.estimate_pages({URL1: page(product("80")), URL2: page(product("100"))},
+                                     identity=identity)
+        self.assertEqual((result["market"], result["quick"]), (90, 72))
+        for description in ("Be matomų defektų, bet neveikia", "Nežinau ar be defektų",
+                            "Be defektų?"):
+            with self.subTest(description=description), patch.object(market, "_run") as run:
+                result = market.estimate(dict(identity, description=description))
+                run.assert_not_called()
+                self.assertIsNone(result["market"])
+                self.assertIsNone(result["quick"])
 
     def test_search_prices_alone_never_count_and_failed_pages_preserve_missing_state(self):
         hits = [{"href": URL1, "title": IDENTITY["name"] + " 20 €", "price": 20},
