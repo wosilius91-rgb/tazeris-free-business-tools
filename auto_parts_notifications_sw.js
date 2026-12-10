@@ -24,10 +24,9 @@ self.addEventListener('notificationclick', event => {
     for (const window of windows) {
       try {
         const current = new URL(window.url);
-        if (current.origin === self.location.origin && ['/valdymas','/valdymas/'].includes(current.pathname)) {
-          const moved = await window.navigate(target);
-          if (moved) return await moved.focus();
-        }
+        // Do not navigate an existing registration tab: the owner may be
+        // entering a purchase or selecting photos that are not yet saved.
+        if (current.href === target) return await window.focus();
       } catch (_) { /* A closed owner tab must not discard the click. */ }
     }
     return self.clients.openWindow(target);
