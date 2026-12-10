@@ -551,7 +551,7 @@ def recognise(claim):
                 if not isinstance(entry, str) or len(entry) > 65_000:
                     raise ValueError("Invalid preview")
                 raw = base64.b64decode(entry, validate=True)
-                if len(raw) > 45_000 or not raw.startswith(b"\\xff\\xd8"):
+                if len(raw) > 45_000 or not raw.startswith(b"\xff\xd8"):
                     raise ValueError("Not JPEG")
                 with store._IMAGE_DECODER, Image.open(BytesIO(raw)) as photo:
                     if photo.format != "JPEG" or not 0 < photo.width <= 768 or not 0 < photo.height <= 768:
