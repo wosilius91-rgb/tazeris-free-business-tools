@@ -250,10 +250,12 @@ frame.addEventListener('load',async()=>{
   await until(()=>$('sharedHint').value==='Testinis automobilis','radar registration lookup');
   check(!$('radarRegistrationNote').hidden,'Source registration is explicitly linked before upload');
   check(d.querySelector('[data-admin-page="valuation"]').getAttribute('aria-current')==='page'&&$('sharedHint').value==='Testinis automobilis','Radar opens manual car registration with source title');
+  check(w.location.pathname==='/valdymas'&&new URL(w.location.href).searchParams.get('skiltis')==='vertinimas','Active registration route cannot masquerade as an open radar notification target');
   check(!$('sharedAutoRecognize').checked&&$('sharedPurchaseCost').value===''&&$('sharedQuick').value===''&&$('sharedValuation').hidden,'Source prices are not actual costs or approved prices; no draft automatically created');
   check(w.__radarWrites.length===beforeRegister,'Registration shortcut does not change radar, inventory or publication');
   for(const size of [320,390]){frame.style.width=size+'px';await wait(30);check(d.documentElement.scrollWidth<=d.documentElement.clientWidth+2,'Registration fits '+size)}
   field('sharedHint','Kitas nebaigtas automobilis');d.querySelector('[data-admin-page="radar"]').click();await until(()=>ready()&&cards().length===1,'radar return');
+  check(new URL(w.location.href).searchParams.get('skiltis')==='radaras','Returning to radar updates notification focus target without reload');
   register();check(!$('radarPanel').hidden&&$('sharedHint').value==='Kitas nebaigtas automobilis'&&$('radarFeedStatus').textContent.includes('jau yra duomenų'),'Registration preserves unsaved input');
   field('sharedHint','');
   d.querySelector('[data-admin-page="valuation"]').click();$('radarRegistrationCancel').click();
@@ -270,6 +272,13 @@ frame.addEventListener('load',async()=>{
   check(w.__errors.length===0&&w.__unexpected.length===0,'No unexpected browser or API errors: '+w.__errors.join(';')+' '+w.__unexpected.join(';'));
   frame.src='/valdymas?skiltis=radaras';await new Promise(resolve=>frame.addEventListener('load',resolve,{once:true}));w=frame.contentWindow;d=w.document;$=id=>d.getElementById(id);
   await until(()=>$('radarPanel')&&!$('radarPanel').hidden&&!$('radarSettingsFields').disabled,'direct radar entry');check(d.querySelector('[data-admin-page="radar"]').getAttribute('aria-current')==='page','Direct /valdymas?skiltis=radaras selects private radar');
+  const originalDocument=d;
+  field('sharedHint','Neišsaugotas automobilis');
+  for(const [page,section] of Object.entries({valuation:'vertinimas',stock:'sandelis',buy:'supirkimas',transport:'transportavimas',ads:'reklama',radar:'radaras',clients:'klientai',finance:'finansai',settings:'nustatymai'})){
+   d.querySelector('[data-admin-page="'+page+'"]').click();
+   check(new URL(w.location.href).searchParams.get('skiltis')===section&&w.document===originalDocument,'Private panel route is accurate without reload: '+page);
+  }
+  check($('sharedHint').value==='Neišsaugotas automobilis','Route changes preserve unsaved registration');
   result.textContent='PASS '+checks+' radar browser assertions';
  }catch(error){result.textContent='FAIL '+checks+' '+error.message;console.error(error)}
  finally{await fetch('/test-result',{method:'POST',body:result.textContent})}
