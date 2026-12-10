@@ -1020,6 +1020,38 @@ class ProviderPostgresTests(unittest.TestCase):
                 self.assertNotIn("search", queued)
         self.assertEqual(store.list_items(), [])
 
+    def test_unconfigured_photo_only_capture_is_private_and_never_queued_for_provider(self):
+        key = str(uuid.uuid4())
+        data = {"request_id": key, "photo": self.photo, "photos": [self.photo],
+                "hint": "", "mode": "private_photo"}
+        with self.http() as call, provider(IDENTITY) as calls:
+            self.assertEqual(call(data, path="/api/valuation-requests", authorized=False)[0], 401)
+            self.assertEqual(call(data, path="/api/valuation-requests", origin="https://foreign.invalid")[0], 403)
+            status, queued = call(data, path="/api/valuation-requests")
+            self.assertEqual(status, 202)
+            self.assertEqual((queued["mode"], queued["status"]), ("private_photo", "needs_review"))
+            self.assertIn("OEM", queued["note"])
+            self.assertNotIn("recognition", queued)
+            self.assertNotIn("search", queued)
+            self.assertNotIn("draft", queued)
+            self.assertEqual(call(data, path="/api/valuation-requests")[1], queued)
+            self.assertEqual(call(dict(data, mode="recognition"), path="/api/valuation-requests")[0], 409)
+            self.assertEqual(call(path="/api/valuation-requests", authorized=False)[0], 401)
+            job = self.job(key)
+            self.assertEqual(job["photo"], self.photo)
+            self.assertIsNone(job["identity"])
+            self.assertIsNone(job["draft"])
+            self.assertIsNone(job["recognition"])
+            self.assertIsNone(job["search"])
+            self.assertIn("OEM", job["note"])
+            self.assertFalse(queue.process_recognition(recognition.recognise))
+            self.assertFalse(queue.process_async_search(lambda _: self.fail("Private photo started lookup")))
+            with store.connection() as conn:
+                self.assertIsNone(queue.reserve_export_candidate(conn))
+            self.assertEqual(calls, [])
+            self.assertEqual(len(queue.list_requests()), 1)
+            self.assertEqual(store.list_items(), [])
+
     def test_explicit_upload_retry_binds_mode_hint_and_survives_later_owner_edits(self):
         data = {"request_id": str(uuid.uuid4()), "photo": self.photo, "photos": [self.photo],
                 "hint": "CB", "mode": "recognition"}
