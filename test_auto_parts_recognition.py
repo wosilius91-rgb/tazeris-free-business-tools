@@ -700,6 +700,28 @@ class ProviderPostgresTests(unittest.TestCase):
             with self.assertRaises(recognition.RecognitionUnavailable):
                 recognition.credentials()
 
+    def test_owner_can_recheck_existing_connection_without_reentering_credentials(self):
+        action = {"action": "test"}
+        with self.http() as call, patch.object(recognition.secrets, "choice", return_value="blue"), provider({"color": "blue"}) as calls:
+            self.assertEqual(call(action, authorized=False)[0], 401)
+            self.assertEqual(call(action, origin="https://foreign.invalid")[0], 403)
+            self.assertEqual(call(action)[0], 422)
+            self.assertEqual(calls, [])
+            self.assertEqual(call(CONNECT)[0], 200)
+            status, result = call(action)
+            self.assertEqual(status, 200)
+            self.assertIs(result["probe_passed"], True)
+            self.assertEqual(result["attempts_today"], 2)
+            self.assertNotIn(TOKEN, json.dumps(result))
+            self.assertNotIn(ACCOUNT, json.dumps(result))
+            self.assertEqual(len(calls), 2)
+            self.assertEqual(recognition.credentials(), CONFIG)
+        with patch.object(recognition, "_vision_probe", return_value=False):
+            with self.http() as call:
+                self.assertEqual(call(action)[0], 400)
+                self.assertTrue(call()[1]["configured"])
+        self.assertEqual(recognition.credentials(), CONFIG)
+
     def test_failed_probe_preserves_key_and_cipher_tampering_fails_closed(self):
         self.connect()
         with provider(error=urllib.error.HTTPError("https://example.invalid", 401, TOKEN, {}, None)):

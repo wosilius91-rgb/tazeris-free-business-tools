@@ -381,6 +381,19 @@ def _vision_probe(config):
 def save_configuration(data):
     if not isinstance(data, dict):
         raise ValueError("Netinkami nustatymai.")
+    if data == {"action": "test"}:
+        # Owner-initiated live check of the already authorized account. No
+        # product photo, listing, or new credentials leave the application.
+        config = credentials()
+        _reserve_attempt()
+        if credentials() != config:
+            raise ValueError("Atpažinimo prijungimas pakeistas bandymo metu.")
+        if not _vision_probe(config):
+            raise ValueError("Nepavyko patvirtinti vaizdų atpažinimo. Išsaugotas prijungimas nepakeistas.")
+        result = configuration()
+        if credentials() != config:
+            raise ValueError("Atpažinimo prijungimas pakeistas bandymo metu.")
+        return dict(result, probe_passed=True)
     if _host_managed():
         raise ValueError("Šis prijungimas valdomas hostingo nustatymuose.")
     if data.get("action") == "disconnect" and set(data) == {"action"}:
@@ -437,7 +450,7 @@ def handle(h):
         try:
             result = save_configuration(data)
             reply(h, 200, result)
-            if hasattr(h, "wake_search_worker"):
+            if data.get("action") != "test" and hasattr(h, "wake_search_worker"):
                 h.wake_search_worker()
         except RecognitionUnavailable as error:
             reply(h, 422, {"error": error.user_message})

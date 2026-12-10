@@ -58,7 +58,7 @@ button {background:#42a5f5;color:#071b2e} a{color:#8bcaff}
 <small>Įrašykite tik realiai taikomas sąlygas. Neaktyvios paslaugos informacija viešai nerodoma.</small></details>
 <button type="submit" id="settingsSave" disabled>Išsaugoti nustatymus</button></form><p id="settingsStatus" role="status"></p>
 <div id="notificationSettings"></div>
-<div id="recognitionSetup"><h3>Nuotraukų atpažinimas</h3><p id="recognitionSetupStatus" role="status">Tikrinamas prijungimas…</p><p class="panelNote">Prijungus „Cloudflare“, atpažinimui siunčiamos sumažintos prekių nuotraukų kopijos ir jūsų įvestas prekės pavadinimas ar modelis. Nesiųskite asmens duomenų. Aprašymas ir kainos lieka privačiu juodraščiu iki jūsų patvirtinimo.</p><details id="recognitionSetupDetails"><summary>Prijungti „Cloudflare Workers AI“</summary><p>Naudokite tik nemokamą „Workers Free“ planą. Jame pasiekus paslaugos limitą atpažinimas sustoja. AUTOVALTA neįjungia mokamo plano, tačiau negali patikrinti jūsų paskyros atsiskaitymo plano. Jei paskyra vėliau keičiama į mokamą, prieš tai atjunkite atpažinimą.</p><p><a href="https://dash.cloudflare.com/?to=/:account/ai/workers-ai" target="_blank" rel="noopener noreferrer">Atverti „Workers AI“ ↗</a></p><ol><li>Prisijunkite arba sukurkite nemokamą „Cloudflare“ paskyrą. Patikrinkite, kad planas yra „Workers Free“.</li><li>Pasirinkite „Use REST API“, tada „Create a Workers AI API Token“. Patikrinkite, kad raktas skirtas tik jūsų paskyrai ir „Workers AI“ teisėms.</li><li>Nukopijuokite API raktą ir paskyros ID į žemiau esančius laukus. Rakto nesiųskite pokalbiu ar el. paštu.</li><li>Paspauskite „Patikrinti ir prijungti“. Sistema patikrins sintetinį vaizdą; nepavykus raktas nebus išsaugotas.</li></ol><p><a href="https://developers.cloudflare.com/workers-ai/get-started/rest-api/" target="_blank" rel="noopener noreferrer">Oficiali prijungimo instrukcija ↗</a></p><form id="recognitionForm"><label for="recognitionAccount">Paskyros ID (Account ID)</label><input id="recognitionAccount" autocomplete="off" autocapitalize="none" spellcheck="false" pattern="[a-fA-F0-9]{32}" maxlength="32" required><label for="recognitionToken">Workers AI API raktas</label><input id="recognitionToken" type="password" autocomplete="off" spellcheck="false" minlength="20" maxlength="200" required><small>Reikalingos tik „Workers AI Read“ ir „Workers AI Edit“ teisės. Raktas išsaugomas užšifruotas ir vėliau nerodomas.</small><label><input id="recognitionFree" type="checkbox" required>Patikrinau, kad paskyroje naudojamas nemokamas „Workers Free“ planas.</label><button id="recognitionSave" type="submit">Patikrinti ir prijungti</button></form></details><button id="recognitionDisconnect" class="secondary-button" type="button" hidden>Atjungti atpažinimą</button></div>
+<div id="recognitionSetup"><h3>Nuotraukų atpažinimas</h3><p id="recognitionSetupStatus" role="status">Tikrinamas prijungimas…</p><p class="panelNote">Prijungus „Cloudflare“, atpažinimui siunčiamos sumažintos prekių nuotraukų kopijos ir jūsų įvestas prekės pavadinimas ar modelis. Nesiųskite asmens duomenų. Aprašymas ir kainos lieka privačiu juodraščiu iki jūsų patvirtinimo.</p><details id="recognitionSetupDetails"><summary>Prijungti „Cloudflare Workers AI“</summary><p>Naudokite tik nemokamą „Workers Free“ planą. Jame pasiekus paslaugos limitą atpažinimas sustoja. AUTOVALTA neįjungia mokamo plano, tačiau negali patikrinti jūsų paskyros atsiskaitymo plano. Jei paskyra vėliau keičiama į mokamą, prieš tai atjunkite atpažinimą.</p><p><a href="https://dash.cloudflare.com/?to=/:account/ai/workers-ai" target="_blank" rel="noopener noreferrer">Atverti „Workers AI“ ↗</a></p><ol><li>Prisijunkite arba sukurkite nemokamą „Cloudflare“ paskyrą. Patikrinkite, kad planas yra „Workers Free“.</li><li>Pasirinkite „Use REST API“, tada „Create a Workers AI API Token“. Patikrinkite, kad raktas skirtas tik jūsų paskyrai ir „Workers AI“ teisėms.</li><li>Nukopijuokite API raktą ir paskyros ID į žemiau esančius laukus. Rakto nesiųskite pokalbiu ar el. paštu.</li><li>Paspauskite „Patikrinti ir prijungti“. Sistema patikrins sintetinį vaizdą; nepavykus raktas nebus išsaugotas.</li></ol><p><a href="https://developers.cloudflare.com/workers-ai/get-started/rest-api/" target="_blank" rel="noopener noreferrer">Oficiali prijungimo instrukcija ↗</a></p><form id="recognitionForm"><label for="recognitionAccount">Paskyros ID (Account ID)</label><input id="recognitionAccount" autocomplete="off" autocapitalize="none" spellcheck="false" pattern="[a-fA-F0-9]{32}" maxlength="32" required><label for="recognitionToken">Workers AI API raktas</label><input id="recognitionToken" type="password" autocomplete="off" spellcheck="false" minlength="20" maxlength="200" required><small>Reikalingos tik „Workers AI Read“ ir „Workers AI Edit“ teisės. Raktas išsaugomas užšifruotas ir vėliau nerodomas.</small><label><input id="recognitionFree" type="checkbox" required>Patikrinau, kad paskyroje naudojamas nemokamas „Workers Free“ planas.</label><button id="recognitionSave" type="submit">Patikrinti ir prijungti</button></form></details><button id="recognitionTest" class="secondary-button" type="button" hidden>Patikrinti atpažinimą</button><button id="recognitionDisconnect" class="secondary-button" type="button" hidden>Atjungti atpažinimą</button></div>
 <p><a class="workspace-link" href="/svetaine">Atverti AUTOVALTA svetainę ↗</a></p>
 <button id="sharedLogout">Atsijungti</button> <button id="sharedPasskeyRegister" type="button">Susieti telefoną be slaptažodžio</button><p id="passkeyRegisterStatus" role="status"></p>
 <p><a href="/api/backup" download>Atsisiųsti duomenų ir nuotraukų atsarginę kopiją (ZIP)</a></p></div>
@@ -66,7 +66,7 @@ button {background:#42a5f5;color:#071b2e} a{color:#8bcaff}
 <p class="panelNote">Įrašykite automobilio markę, modelį ir metus, pasirinkite nuotraukas ir spauskite „Registruoti automobilį“. Įveskite faktinę savikainą, būklę ir savo patvirtintas kainas. Automatinio atpažinimo nereikia.</p>
 <ol class="valuation-steps"><li>Įkelkite nuotrauką</li><li>Peržiūrėkite aprašymą ir kainas</li><li>Patvirtinkite į sandėlį</li></ol>
 <div id="recognitionBanner" class="valuation-notice" role="status"></div><button id="recognitionOpenSettings" type="button" class="secondary-button" hidden>Prijungti atpažinimą</button>
-<label for="sharedHint">Pavadinimas ar modelis, jei žinote (neprivaloma)</label><input id="sharedHint" maxlength="200" placeholder="Pvz., VW Golf 2004 1.9 TDI" aria-describedby="uploadActionNote"><label for="sharedAutoRecognize"><input id="sharedAutoRecognize" type="checkbox" style="width:auto;min-height:20px;margin-right:8px;vertical-align:middle">Pasirinkus nuotraukas iškart pradėti atpažinimą</label><p class="panelNote">Automatiškai pradedama tik prijungus atpažinimo paslaugą. Jei norite tik ieškoti pagal modelį ar OEM, nuimkite varnelę prieš pasirinkdami nuotraukas.</p>
+<label for="sharedHint">Pavadinimas ar modelis, jei žinote (neprivaloma)</label><input id="sharedHint" maxlength="200" placeholder="Pvz., VW Golf 2004 1.9 TDI" aria-describedby="uploadActionNote"><label for="sharedAutoRecognize"><input id="sharedAutoRecognize" type="checkbox" checked style="width:auto;min-height:20px;margin-right:8px;vertical-align:middle">Pasirinkus nuotraukas iškart pradėti atpažinimą</label><p class="panelNote">Automatiškai pradedama tik prijungus atpažinimo paslaugą. Jei norite tik ieškoti pagal modelį ar OEM, nuimkite varnelę prieš pasirinkdami nuotraukas.</p>
 <label for="sharedPhoto">Prekės nuotraukos (iki 6)</label><input id="sharedPhoto" type="file" multiple accept="image/jpeg,image/png,image/webp"><p class="panelNote">Pridėkite bendrą vaizdą ir aiškią modelio etiketę, jei ji yra. Venkite veidų, asmens dokumentų, kontaktų ir kitų privačių duomenų nuotraukose bei pavadinime.</p><div class="valuation-actions"><button id="sharedUploadCar" type="button">Registruoti automobilį</button><button id="sharedUpload" type="button">Atpažinti ir paruošti aprašymą</button><button id="sharedUploadSearch" class="secondary-button" type="button">Ieškoti kainų pagal pavadinimą</button></div><p id="uploadActionNote" class="panelNote">Atpažinimas ruošia aprašymą ir kainų pasiūlymą pagal rastus šaltinius. Paieška pagal pavadinimą arba OEM kodą pateikia skelbimus jūsų peržiūrai.</p>
 <div id="radarRegistrationNote" class="valuation-notice" hidden><span>Registracija susieta su radaro skelbimu. </span><button type="button" class="secondary-button" id="radarRegistrationCancel">Atsieti skelbimą</button></div><p id="sharedUploadStatus" class="valuation-notice" role="status"></p><img id="sharedPreview" alt="Įkelta prekės nuotrauka" hidden><div id="sharedExtraPreview"></div>
 <div id="sharedValuation" hidden><h3>Prekės juodraštis</h3><p id="sharedRecognitionNote" class="panelNote" role="status"></p>
@@ -321,7 +321,7 @@ async function usePasskey(registration){
 }
 el('sharedPasskeyLogin').onclick=()=>void usePasskey(false);
 el('sharedPasskeyRegister').onclick=()=>void usePasskey(true);
-function clearAdminView(invalidateCatalog=true){setRadarRegistration(null);admin=false;sessionGeneration++;cancelUploadOperation();if(invalidateCatalog)catalogGeneration++;clearPrivateRequests();resetUpload();el('sharedPhoto').value='';el('sharedUploadStatus').textContent='';el('sharedReport').textContent='';clearFinance();clearSettings();clearAdvertisingPlan();clearRecognitionConfig();clearCustomers();radar.clear();el('stockClosures').open=false;el('stockClosureList').replaceChildren();el('sharedList').replaceChildren();el('sharedAdmin').hidden=true;el('localArchive').hidden=true;el('localArchive').open=false;el('loginPanel').hidden=false;}
+function clearAdminView(invalidateCatalog=true){setRadarRegistration(null);el('sharedAutoRecognize').checked=true;admin=false;sessionGeneration++;cancelUploadOperation();if(invalidateCatalog)catalogGeneration++;clearPrivateRequests();resetUpload();el('sharedPhoto').value='';el('sharedUploadStatus').textContent='';el('sharedReport').textContent='';clearFinance();clearSettings();clearAdvertisingPlan();clearRecognitionConfig();clearCustomers();radar.clear();el('stockClosures').open=false;el('stockClosureList').replaceChildren();el('sharedList').replaceChildren();el('sharedAdmin').hidden=true;el('localArchive').hidden=true;el('localArchive').open=false;el('loginPanel').hidden=false;}
 el('sharedLogout').onclick=async()=>{try{await api('logout',{});clearAdminView();await refresh()}catch(e){msg(e.message)}};
 
 let sharedPhotos=[], sharedQuote=null, evidenceSearchId=null, draftRevision=null, autoDescription='', uploadGeneration=0, searchGeneration=0, commitBusy=false, submissionId=null, uploadAttempt=null, uploadOperation=null;
@@ -402,8 +402,13 @@ function editProposal(){
   proposalDirty=true;searchGeneration++;waitingPhotoDraft=null;activeSearch=null;sharedQuote=null;
   updateApprovalState();
 }
-let radarRegistrationId=null, activeRadarDraft=false;
-function setRadarRegistration(id){radarRegistrationId=id;el("radarRegistrationNote").hidden=!id;}
+let radarRegistrationId=null, activeRadarDraft=false, radarRecognitionPreference=true;
+function setRadarRegistration(id){
+  if(id&&!radarRegistrationId)radarRecognitionPreference=el('sharedAutoRecognize').checked;
+  if(id)el('sharedAutoRecognize').checked=false;
+  else if(radarRegistrationId)el('sharedAutoRecognize').checked=radarRecognitionPreference;
+  radarRegistrationId=id;el("radarRegistrationNote").hidden=!id;
+}
 el("radarRegistrationCancel").onclick=()=>{if(!admin||uploadOperation||uploadAttempt||commitBusy)return;setRadarRegistration(null);el("sharedUploadStatus").textContent="Radaro sąsaja atšaukta. Naują automobilį galite registruoti atskirai.";};
 function openDraft(job, hint='',keepLocalCosts=false){
   setRadarRegistration(null);
@@ -560,7 +565,11 @@ el('sharedPhoto').onchange=async()=>{
       await recognitionConfigPending;
     }
     if(!admin||session!==sessionGeneration||generation!==uploadGeneration||uploadOperation||commitBusy||el('sharedDraftSave').disabled)return;
-    if(recognitionConfigured&&el('sharedAutoRecognize').checked){void submitUpload('recognition');return}
+    if(recognitionConfigured&&el('sharedAutoRecognize').checked&&!radarRegistrationId){void submitUpload('recognition');return}
+    if(el('sharedAutoRecognize').checked&&!radarRegistrationId){
+      el('sharedUploadStatus').textContent='Automatinis atpažinimas neprijungtas arba nepavyko patikrinti prijungimo. Prijunkite Nustatymuose arba išsaugokite privatų juodraštį ir ieškokite pagal modelį.';
+      return;
+    }
   }
   el('sharedUploadStatus').textContent=hasPhotos?'Pasirinktos nuotraukos. Automobiliui spauskite „Registruoti automobilį“.':'';
 };
@@ -1120,12 +1129,12 @@ el('stockRefresh').onclick=async()=>{const button=el('stockRefresh');if(!admin||
 el('settingsForm').onsubmit=async e=>{e.preventDefault();if(!admin||settingsRevision===null||settingsBusy)return;const budget=el('settingsBudget').value.trim().replace(',','.');if(!/^\d+(?:\.\d{1,2})?$/.test(budget)){el('settingsStatus').textContent='Įveskite tinkamą biudžetą.';return}const g=sessionGeneration;settingsBusy=true;el('settingsSave').disabled=true;try{const data=await api('settings',{name:el('settingsName').value,phone:el('settingsPhone').value.replace(/[\s()-]/g,''),email:el('settingsEmail').value.trim(),operator_name:el('settingsOperator').value.trim(),territory:el('settingsTerritory').value,transport_details:el('settingsTransportDetails').value,...Object.fromEntries(Object.entries(customerInfoSettings).map(([key,id])=>[key,el(id).value.trim()])),purchase_budget:budget,services:{buy:el('settingsBuy').checked,transport:el('settingsTransport').checked,parts:el('settingsParts').checked},advertising_plan:{buy:el('settingsAdBuy').checked,transport:el('settingsAdTransport').checked},revision:settingsRevision});if(admin&&g===sessionGeneration){displaySettings(data);el('settingsStatus').textContent='Nustatymai išsaugoti.';void loadWebsiteReadiness()}}catch(e){if(admin&&g===sessionGeneration)el('settingsStatus').textContent=e.message}finally{settingsBusy=false;el('settingsSave').disabled=!admin||settingsRevision===null}};
 
 let recognitionGeneration=0,recognitionBusy=false,recognitionConfigured=false,recognitionConfigPending=null;
-function clearRecognitionConfig(){recognitionGeneration++;recognitionConfigured=false;recognitionConfigPending=null;el('recognitionForm').reset();el('recognitionSetupStatus').textContent='';el('recognitionBanner').textContent='';el('recognitionDisconnect').hidden=true;el('recognitionOpenSettings').hidden=true}
+function clearRecognitionConfig(){recognitionGeneration++;recognitionConfigured=false;recognitionConfigPending=null;el('recognitionForm').reset();el('recognitionSetupStatus').textContent='';el('recognitionBanner').textContent='';el('recognitionDisconnect').hidden=true;el('recognitionTest').hidden=true;el('recognitionOpenSettings').hidden=true}
 function displayRecognitionConfig(config){
   recognitionConfigured=!!config.configured;
-  const status=recognitionConfigured?'Atpažinimas prijungtas. Šiandien naudota '+(config.attempts_today||0)+' iš '+(config.daily_attempt_limit||60)+' svetainės bandymų.':'Automatinis atpažinimas dar neprijungtas. Nuotraukos išsaugomos, o juodraštį galite užpildyti patys.';
+  const status=recognitionConfigured?'Atpažinimo prisijungimas išsaugotas. Gyvą ryšį galite patikrinti Nustatymuose. Šiandien naudota '+(config.attempts_today||0)+' iš '+(config.daily_attempt_limit||60)+' svetainės bandymų.':'Automatinis atpažinimas dar neprijungtas. Nuotraukos išsaugomos, o juodraštį galite užpildyti patys.';
   el('recognitionSetupStatus').textContent=status+(config.notice?' '+config.notice:'');el('recognitionBanner').textContent=el('recognitionSetupStatus').textContent;
-  el('recognitionOpenSettings').hidden=recognitionConfigured;el('recognitionDisconnect').hidden=!recognitionConfigured||!!config.managed_by_host;
+  el('recognitionOpenSettings').hidden=recognitionConfigured;el('recognitionTest').hidden=!recognitionConfigured;el('recognitionDisconnect').hidden=!recognitionConfigured||!!config.managed_by_host;
   el('recognitionSetupDetails').open=!recognitionConfigured;
 }
 function loadRecognitionConfig(){
@@ -1149,6 +1158,19 @@ el('recognitionForm').onsubmit=async e=>{
     if(!admin||generation!==sessionGeneration)return;displayRecognitionConfig(config);el('recognitionForm').reset();el('recognitionSetupStatus').textContent='Atpažinimas prijungtas. Atverkite išsaugotą nuotrauką ir paspauskite „Pakartoti atpažinimą“.';
   }catch(e){if(admin&&generation===sessionGeneration)el('recognitionSetupStatus').textContent=e.message}
   finally{el('recognitionToken').value='';recognitionBusy=false;el('recognitionSave').disabled=false}
+};
+el('recognitionTest').onclick=async()=>{
+  if(!admin||recognitionBusy||!recognitionConfigured)return;
+  const session=sessionGeneration;recognitionGeneration++;recognitionBusy=true;el('recognitionTest').disabled=true;
+  el('recognitionSetupStatus').textContent='Tikrinamas gyvas ryšys naudojant sintetinį vaizdą…';
+  try{
+    const config=await api('recognition/config',{action:'test'});
+    if(!admin||session!==sessionGeneration)return;
+    if(config.probe_passed!==true)throw Error('Nepatvirtintas bandymo rezultatas.');
+    displayRecognitionConfig(config);
+    el('recognitionSetupStatus').textContent='Gyvas vaizdo atpažinimo bandymas sėkmingas. Lietuvos kainų šaltiniai šiuo bandymu netikrinti.';
+  }catch(e){if(admin&&session===sessionGeneration)el('recognitionSetupStatus').textContent='Gyvo atpažinimo patikra nepavyko: '+e.message}
+  finally{recognitionBusy=false;el('recognitionTest').disabled=false}
 };
 el('recognitionDisconnect').onclick=async()=>{
   if(!admin||recognitionBusy||!confirm('Atjungti nuotraukų atpažinimą? Išsaugoti juodraščiai ir sandėlis liks.'))return;
@@ -1488,7 +1510,7 @@ const radar=(()=>{
       }
       openDraft(existing);showAdminPage('valuation');el('sharedUploadStatus').textContent='Atvertas jau išsaugotas šio radaro automobilio juodraštis.';el('sharedValuation').scrollIntoView({block:'start'});return;
      }
-     setRadarRegistration(item.id);el('sharedAutoRecognize').checked=false;
+     setRadarRegistration(item.id);
      el('sharedHint').value=text(item.title).slice(0,200);
      showAdminPage('valuation');
      el('sharedUploadStatus').textContent='Pavadinimas perkeltas iš radaro. Patikrinkite markę ir modelį, pridėkite savo nuotraukas. Faktinę savikainą ir pardavimo kainas įveskite patys.';

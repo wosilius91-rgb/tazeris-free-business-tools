@@ -44,7 +44,7 @@ const recognitionVariant=new URLSearchParams(location.search).get('fixture')||'n
 const fixturePhoto=PHOTO_VALUE,fixturePng=PNG_VALUE,fixtureDraft=DRAFT_VALUE;
 window.__errors=[];window.__unexpected=[];window.__uploads=[];window.__queueWrites=[];
 window.__draftWrites=[];window.__approveWrites=[];window.__jobs=[];window.__items=[];
-window.__requestReads=0;window.__recognitionReads=0;window.__deferApprove=false;window.__resolveApprove=null;
+window.__requestReads=0;window.__recognitionReads=0;window.__recognitionTests=0;window.__deferApprove=false;window.__resolveApprove=null;
 window.__session=true;window.__queueFailOnce=false;window.__holdQueue=false;window.__heldQueues=[];window.__holdQueueBody=false;window.__heldQueueBodies=[];window.__holdUpload=false;window.__heldUploads=[];window.__holdFocus=false;window.__heldFocus=[];window.__focusReads=[];window.__hideFocus=false;window.__honorAbort=false;
 window.__settings={name:'AUTOVALTA',phone:'+37060000001',email:'kontaktas@example.test',operator_name:'Testinis vykdytojas',territory:'Testinė teritorija',transport_details:'',purchase_budget_cents:100000,services:{buy:true,transport:false,parts:true},revision:1,public_launch:false};
 const clone=value=>JSON.parse(JSON.stringify(value));
@@ -67,6 +67,10 @@ window.fetch=async (url,options={})=>{
  if(path.pathname==='/api/recognition/config'&&method==='GET'){
   window.__recognitionReads++;
   return response({configured:recognitionVariant!=='unconfigured',managed_by_host:true,provider:'Cloudflare Workers AI',model:'synthetic-fixture',account_hint:'…TEST',verified_at:null,daily_attempt_limit:60,attempts_today:0,setup_url:'https://dash.cloudflare.com/',privacy_note:'Tik sintetinis testo konfigūracijos atsakymas.'});
+ }
+ if(path.pathname==='/api/recognition/config'&&method==='POST'&&data?.action==='test'){
+  window.__recognitionTests++;
+  return response({configured:true,managed_by_host:true,probe_passed:true,daily_attempt_limit:60,attempts_today:1});
  }
  if(path.pathname==='/api/settings'&&method==='GET')return response(window.__settings);
  if(path.pathname==='/api/notifications/config'&&method==='GET')return response({public_key:'synthetic-fixture-key',active_devices:0,max_devices:5,pending:0,failed:0,last_sent_at:null});
@@ -170,7 +174,14 @@ frame.addEventListener('load',async()=>{
   check(!$('shared').querySelector('[data-admin-panel="valuation"]').hidden,'Owner starts on valuation');
   check(w.__items.length===0&&w.__approveWrites.length===0,'Fresh fixture has no stock or approval');
   check($('sharedHint').value==='','Identification can begin without a typed product name');
-  check(!$('sharedAutoRecognize').checked,'Car-first workspace does not automatically start recognition');$('sharedAutoRecognize').checked=true;
+  check($('sharedAutoRecognize').checked,'Photo recognition is automatic by default after owner authorization');
+  d.querySelector('[data-admin-page="settings"]').click();
+  await until(()=>$('recognitionTest')&&!$('recognitionTest').hidden,'existing recognition diagnostic');
+  $('recognitionTest').click();$('recognitionTest').click();
+  await until(()=>$('recognitionSetupStatus').textContent.includes('bandymas sėkmingas'),'live diagnostic result fixture');
+  check(w.__recognitionTests===1&&w.__uploads.length===0&&w.__queueWrites.length===0,'Diagnostic uses one explicit action, no product upload or stock');
+  check($('recognitionSetupStatus').textContent.includes('kainų šaltiniai šiuo bandymu netikrinti'),'Probe does not claim price verification');
+  d.querySelector('[data-admin-page="valuation"]').click();
   choosePhoto();
   await until(()=>w.__queueWrites.length===1&&!$('sharedUpload').disabled&&!$('sharedValuation').hidden,'automatic photo upload and private pending draft without another tap');
   const id=w.__queueWrites[0].request_id;
@@ -325,6 +336,7 @@ frame.addEventListener('load',async()=>{
   check($('recognitionBanner').textContent.trim().length>20,'Missing connection is clearly explained');
   choosePhoto();await wait(60);
   check(w.__uploads.length===0&&w.__queueWrites.length===0,'Without provider authorization selection never starts recognition automatically');
+  check($('sharedAutoRecognize').checked&&$('sharedUploadStatus').textContent.includes('neprijungtas'),'Unavailable automatic recognition explains the actual blocker');
   check(!$('sharedUploadSearch').disabled,'Manual model search remains available without provider authorization');
   check(/prijung|atpažin/i.test($('recognitionOpenSettings').textContent),'Missing connection offers a settings action');
   $('recognitionOpenSettings').click();

@@ -263,6 +263,7 @@ frame.addEventListener('load',async()=>{
   field('sharedHint','');
   d.querySelector('[data-admin-page="valuation"]').click();$('radarRegistrationCancel').click();
   check($('radarRegistrationNote').hidden,'Owner can detach the source before upload');
+  check($('sharedAutoRecognize').checked,'Leaving manual radar registration restores normal automatic recognition');
   d.querySelector('[data-admin-page="radar"]').click();await until(()=>ready()&&cards().length===1,'radar return after detach');
   field('radarPortalTitle','Privatus nepateiktas tekstas');
   w.__radarHold='POST settings';field('radarInclude','Privatus testinis tekstas');$('radarSettingsForm').requestSubmit();await until(()=>w.__radarHolds.length===1,'old session save');const oldSave=w.__radarHolds.shift();
