@@ -200,9 +200,15 @@ def device_state(data):
         initialize(conn)
         row = conn.execute("SELECT id,enabled,last_success_at,last_error FROM auto_parts_push_devices "
                            "WHERE endpoint_hash=%s AND origin=%s", (digest, public_origin())).fetchone()
+        latest = conn.execute("""SELECT status,attempts,created_at,sent_at FROM auto_parts_push_outbox
+            WHERE device_id=%s AND kind='test' ORDER BY created_at DESC,event_id DESC LIMIT 1""",
+            (row[0],)).fetchone() if row else None
     return {"id": str(row[0]) if row else None, "enabled": bool(row and row[1]),
             "last_sent_at": row[2].isoformat() if row and row[2] else None,
-            "needs_attention": bool(row and row[3])}
+            "needs_attention": bool(row and row[3]),
+            "latest_test": {"status": latest[0], "attempts": latest[1],
+                            "created_at": latest[2].isoformat(),
+                            "sent_at": latest[3].isoformat() if latest[3] else None} if latest else None}
 
 
 def _device_id(data):
