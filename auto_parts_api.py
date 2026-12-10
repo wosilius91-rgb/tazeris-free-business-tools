@@ -351,6 +351,13 @@ def handle(h):
                 else:
                     h.wake_search_worker()
                     reply(h,202,result)
+            elif re.fullmatch(r"/api/valuation-requests/[0-9a-f-]{36}/restore-radar",path):
+                import auto_parts_valuation_queue as queue
+                data=body(h,2048)
+                if not isinstance(data,dict) or set(data)!={"edit_revision","confirm"} or data["confirm"] is not True:
+                    raise ValueError("Reikalingas aiškus juodraščio atkūrimo patvirtinimas.")
+                result=queue.restore_radar(path.split("/")[3],data["edit_revision"])
+                reply(h,200 if result is not None else 404,result if result is not None else {"error":"Not found"})
             elif re.fullmatch(r"/api/valuation-requests/[0-9a-f-]{36}/approve",path):
                 result=store.approve_valuation(path.split("/")[3],body(h,32768))
                 reply(h,200 if result["duplicate"] else 201,dict(result,approved=True))
