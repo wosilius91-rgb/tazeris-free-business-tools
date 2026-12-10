@@ -116,6 +116,7 @@ async function run(){
   check(d.querySelector('.hero h1').textContent.includes('pardavimas')&&Array.from(d.querySelectorAll('a[data-view="transport"]')).every(n=>n.hidden),'Car-first landing does not advertise transport');
   check(!$('businessIdentityBlock').hidden&&$('businessIdentity').textContent==='Testinis kontaktas','Configured business identity visible in contacts');
   check($('footerBusinessIdentity').textContent==='Testinis kontaktas','Same configured identity in footer');
+  check($('footerFacebook').hidden,'Facebook contact stays hidden in the private preview');
   check(d.querySelectorAll('[data-page="buy"] .steps article').length===3&&d.querySelectorAll('[data-page="transport"] .steps article').length===3&&$('partsGuide').querySelectorAll('li').length===3,'Three honest steps for each service');
   for(const size of [320,360,390,768,1440]){
    frame.style.width=size+'px';await wait(60);
@@ -306,6 +307,8 @@ frame.addEventListener('load',async()=>{
   await new Promise(resolve=>frame.addEventListener('load',resolve,{once:true}));
   w=frame.contentWindow;d=w.document;
   await until(()=>d.getElementById('submitInquiry')&&!d.getElementById('submitInquiry').matches(':disabled'));
+  const fb=d.getElementById('footerFacebook');
+  check(!fb.hidden&&fb.href==='https://www.facebook.com/autovalta/'&&fb.relList.contains('noopener')&&fb.relList.contains('noreferrer'),'Public footer links only to the official Facebook business page');
   d.querySelector('[data-view="transport"]').click();
   check(d.querySelector('[data-page="transport"]').textContent.toLocaleLowerCase('lt').includes('ruošiama')||d.querySelector('[data-page="transport"]').textContent.toLocaleLowerCase('lt').includes('planuojama'),'Inactive transport described accurately');
   const transportButton=d.querySelector('[data-page="transport"] [data-service]');
