@@ -336,7 +336,7 @@ def handle(h):
             elif path=="/api/valuation-requests":
                 import auto_parts_valuation_queue as queue
                 data=body(h)
-                if "mode" in data and data["mode"] not in ("recognition","search","manual_car"):
+                if "mode" in data and data["mode"] not in ("recognition","search","manual_car","private_photo"):
                     raise ValueError("Invalid upload mode")
                 photos=photo_paths(data)
                 result=queue.enqueue_details(data["request_id"],photos,data.get("hint",""),mode=data.get("mode"),radar_id=data.get("radar_id"))
