@@ -50,6 +50,17 @@ class OriginalOfferTests(unittest.TestCase):
     def parse(self, data=None, *, identity=None, **options):
         return market.parse_product_page(URL1, page(data, **options), identity or IDENTITY, now=NOW)
 
+    def test_exact_vw_stereo_model_accepts_radio_wording_not_accessories(self):
+        identity = dict(name="VW RCD 310 magnetola", visible_codes=["RCD 310"],
+                        kind="part", confidence="high", condition="used")
+        result = self.parse(product("50", title="VW radija RCD - 310"), identity=identity)
+        self.assertEqual(result["price"], 50)
+        self.assertTrue(result["verified"])
+        for title in ("VW radija RCD 510", "VW RCD 310 magnetolos rėmelis",
+                      "RCD 310 VW", "VW radija RCD 310 AUX adapteris"):
+            with self.subTest(title=title):
+                self.assertIsNone(self.parse(product("15", title=title), identity=identity))
+
     def test_own_offer_not_shipping_installments_or_related_product(self):
         data = product("89.50")
         data["offers"]["shippingDetails"] = {"shippingRate": {"value": "4.99", "currency": "EUR"}}
