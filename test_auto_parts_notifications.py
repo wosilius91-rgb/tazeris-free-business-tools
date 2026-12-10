@@ -423,6 +423,31 @@ class PushPostgresTests(unittest.TestCase):
         self.assertTrue(request(0))
         self.assertEqual(len(self.jobs()), 2)
 
+    def test_private_latest_radar_test_state_distinguishes_queue_from_provider_acceptance(self):
+        device, info = self.device()
+        other, other_info = self.device()
+        lookup = {"endpoint": info["endpoint"]}
+        self.assertIsNone(notifications.device_state(lookup)["latest_test"])
+        notifications.test_notification({"id": device["id"]})
+        queued = notifications.device_state(lookup)["latest_test"]
+        self.assertEqual((queued["status"], queued["attempts"], queued["sent_at"]), ("queued", 0, None))
+        self.assertIsNone(notifications.device_state({"endpoint": other_info["endpoint"]})["latest_test"])
+        self.assertTrue(notifications.process_one(lambda *args: None))
+        accepted = notifications.device_state(lookup)["latest_test"]
+        self.assertEqual((accepted["status"], accepted["attempts"]), ("sent", 1))
+        self.assertIsNotNone(accepted["sent_at"])
+        self.assertEqual(accepted["created_at"], queued["created_at"])
+        self.assertNotIn(info["endpoint"], json.dumps(accepted))
+        self.assertNotIn(info["keys"]["auth"], json.dumps(accepted))
+        notifications.test_notification({"id": other["id"]})
+        def gone(*args):
+            raise WebPushException("synthetic expired device", response=response(410))
+        with self.assertLogs(level="WARNING"):
+            self.assertTrue(notifications.process_one(gone))
+        failed = notifications.device_state({"endpoint": other_info["endpoint"]})["latest_test"]
+        self.assertEqual((failed["status"], failed["attempts"], failed["sent_at"]), ("failed", 1, None))
+        self.assertEqual(notifications.device_state(lookup)["latest_test"], accepted)
+
     def test_expired_exhausted_lease_and_old_event_are_terminal(self):
         self.device()
         exhausted = self.enqueue()
