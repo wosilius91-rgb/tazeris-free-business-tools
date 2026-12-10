@@ -207,8 +207,11 @@ frame.addEventListener('load',async()=>{
   w.__radarHold='GET items';$('radarRefresh').click();await until(()=>w.__radarHolds.length===1,'old session read');const oldRead=w.__radarHolds.shift();
   $('sharedLogout').click();await until(()=>$('sharedAdmin').hidden,'logout');
   check(oldRead.signal.aborted&&cards().length===0&&$('radarInclude').value===''&&$('radarGroups').children.length===0,'Logout aborts and clears all private radar content');
+  // The current private section is now reflected in the URL, so re-login
+  // resumes radar immediately. Hold the new session request before login.
+  w.__radarItems=[];w.__radarHold='GET state';
   $('sharedPassword').value='synthetic';$('sharedLogin').requestSubmit();await until(()=>!$('sharedAdmin').hidden,'new session');
-  w.__radarItems=[];w.__radarHold='GET state';d.querySelector('[data-admin-page="radar"]').click();await until(()=>w.__radarHolds.length===1,'new session load');const newRead=w.__radarHolds.shift();oldRead.resolve();await wait(30);
+  await until(()=>w.__radarHolds.length===1,'new session load');const newRead=w.__radarHolds.shift();oldRead.resolve();await wait(30);
   check($('radarSettingsFields').disabled&&cards().length===0,'Old request finally cannot unlock a new session load or restore listings');
   newRead.resolve();await until(()=>ready(),'new session radar ready');
   $('radarProviderSetup').open=true;
