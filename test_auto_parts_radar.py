@@ -792,6 +792,52 @@ class RadarPostgresTests(unittest.TestCase):
         self.assertNotIn('radar_source_id',public_item(dict(rows[0][0],id=key)))
         self.assertEqual(next(j for j in queue.list_requests(key) if j['id']==key)['status'],'completed')
 
+    def test_rejected_radar_draft_can_be_restored_without_inventory_or_duplicate(self):
+        from PIL import Image
+        from io import BytesIO
+        import auto_parts_valuation_queue as queue
+        item=radar.ingest_portal(listing(title="Testinis automobilis",price=500))["item"]
+        key=item["id"]
+        image=BytesIO(); Image.new("RGB",(64,64),"green").save(image,format="PNG")
+        photo="/api/image/"+store.put_image(image.getvalue(),"image/png")
+        initial=queue.enqueue_details(key,[photo],item["title"],mode="manual_car",radar_id=key)
+        draft={"name":item["title"],"description":"Sintetinė būklė","market":800,"quick":750,
+               "kind":"car","purchase_cost":500,"purchased_on":datetime.now(timezone.utc).date().isoformat(),
+               "edit_revision":initial["edit_revision"]}
+        expense={"amount":"50.00","date":draft["purchased_on"],"note":"Sintetinės išlaidos"}
+        saved=queue.save_draft(key,{**draft,"initial_expense":expense})
+        self.assertTrue(queue.reject(key,saved["edit_revision"]))
+        rejected=next(j for j in queue.list_requests(key) if j["id"]==key)
+        self.assertEqual(rejected["status"],"rejected")
+        self.assertIsNone(rejected["draft"])
+        route="/api/valuation-requests/"+key+"/restore-radar"
+        data={"edit_revision":rejected["edit_revision"],"confirm":True}
+        with self.http() as call:
+            self.assertEqual(call(route,data,authorized=False)[0],401)
+            self.assertEqual(call(route,data,origin="https://foreign.example")[0],403)
+            self.assertEqual(call(route,{**data,"confirm":False})[0],400)
+            self.assertEqual(call(route,data)[0],200)
+            self.assertEqual(call(route,data)[0],409)
+        restored=next(j for j in queue.list_requests(key) if j["id"]==key)
+        self.assertEqual(restored["status"],"ready")
+        self.assertEqual(restored["photos"],[photo])
+        self.assertEqual(restored["radar_id"],key)
+        self.assertEqual(restored["draft"]["purchase_cost_cents"],50000)
+        self.assertEqual(restored["draft"]["initial_expense"]["amount_cents"],5000)
+        self.assertNotIn("review_id",restored["draft"])
+        self.assertTrue(queue.restore_radar(key,restored["edit_revision"])["duplicate"])
+        with self.assertRaises(store.InventoryConflict):
+            store.approve_valuation(key,{**draft,"review_id":saved["review_id"],
+                "edit_revision":saved["edit_revision"],"initial_expense":expense})
+        with store.connection() as conn:
+            self.assertEqual(conn.execute("SELECT count(*) FROM auto_parts_inventory").fetchone()[0],0)
+        self.assertTrue(queue.reject(key,restored["edit_revision"]))
+        rejected=next(j for j in queue.list_requests(key) if j["id"]==key)
+        radar.update_item(key,{"revision":item["revision"],"status":"sold"})
+        with self.assertRaises(store.InventoryConflict):
+            queue.restore_radar(key,rejected["edit_revision"])
+        self.assertEqual(next(j for j in queue.list_requests(key) if j["id"]==key)["status"],"rejected")
+
     def test_direct_group_alert_import_deduplicates_with_saved_group_and_preserves_sold(self):
         raw = listing(title="Testinis automobilis", price=500)
         with self.http() as call:
