@@ -496,12 +496,15 @@ def ingest(group_id, data):
             raise RadarError("Skelbimo nuoroda nepriklauso pasirinktai grupei.")
         if not group[3]:
             return {"accepted": False, "reason": "group_disabled", "duplicate": False, "item": None}
-        if not matches(config[0], payload):
-            return {"accepted": False, "reason": "filtered", "duplicate": False, "item": None}
         payload["group"] = {"id": key, "name": group[1], "url": group[2]}
         source_key = payload["url"]
         digest = _hash(payload)
         existing = conn.execute("SELECT id,content_hash FROM auto_parts_radar_items WHERE source_key=%s", (source_key,)).fetchone()
+        # Filters gate new discoveries, not corrections to known observations.
+        # Otherwise a price rise or changed location leaves stale profit visible.
+        in_filter = matches(config[0], payload)
+        if not existing and not in_filter:
+            return {"accepted": False, "reason": "filtered", "duplicate": False, "item": None}
         search_text = normalize(" ".join((payload["title"], payload["text"], payload["location"], group[1])))
         if existing:
             item_id = existing[0]
@@ -516,7 +519,10 @@ def ingest(group_id, data):
                 VALUES (%s,%s,%s,%s::jsonb,%s,%s)""", (item_id, key, source_key, json.dumps(payload, ensure_ascii=False), search_text, digest))
             conn.execute("UPDATE auto_parts_radar_config SET feed_revision=feed_revision+1 WHERE id=1")
         item = conn.execute(_ITEM_SELECT + " WHERE id=%s", (item_id,)).fetchone()
-        return {"accepted": True, "duplicate": existing is not None, "item": _item(item)}
+        result = {"accepted": True, "duplicate": existing is not None, "item": _item(item)}
+        if not in_filter:
+            result["reason"] = "updated_outside_filters"
+        return result
 
 
 def ingest_portal(data):
@@ -527,9 +533,12 @@ def ingest_portal(data):
     with store.connection() as conn:
         initialize(conn)
         config = _config(conn, write=True)
-        if not matches(config[0], payload):
-            return {"accepted": False, "reason": "filtered", "duplicate": False, "item": None}
         existing = conn.execute("SELECT id,content_hash,group_id,payload FROM auto_parts_radar_items WHERE source_key=%s", (source_key,)).fetchone()
+        # A manually supplied correction to an existing original must not be
+        # discarded just because the corrected price/location is now excluded.
+        in_filter = matches(config[0], payload)
+        if not existing and not in_filter:
+            return {"accepted": False, "reason": "filtered", "duplicate": False, "item": None}
         group_id = None
         if label == "Facebook grupė":
             group_link = url.rsplit("posts/", 1)[0]
@@ -560,7 +569,10 @@ def ingest_portal(data):
                 VALUES (%s,%s,%s,%s::jsonb,%s,%s)""", (item_id, group_id, source_key, json.dumps(payload, ensure_ascii=False), search_text, digest))
             conn.execute("UPDATE auto_parts_radar_config SET feed_revision=feed_revision+1 WHERE id=1")
         item = conn.execute(_ITEM_SELECT + " WHERE id=%s", (item_id,)).fetchone()
-        return {"accepted": True, "duplicate": existing is not None, "item": _item(item)}
+        result = {"accepted": True, "duplicate": existing is not None, "item": _item(item)}
+        if not in_filter:
+            result["reason"] = "updated_outside_filters"
+        return result
 
 
 def item_filters(query=""):
