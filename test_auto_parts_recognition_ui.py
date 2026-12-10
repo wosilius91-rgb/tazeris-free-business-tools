@@ -343,6 +343,13 @@ frame.addEventListener('load',async()=>{
   await until(()=>!d.querySelector('[data-admin-panel="settings"]').hidden,'recognition settings panel');
   check(!$('recognitionSetup').hidden,'Connection form opens from the banner');
   check(w.__approveWrites.length===0&&w.__queueWrites.length===0,'Setup navigation does not create stock or recognition jobs');
+  d.querySelector('[data-admin-page="valuation"]')?.click();
+  $('sharedHint').value='President Teddy II';
+  choosePhoto();
+  await until(()=>w.__queueWrites.length===1&&!$('sharedValuation').hidden,'known model automatically starts the private fallback');
+  check(w.__queueWrites[0].mode==='search'&&w.__queueWrites[0].hint==='President Teddy II','Unavailable recognition falls back to search by the owner-provided model');
+  check(w.__jobs[0].recognition===null&&w.__jobs[0].search?.state==='queued','Private fallback never sends the photo for recognition');
+  check(w.__approveWrites.length===0&&w.__items.length===0,'Fallback upload never enters stock without approval');
   check(w.__unexpected.length===0&&w.__errors.length===0,'Unconfigured setup uses only expected APIs');
   result.textContent='PASS '+checks+' recognition browser assertions';
  }catch(error){result.textContent='FAIL '+checks+' '+error.message;console.error(error)}
