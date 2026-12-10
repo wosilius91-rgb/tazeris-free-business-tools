@@ -81,7 +81,7 @@ def enqueue_recognition(key, expected_revision):
     if type(expected_revision) is not int or expected_revision<0: raise ValueError("Missing draft revision")
     with store.connection() as conn:
         initialize(conn)
-        row=conn.execute("""SELECT status,rejected_at,edit_revision,identity_payload,recognition_payload,search_payload,draft_payload
+        row=conn.execute("""SELECT status,rejected_at,edit_revision,identity_payload,recognition_payload,search_payload,draft_payload,upload_intent
             FROM auto_parts_valuation_queue WHERE id=%s FOR UPDATE""",(key,)).fetchone()
         if not row: return None
         check_edit_revision(expected_revision,row[2])
@@ -91,7 +91,15 @@ def enqueue_recognition(key, expected_revision):
         previous=row[4] or {}
         if row[5] is None and previous.get("state") in ("pending","running"):
             return dict(recognition={k:v for k,v in previous.items() if k not in ("token","prior_draft")},edit_revision=row[2])
-        payload=new_recognition((row[3] or {}).get("name",""))
+        hint=(row[3] or {}).get("name","")
+        # A previous model prediction is not an owner-supplied hint. Retrying
+        # must not anchor the provider to its own earlier guess (including
+        # legacy retries). Only the immutable original upload hint is known
+        # to be owner-supplied here. An explicit identity edit clears the
+        # recognition payload and remains a valid new owner hint.
+        if previous and isinstance(row[6],dict) and row[6].get("recognition_generated") is True:
+            hint=(row[7] or {}).get("hint","")
+        payload=new_recognition(hint)
         # A retry is not consent to lose the owner's saved description, quote
         # or acquisition fields if the provider is unavailable. Keep a private
         # recovery copy while the active draft is fenced against approval.
