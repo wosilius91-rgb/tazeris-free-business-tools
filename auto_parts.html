@@ -1465,11 +1465,19 @@ const radar=(()=>{
     try{
      const {requests}=await api('valuation-requests?focus='+encodeURIComponent(item.id));
      if(!admin||session!==sessionGeneration||!article.isConnected||occupied())return;
-     const existing=requests.find(job=>job.id===item.id);
+     let existing=requests.find(job=>job.id===item.id);
      if(existing){
       if(existing.radar_id!==item.id){el('radarFeedStatus').textContent='Registracijos identifikatorius jau naudojamas. Patikrinkite sandėlį.';return;}
       if(existing.status==='completed'){showAdminPage('stock');el('sharedStatus').textContent='Šis radaro automobilis jau įrašytas į sandėlį.';return;}
-      if(existing.status==='rejected'){el('radarFeedStatus').textContent='Susietas juodraštis anksčiau atmestas. Jei automobilį vis dėlto įsigijote, registruokite jį atskirai.';return;}
+      if(existing.status==='rejected'){
+       if(!confirm('Atkurti anksčiau atmestą šio automobilio privatų juodraštį? Nuotraukos ir įvesti duomenys liks, į sandėlį niekas nebus įrašyta.'))return;
+       await api('valuation-requests/'+item.id+'/restore-radar',{edit_revision:existing.edit_revision,confirm:true});
+       if(!admin||session!==sessionGeneration||!article.isConnected||occupied())return;
+       const restored=await api('valuation-requests?focus='+encodeURIComponent(item.id));
+       if(!admin||session!==sessionGeneration||!article.isConnected||occupied())return;
+       existing=restored.requests.find(job=>job.id===item.id);
+       if(!existing||existing.radar_id!==item.id||!['ready','needs_review'].includes(existing.status)){el('radarFeedStatus').textContent='Juodraščio būsena pasikeitė. Atnaujinkite radarą.';return;}
+      }
       openDraft(existing);showAdminPage('valuation');el('sharedUploadStatus').textContent='Atvertas jau išsaugotas šio radaro automobilio juodraštis.';el('sharedValuation').scrollIntoView({block:'start'});return;
      }
      setRadarRegistration(item.id);el('sharedAutoRecognize').checked=false;
