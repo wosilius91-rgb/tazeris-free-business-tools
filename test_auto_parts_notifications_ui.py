@@ -34,6 +34,8 @@ function fixture(options={}) {
   }
   const owner=new Element('sharedAdmin'), panel=new Element(), mount=new Element('notificationSettings');
   owner.hidden=options.ownerHidden===true;panel.hidden=options.panelHidden===true;
+  let activePage=options.activePage||'settings';
+  owner.querySelector=selector=>selector==='[data-admin-panel="'+activePage+'"]:not([hidden])'?panel:null;
   nodes.set(owner.id,owner);nodes.set(mount.id,mount);
   const state={subscription:null,enrolled:options.enrolled===true};
   function subscription(name='fixture-new') {
@@ -49,6 +51,8 @@ function fixture(options={}) {
   }};
   const notification={permission:options.permission||'default',async requestPermission(){calls.permission++;const permission=hooks.permission?await hooks.permission():'granted';notification.permission=permission;return permission}};
   const serviceWorker={
+    controller:{},
+    addEventListener(name,fn){listeners.set('worker:'+name,fn)},
     async getRegistration(){calls.getRegistration++;return hooks.getRegistration?hooks.getRegistration():registration},
     async register(url,data){calls.register++;check(url==='/auto_parts_notifications_sw.js'&&data.scope==='/','Only the application notification worker is registered');if(hooks.register)await hooks.register();return registration},
     get ready(){return hooks.ready?hooks.ready():Promise.resolve(registration)}
@@ -81,7 +85,9 @@ function fixture(options={}) {
     node:id=>nodes.get(id),click:id=>nodes.get(id).click(),
     logout(){owner.hidden=true;notify(owner)},login(){owner.hidden=false;notify(owner)},
     showPanel(){panel.hidden=false;notify(panel)},
-    apiCount:path=>calls.api.filter(x=>x.path===path).length};
+    apiCount:path=>calls.api.filter(x=>x.path===path).length,
+    setActivePage(name){activePage=name},
+    askTarget(path,source=serviceWorker.controller){let reply=null;const port={postMessage(value){reply=value},close(){}};listeners.get('worker:message')?.({source,data:{type:'autovalta-notification-target',path},ports:[port]});return reply}};
 }
 
 (async()=>{
@@ -97,6 +103,20 @@ function fixture(options={}) {
     f=fixture({unsupported:true});await flush();check(f.calls.api.length===0&&f.node('notificationEnable').disabled&&f.node('notificationTest').hidden,'Unsupported browsers do not call registration or notification APIs');
     f=fixture({permission:'denied'});await flush();await f.click('notificationEnable');
     check(f.calls.permission===0&&f.calls.subscribe===0&&f.node('notificationStatus').textContent.includes('užblokuoti'),'Denied permission is explained without another prompt');
+
+    name='notification target handshake';
+    f=fixture({ownerHidden:true});await flush();
+    check(f.askTarget('/valdymas?skiltis=nustatymai')?.active===false,'Signed-out page never confirms a private notification target');
+    f.login();await flush();
+    check(f.askTarget('/valdymas?skiltis=nustatymai')?.active===true,'Visible private panel confirms its target');
+    f.setActivePage('valuation');
+    check(f.askTarget('/valdymas?skiltis=nustatymai')?.active===false,'A registration document never confirms a stale settings target');
+    check(f.askTarget('/valdymas?skiltis=radaras')?.active===false,'Different active panel is not reused');
+    f.setActivePage('radar');
+    check(f.askTarget('/valdymas?skiltis=radaras')?.active===true,'Actual radar panel confirms even after in-document navigation');
+    check(f.askTarget('https://evil.example/steal')?.active===false,'Unknown target is rejected');
+    check(f.askTarget('/valdymas?skiltis=radaras',{})===null,'Messages from a different worker are ignored');
+    check(f.calls.permission===0&&f.calls.subscribe===0,'Target queries never enroll a device');
 
     name='normal explicit lifecycle';
     f=fixture();await flush();await f.click('notificationEnable');
@@ -168,7 +188,11 @@ const origin='https://autovalta-fixture.example';
 const self={location:{origin},addEventListener:(name,fn)=>handlers.set(name,fn),skipWaiting:async()=>{},
  registration:{showNotification:async(title,options)=>shown.push({title,options})},
  clients:{claim:async()=>{},matchAll:async()=>windows,openWindow:async url=>opened.push(url)}};
-vm.runInNewContext(fs.readFileSync(process.argv[1],'utf8'),{self,URL,console});
+class MessageChannel {
+ constructor(){const first={onmessage:null,closed:false,close(){this.closed=true}};
+  this.port1=first;this.port2={postMessage(value){if(!first.closed)queueMicrotask(()=>{if(!first.closed)first.onmessage?.({data:value})})},close(){}}}
+}
+vm.runInNewContext(fs.readFileSync(process.argv[1],'utf8'),{self,URL,console,MessageChannel,setTimeout,clearTimeout});
 async function dispatch(name,data){const work=[];handlers.get(name)({...data,waitUntil:promise=>work.push(promise)});await Promise.all(work);}
 (async()=>{
  for(const payload of [null,[],42,'bad',{url:'https://evil.example/steal',body:'X'.repeat(250),tag:'evil'},
@@ -187,20 +211,24 @@ async function dispatch(name,data){const work=[];handlers.get(name)({...data,wai
  check(shown.at(-1).options.data.url==='/valdymas?skiltis=klientai','Malformed JSON has safe fallback');
  await dispatch('notificationclick',{notification:{data:{url:'https://evil.example/'},close:()=>closed++}});
  check(opened.at(-1)===origin+'/valdymas?skiltis=klientai','Click never opens an external destination');
- windows=[{url:origin+'/valdymas?skiltis=vertinimas',navigate:async url=>{navigated.push(url);throw Error('Unsaved registration must not navigate')},focus:async()=>focused.push('registration')}];
+ // A worker's creation URL may still say settings although the SPA now shows registration.
+ const ownerWindow=(url,active,name)=>({url:origin+url,
+   postMessage(data,ports){check(data.type==='autovalta-notification-target'&&ports.length===1,'Target query uses a private reply channel');ports[0].postMessage({active:data.path===active})},
+   navigate:async url=>{navigated.push(url);throw Error('Owner form must not navigate')},focus:async()=>focused.push(name)});
+ windows=[ownerWindow('/valdymas?skiltis=nustatymai','/valdymas?skiltis=vertinimas','registration')];
  const before=opened.length;
  await dispatch('notificationclick',{notification:{data:{url:'/valdymas?skiltis=nustatymai'},close:()=>closed++}});
- check(navigated.length===0&&focused.length===0&&opened.length===before+1&&opened.at(-1)===origin+'/valdymas?skiltis=nustatymai','Different owner tab is preserved and target opens separately');
- windows.push({url:origin+'/valdymas?skiltis=nustatymai',navigate:async url=>{navigated.push(url);throw Error('Exact target must not reload')},focus:async()=>focused.push('settings')});
+ check(navigated.length===0&&focused.length===0&&opened.length===before+1&&opened.at(-1)===origin+'/valdymas?skiltis=nustatymai','Stale settings creation URL never steals the registration tab');
+ windows.push(ownerWindow('/valdymas?skiltis=vertinimas','/valdymas?skiltis=nustatymai','settings'));
  await dispatch('notificationclick',{notification:{data:{url:'/valdymas?skiltis=nustatymai'},close:()=>closed++}});
- check(navigated.length===0&&focused.join(',')==='settings'&&opened.length===before+1,'Exact target is focused without reload or duplicate tab');
+ check(navigated.length===0&&focused.join(',')==='settings'&&opened.length===before+1,'Confirmed visible target is focused despite stale creation URL');
  windows=[{url:'https://evil.example/valdymas',navigate:async()=>{throw Error('Foreign window must not navigate')},focus:async()=>{}}];
  await dispatch('notificationclick',{notification:{data:{url:'/valdymas?skiltis=klientai'},close:()=>closed++}});
  check(opened.at(-1)===origin+'/valdymas?skiltis=klientai','Foreign windows are ignored');
- windows=[{url:origin+'/valdymas?skiltis=nustatymai',focus:async()=>{throw Error('Closed fixture window')}}];
+ windows=[{...ownerWindow('/valdymas?skiltis=nustatymai','/valdymas?skiltis=nustatymai','closed'),focus:async()=>{throw Error('Closed fixture window')}}];
  await dispatch('notificationclick',{notification:{data:{url:'/valdymas?skiltis=nustatymai'},close:()=>closed++}});
  check(opened.at(-1)===origin+'/valdymas?skiltis=nustatymai','Closed owner window falls back to opening the intended local page');
- windows=[];
+ windows=[{url:origin+'/valdymas?skiltis=radaras',postMessage(){},focus:async()=>{throw Error('Unresponsive document must not be focused')}}];
  await dispatch('notificationclick',{notification:{data:{url:'/valdymas?skiltis=radaras'},close:()=>closed++}});
  check(opened.at(-1)===origin+'/valdymas?skiltis=radaras','Radar test opens private radar in a fresh window');
  check(closed===6,'Notification closes on each click');

@@ -4,6 +4,25 @@
   const owner = document.getElementById('sharedAdmin');
   const panel = mount?.closest('[data-admin-panel]');
   if (!mount || !owner) return;
+  // A notification worker must ask the document which private panel is
+  // actually visible: its stored Client.url may predate SPA navigation.
+  if ('serviceWorker' in navigator && typeof navigator.serviceWorker.addEventListener === 'function') {
+    const targets = new Map([
+      ['/valdymas?skiltis=klientai', 'clients'],
+      ['/valdymas?skiltis=nustatymai', 'settings'],
+      ['/valdymas?skiltis=radaras', 'radar']
+    ]);
+    navigator.serviceWorker.addEventListener('message', event => {
+      if (!event.source || event.source !== navigator.serviceWorker.controller ||
+          event.data?.type !== 'autovalta-notification-target') return;
+      const port = event.ports?.[0], target = targets.get(event.data.path);
+      if (!port) return;
+      const active = !!target && !owner.hidden &&
+        !!owner.querySelector('[data-admin-panel="' + target + '"]:not([hidden])');
+      // Reply only with a boolean. No user data, URLs or form contents.
+      try { port.postMessage({active}); } finally { port.close(); }
+    });
+  }
   const style = document.createElement('style');
   style.textContent = '#notificationSettings{max-width:680px;margin:26px 0;padding:20px;border:1px solid #42505c;border-radius:10px;background:#172029}#notificationSettings h4{margin:0 0 8px;font-size:19px}#notificationSettings p{overflow-wrap:anywhere}#notificationSettings .notification-actions{display:flex;flex-wrap:wrap;gap:8px}#notificationSettings button{width:auto;margin:0;padding:11px 15px;min-height:44px}#notificationSettings .notification-secondary{background:#293c4b;border:1px solid #52687b}#notificationSettings .notification-error{color:#ffc7be}#notificationSettings small{display:block;color:#aebdc9;margin-top:12px;line-height:1.55}@media(max-width:480px){#notificationSettings{padding:16px}#notificationSettings button{width:100%}}';
   document.head.append(style);
