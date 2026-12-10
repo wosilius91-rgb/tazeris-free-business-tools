@@ -678,6 +678,16 @@ if __name__=='__main__':
    logging.warning('AUTOVALTA confirmed contact import: %s',contact_import)
  except Exception as exc:
   logging.warning('AUTOVALTA confirmed contact import: FAIL (%s)',type(exc).__name__)
+ from auto_parts_settings import import_confirmed_email, verify_confirmed_email
+ try:
+  email_import=import_confirmed_email()
+  if email_import in ('applied','already_applied'):
+   logging.warning('AUTOVALTA confirmed email persistence: %s (%s; private projection)',
+                   'PASS' if verify_confirmed_email() else 'FAIL',email_import)
+  elif email_import!='not_configured':
+   logging.warning('AUTOVALTA confirmed email import: %s',email_import)
+ except Exception as exc:
+  logging.warning('AUTOVALTA confirmed email import: FAIL (%s)',type(exc).__name__)
  apply_worker_results()
  server=ThreadingHTTPServer(('0.0.0.0',int(os.getenv('PORT','10000'))),Handler)
  Thread(target=run_private_search_worker,daemon=True).start()

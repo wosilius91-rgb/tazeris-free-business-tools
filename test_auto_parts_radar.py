@@ -182,6 +182,48 @@ class RadarAnonymousHttpTests(unittest.TestCase):
 
 @unittest.skipUnless(os.environ.get("AUTO_PARTS_TEST_DATABASE_URL"), "isolated PostgreSQL required")
 class RadarPostgresTests(unittest.TestCase):
+    def test_confirmed_email_import_preserves_phone_and_other_settings(self):
+        import auto_parts_settings as settings
+        import auto_parts_website as website
+        old = settings.save({"name":"AUTOVALTA","phone":"+37061111111",
+                             "email":"old@autovalta-test.example",
+                             "territory":"Klaipėda","purchase_budget":875,
+                             "services":{"buy":True,"transport":False,"parts":True},
+                             "advertising_plan":{"buy":False,"transport":False},
+                             "transport_details":"Išsaugotas šablonas","revision":0})
+        with patch.dict(os.environ,{settings.EMAIL_IMPORT_KEY:"fixture@autovalta-fixture.lt",
+                                    "AUTO_PARTS_WEBSITE_PUBLIC":"0"}):
+            self.assertEqual(settings.import_confirmed_email(),"applied")
+            current = settings.read()
+            self.assertEqual(current, {**old,"email":"fixture@autovalta-fixture.lt","revision":old["revision"]+1})
+            self.assertTrue(settings.verify_confirmed_email())
+            self.assertFalse(website.public_enabled())
+            self.assertEqual(settings.import_confirmed_email(),"already_applied")
+            self.assertEqual(settings.read(),current)
+            edited=settings.save({"name":current["name"],"phone":current["phone"],
+                                  "email":"updated@autovalta-fixture.lt","territory":current["territory"],
+                                  "purchase_budget":875,"services":current["services"],"revision":current["revision"]})
+            self.assertEqual(settings.import_confirmed_email(),"already_applied")
+            self.assertEqual(settings.read(),edited)
+            self.assertFalse(settings.verify_confirmed_email())
+
+    def test_confirmed_email_import_blocks_public_mode_and_invalid_addresses(self):
+        import auto_parts_settings as settings
+        before=settings.read()
+        with patch.dict(os.environ,{settings.EMAIL_IMPORT_KEY:"fixture@autovalta-fixture.lt",
+                                    "AUTO_PARTS_WEBSITE_PUBLIC":"1"}):
+            self.assertEqual(settings.import_confirmed_email(),"blocked_public")
+        with patch.dict(os.environ,{settings.EMAIL_IMPORT_KEY:"fixture@example.com",
+                                    "AUTO_PARTS_WEBSITE_PUBLIC":"0"}):
+            with self.assertRaises(ValueError):
+                settings.import_confirmed_email()
+        self.assertEqual(settings.read(),before)
+        with patch.dict(os.environ,{settings.EMAIL_IMPORT_KEY:"fixture@autovalta-fixture.lt",
+                                    "AUTO_PARTS_WEBSITE_PUBLIC":"0"}):
+            self.assertEqual(settings.import_confirmed_email(),"applied")
+            self.assertTrue(settings.verify_confirmed_email())
+            self.assertEqual(settings.read(),{**before,"email":"fixture@autovalta-fixture.lt","revision":1})
+
     def test_confirmed_phone_import_preserves_settings_and_never_reapplies(self):
         import auto_parts_settings as settings
         import auto_parts_website as website

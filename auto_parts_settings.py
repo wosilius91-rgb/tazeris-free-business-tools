@@ -135,3 +135,53 @@ def verify_confirmed_phone():
     expected = phone_number(raw)
     current = read()
     return current["phone"] == expected and _contacts(current)[0] == expected and not public_enabled(current)
+
+
+# Independent, one-time owner-authorized email import. No real address in Git.
+EMAIL_IMPORT_KEY = "AUTO_PARTS_CONFIRMED_EMAIL_IMPORT"
+_EMAIL_IMPORT_ID = "confirmed-business-email-v1"
+
+def _confirmed_email(raw):
+    from auto_parts_inquiries import email_address
+    email = email_address(raw)
+    if not email:
+        raise ValueError("Invalid confirmed business email")
+    domain = email.rsplit("@", 1)[1]
+    if domain in ("example.com", "example.org", "example.net") or domain.endswith((".example", ".invalid", ".test")):
+        raise ValueError("Invalid confirmed business email")
+    return email
+
+def import_confirmed_email():
+    import os
+    raw = os.getenv(EMAIL_IMPORT_KEY)
+    if not raw:
+        return "not_configured"
+    if os.getenv("AUTO_PARTS_WEBSITE_PUBLIC") == "1":
+        return "blocked_public"
+    email = _confirmed_email(raw)
+    with store.connection() as conn:
+        initialize(conn)
+        conn.execute("""CREATE TABLE IF NOT EXISTS auto_parts_settings_imports (
+            id text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())""")
+        marker = conn.execute("""INSERT INTO auto_parts_settings_imports (id)
+            VALUES (%s) ON CONFLICT DO NOTHING RETURNING id""", (_EMAIL_IMPORT_ID,)).fetchone()
+        if marker is None:
+            return "already_applied"
+        conn.execute("""INSERT INTO auto_parts_business_settings (singleton,payload,revision)
+            VALUES (true,%s::jsonb,1)
+            ON CONFLICT (singleton) DO UPDATE SET
+              payload=auto_parts_business_settings.payload || jsonb_build_object('email',%s::text),
+              revision=auto_parts_business_settings.revision+1,updated_at=now()
+            WHERE auto_parts_business_settings.payload->>'email' IS DISTINCT FROM %s""",
+            (json.dumps({**deepcopy(DEFAULTS),"email":email}), email, email))
+    return "applied"
+
+def verify_confirmed_email():
+    import os
+    from auto_parts_website import _contacts, public_enabled
+    raw = os.getenv(EMAIL_IMPORT_KEY)
+    if not raw:
+        return False
+    expected = _confirmed_email(raw)
+    current = read()
+    return current["email"] == expected and _contacts(current)[1] == expected and not public_enabled(current)
