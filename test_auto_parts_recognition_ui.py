@@ -83,14 +83,14 @@ window.fetch=async (url,options={})=>{
  }
  if(path.pathname==='/api/valuation-requests'&&method==='POST'){
   window.__queueWrites.push(data);
-  if(!['recognition','search'].includes(data.mode))return response({error:'Explicit upload mode required in fixture'},400);
+  if(!['recognition','search','private_photo'].includes(data.mode))return response({error:'Explicit upload mode required in fixture'},400);
   let job=window.__jobs.find(item=>item.id===data.request_id),created=!job;
   if(job&&(job.mode!==data.mode||job.hint!==data.hint||JSON.stringify(job.photos)!==JSON.stringify(data.photos)))return response({error:'Different immutable upload intent'},409);
   if(!job){
-   const manual=data.mode==='search';if(manual&&data.hint.trim().length<3)return response({error:'Search name too short'},400);
-   job={id:data.request_id,mode:data.mode,hint:data.hint,status:manual?'needs_review':'pending',photo:data.photo,photos:data.photos,edit_revision:0,identity:data.hint?{name:data.hint,description:''}:null,draft:null,search:manual?{state:'queued',name:data.hint,search_id:crypto.randomUUID()}:null,labels:null,recognition:manual?null:{state:'pending',attempts:0,hint:data.hint},created_at:'2026-12-04T12:00:00+00:00'};window.__jobs.unshift(job);
+   const manual=data.mode==='search',privatePhoto=data.mode==='private_photo';if(manual&&data.hint.trim().length<3)return response({error:'Search name too short'},400);
+   job={id:data.request_id,mode:data.mode,hint:data.hint,status:manual||privatePhoto?'needs_review':'pending',photo:data.photo,photos:data.photos,edit_revision:0,identity:data.hint?{name:data.hint,description:''}:null,draft:null,note:privatePhoto?'Nuotraukos išsaugotos privačiai be automatinio atpažinimo. Įrašykite tikslų modelį arba OEM kodą.':null,search:manual?{state:'queued',name:data.hint,search_id:crypto.randomUUID()}:null,labels:null,recognition:manual||privatePhoto?null:{state:'pending',attempts:0,hint:data.hint},created_at:'2026-12-04T12:00:00+00:00'};window.__jobs.unshift(job);
   }
-  const result={ok:true,id:job.id,mode:job.mode,status:job.status,recognition:job.recognition,identity:job.identity,search:job.search,edit_revision:job.edit_revision};
+  const result={ok:true,id:job.id,mode:job.mode,status:job.status,note:job.note,recognition:job.recognition,identity:job.identity,search:job.search,edit_revision:job.edit_revision};
   if(window.__holdQueue){window.__holdQueue=false;await new Promise((resolve,reject)=>{window.__heldQueues.push({resolve,signal:options.signal});if(window.__honorAbort)options.signal?.addEventListener('abort',()=>reject(new DOMException('Synthetic timeout','AbortError')),{once:true})})}
   if(window.__queueFailOnce){window.__queueFailOnce=false;return response({error:'Testinis prarastas atsakymas. Pakartokite veiksmą.'},503)}
   if(window.__holdQueueBody){window.__holdQueueBody=false;const reply=response(result,created?201:200);reply.json=async()=>{await new Promise(resolve=>window.__heldQueueBodies.push({resolve,signal:options.signal}));return clone(result)};return reply}
@@ -334,21 +334,25 @@ frame.addEventListener('load',async()=>{
   w=frame.contentWindow;d=w.document;$=id=>d.getElementById(id);
   await until(()=>$('sharedAdmin')&&!$('sharedAdmin').hidden&&w.__recognitionReads>0&&!$('recognitionOpenSettings').hidden,'unconfigured recognition notice');
   check($('recognitionBanner').textContent.trim().length>20,'Missing connection is clearly explained');
-  choosePhoto();await wait(60);
-  check(w.__uploads.length===0&&w.__queueWrites.length===0,'Without provider authorization selection never starts recognition automatically');
-  check($('sharedAutoRecognize').checked&&$('sharedUploadStatus').textContent.includes('neprijungtas'),'Unavailable automatic recognition explains the actual blocker');
+  choosePhoto();
+  await until(()=>w.__queueWrites.length===1&&!$('sharedUpload').disabled&&!$('sharedValuation').hidden,'photo-only private draft without provider');
+  check(w.__uploads.length===1&&w.__queueWrites[0].mode==='private_photo','Without provider authorization selection stores a private photo rather than starts recognition');
+  check(w.__jobs[0].recognition===null&&w.__jobs[0].search===null&&w.__jobs[0].status==='needs_review','Private photo never starts an external recognition or search job');
+  check($('sharedAutoRecognize').checked&&$('sharedUploadStatus').textContent.includes('OEM'),'Unavailable recognition requests one specific clarification');
+  check($('sharedMarket').value===''&&$('sharedQuick').value===''&&$('sharedCommit').disabled,'Unknown identity has no invented prices or approval');
   check(!$('sharedUploadSearch').disabled,'Manual model search remains available without provider authorization');
   check(/prijung|atpažin/i.test($('recognitionOpenSettings').textContent),'Missing connection offers a settings action');
   $('recognitionOpenSettings').click();
   await until(()=>!d.querySelector('[data-admin-panel="settings"]').hidden,'recognition settings panel');
   check(!$('recognitionSetup').hidden,'Connection form opens from the banner');
-  check(w.__approveWrites.length===0&&w.__queueWrites.length===0,'Setup navigation does not create stock or recognition jobs');
+  check(w.__approveWrites.length===0&&w.__queueWrites.length===1,'Setup navigation does not create stock or additional jobs');
   d.querySelector('[data-admin-page="valuation"]')?.click();
   $('sharedHint').value='President Teddy II';
   choosePhoto();
-  await until(()=>w.__queueWrites.length===1&&!$('sharedValuation').hidden,'known model automatically starts the private fallback');
-  check(w.__queueWrites[0].mode==='search'&&w.__queueWrites[0].hint==='President Teddy II','Unavailable recognition falls back to search by the owner-provided model');
-  check(w.__jobs[0].recognition===null&&w.__jobs[0].search?.state==='queued','Private fallback never sends the photo for recognition');
+  await until(()=>w.__queueWrites.length===2&&!$('sharedValuation').hidden,'known model automatically starts the private fallback');
+  check(w.__queueWrites[1].mode==='search'&&w.__queueWrites[1].hint==='President Teddy II','Unavailable recognition falls back to search by the owner-provided model');
+  const modelJob=w.__jobs.find(job=>job.id===w.__queueWrites[1].request_id);
+  check(modelJob.recognition===null&&modelJob.search?.state==='queued','Private fallback never sends the photo for recognition');
   check(w.__approveWrites.length===0&&w.__items.length===0,'Fallback upload never enters stock without approval');
   check(w.__unexpected.length===0&&w.__errors.length===0,'Unconfigured setup uses only expected APIs');
   result.textContent='PASS '+checks+' recognition browser assertions';
