@@ -227,6 +227,39 @@ class RadarPostgresTests(unittest.TestCase):
         state = radar.state()
         return radar.update_settings({"revision": state["revision"], "settings": {**state["settings"], **values}})
 
+    def test_known_observations_refresh_even_when_new_price_exceeds_filter(self):
+        _, group = self.group()
+        self.settings(max_price=1000, locations=["Klaipėda"])
+        cases = (
+            (lambda raw: radar.ingest(group["id"], raw),
+             listing(31, price=700, title="Testinis automobilis", location="Klaipėda")),
+            (radar.ingest_portal,
+             listing(url="https://autoplius.lt/skelbimai/test-car-12345678.html",
+                     price=700, title="Testinis automobilis", location="Klaipėda")),
+        )
+        for submit, raw in cases:
+            with self.subTest(url=raw["url"]):
+                item = submit(raw)["item"]
+                item = radar.assess_item(item["id"], {"revision": item["revision"],
+                    "resale": 950, "expenses": 100,
+                    "evidence_type": "buyer_offer", "evidence": "Sintetinis pasiūlymas"})["item"]
+                self.assertEqual(radar.items("status=opportunities")["total"], 1)
+                corrected = submit({**raw, "price": 1200, "location": "Vilnius"})
+                self.assertTrue(corrected["accepted"])
+                self.assertTrue(corrected["duplicate"])
+                self.assertEqual(corrected["reason"], "updated_outside_filters")
+                current = corrected["item"]
+                self.assertEqual(current["id"], item["id"])
+                self.assertEqual(current["price"], 1200)
+                self.assertEqual(current["location"], "Vilnius")
+                self.assertIsNone(current["assessment"])
+                self.assertEqual(radar.items("status=opportunities")["total"], 0)
+                self.assertEqual(submit({**raw, "price": 1200, "location": "Vilnius"})["item"], current)
+                sold = radar.update_item(current["id"], {"revision": current["revision"], "status": "sold"})["item"]
+                self.assertEqual(submit({**raw, "price": 1300})["item"]["status"], sold["status"])
+        self.assertEqual(radar.state()["counts"]["all"], 0)
+        self.assertEqual(radar.state()["counts"]["sold"], 2)
+
     def test_owner_assessment_lifecycle_and_exact_source_reimport(self):
         raw = listing(url="https://autoplius.lt/skelbimai/test-car-12345678.html", price=700)
         item = radar.ingest_portal(raw)["item"]
