@@ -567,7 +567,9 @@ el('sharedPhoto').onchange=async()=>{
     if(!admin||session!==sessionGeneration||generation!==uploadGeneration||uploadOperation||commitBusy||el('sharedDraftSave').disabled)return;
     if(recognitionConfigured&&el('sharedAutoRecognize').checked&&!radarRegistrationId){void submitUpload('recognition');return}
     if(el('sharedAutoRecognize').checked&&!radarRegistrationId){
-      el('sharedUploadStatus').textContent='Automatinis atpažinimas neprijungtas arba nepavyko patikrinti prijungimo. Prijunkite Nustatymuose arba išsaugokite privatų juodraštį ir ieškokite pagal modelį.';
+      const model=el('sharedHint').value.trim();
+      if(model.length>=3&&model.length<=200){void submitUpload('search');return;}
+      el('sharedUploadStatus').textContent='Automatinis atpažinimas neprijungtas arba nepavyko patikrinti prijungimo. Prijunkite Nustatymuose arba įrašykite modelį / OEM kodą ir spauskite „Ieškoti kainų pagal pavadinimą“.';
       return;
     }
   }
