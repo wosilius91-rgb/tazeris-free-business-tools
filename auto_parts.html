@@ -244,14 +244,14 @@ function addPublicationView(card,item,generation){
     if(!result.jobs.length&&!result.listings.length)panel.append(para('Išorinių skelbimų nėra.'));
     if(item.kind==='car'&&['available','sold'].includes(item.status)){
       const details=document.createElement('details'),summary=document.createElement('summary');summary.textContent='Susieti jau paskelbtą skelbimą';details.append(summary);
-      details.append(para('Tik esamam Autoplius.lt, Autogidas.lt, Skelbiu.lt arba Facebook Marketplace skelbimui. Nieko nepublikuoja. Naujų skelbimų nekurkite be patvirtintų kontaktų ir leidimų.'));
+      details.append(para('Tik jūsų pačių jau paskelbtam Autoplius.lt, Autogidas.lt, Skelbiu.lt arba Facebook Marketplace pardavimo skelbimui, ne pirkimo šaltiniui radare. Jei anksčiau pranešėte apie uždarymą, tačiau tas pats skelbimas vis dar aktyvus, galite patikslinti jo būseną iš naujo įvesdami nuorodą ir kainą. Nieko nepublikuoja. Naujų skelbimų nekurkite be patvirtintų kontaktų ir leidimų.'));
       const form=document.createElement('form'),urlLabel=document.createElement('label'),priceLabel=document.createElement('label');
       urlLabel.textContent='Originali skelbimo nuoroda';const link=document.createElement('input');link.type='url';link.required=true;link.maxLength=2048;link.placeholder='https://…';link.style.width='100%';urlLabel.append(link);
       priceLabel.textContent='Skelbime matoma faktinė kaina (€)';const price=document.createElement('input');price.type='number';price.required=true;price.min='0.01';price.max='1000000';price.step='0.01';price.style.width='100%';priceLabel.append(price);
       const save=document.createElement('button');save.type='submit';save.textContent='Išsaugoti esamo skelbimo nuorodą';
       form.append(urlLabel,priceLabel,save);details.append(form);panel.append(details);
       form.onsubmit=e=>{e.preventDefault();if(!Object.keys(names).some(platform=>safeLink(link.value.trim(),platform))){status.textContent='Reikalinga tiesioginė Autoplius.lt, Autogidas.lt, Skelbiu.lt arba Facebook Marketplace skelbimo nuoroda.';return}
-        if(confirm('Patvirtinate, kad skelbimas jau paskelbtas ir įvedėte jame matomą kainą? Sistema jo nekurs ir nekeis.'))void submit({action:'link',confirm:true,revision:item.revision,url:link.value.trim(),price:price.value})};
+        if(confirm('Patvirtinate, kad tai jūsų pačių aktyvus pardavimo skelbimas ir įvedėte jame matomą kainą? Sistema jo nekurs ir nekeis.'))void submit({action:'link',confirm:true,revision:item.revision,url:link.value.trim(),price:price.value})};
     }
   }
   button.onclick=async()=>{const session=sessionGeneration;if(busy||!current(session))return;busy=true;button.disabled=true;panel.hidden=true;panel.replaceChildren();status.textContent='Tikrinama…';

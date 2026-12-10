@@ -404,6 +404,14 @@ class EndToEnd(unittest.TestCase):
                 self.assertTrue(all(set(c)=={"item_id","name","platform","status"} for c in closures))
                 self.assertTrue(any(j["action"]=="close" and j["status"]=="blocked" for j in reported["jobs"]))
                 self.assertEqual(post(observed_path,close,200)[0],reported)
+                # Correct a mistaken owner closure if the same listing is
+                # actually still active. The original close intent is retained.
+                reopened=post(observed_path,dict(observation,revision=sold_car["revision"],price="79.00"),200)[0]
+                self.assertEqual(reopened["listings"][0]["status"],"owner_reported_active")
+                self.assertEqual(len([j for j in reopened["jobs"] if j["platform"]=="facebook_marketplace" and j["action"]=="close"]),1)
+                self.assertFalse(any(j["action"] in ("publish","update") and j["status"]=="blocked" for j in reopened["jobs"]))
+                self.assertEqual(post(observed_path,dict(observation,revision=sold_car["revision"],price="79.00"),200)[0],reopened)
+                self.assertEqual(post(observed_path,close,200)[0]["listings"][0]["status"],"owner_reported_closed")
                 # Additional portals may only be linked as owner observations.
                 # A sold car discovered on either portal must immediately appear
                 # in the closure queue without any publish/update intention.

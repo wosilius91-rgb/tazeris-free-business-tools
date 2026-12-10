@@ -790,6 +790,15 @@ class RadarPostgresTests(unittest.TestCase):
         self.assertEqual(len(rows),1)
         self.assertEqual(rows[0][0]['radar_source_id'],key)
         self.assertNotIn('radar_source_id',public_item(dict(rows[0][0],id=key)))
+        # The original seller advert must never become our external sale listing.
+        import auto_parts_publication as publication
+        with store.connection() as conn:
+            revision=conn.execute('SELECT revision FROM auto_parts_inventory WHERE id=%s',(key,)).fetchone()[0]
+        observation={'action':'link','confirm':True,'revision':revision,'url':item['url'],'price':750}
+        with self.assertRaises(publication.PurchaseListingConflict):
+            publication.record_manual_observation(key,observation)
+        with store.connection() as conn:
+            self.assertEqual(conn.execute('SELECT count(*) FROM auto_parts_external_listings WHERE inventory_id=%s AND external_id IS NOT NULL',(key,)).fetchone()[0],0)
         self.assertEqual(next(j for j in queue.list_requests(key) if j['id']==key)['status'],'completed')
 
     def test_rejected_radar_draft_can_be_restored_without_inventory_or_duplicate(self):

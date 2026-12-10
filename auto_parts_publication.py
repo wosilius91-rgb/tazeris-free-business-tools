@@ -13,6 +13,10 @@ LISTING_PLATFORMS = PLATFORMS + MANUAL_PLATFORMS
 # Neither platform is enabled without a documented authorized write integration.
 ENABLED_CONNECTORS = frozenset()
 
+
+class PurchaseListingConflict(ValueError):
+    """The seller's original radar listing is not our own sales listing."""
+
 def validate_job(platform, action, quick_price_cents):
     if platform not in LISTING_PLATFORMS:
         raise ValueError("Unknown platform")
@@ -267,6 +271,15 @@ def record_manual_observation(inventory_id, data):
         payload, revision = item
         if revision != data["revision"] or payload.get("kind") != "car" or payload.get("status") not in ("available", "sold"):
             raise store.InventoryConflict("Inventory changed")
+        if action == "link" and payload.get("radar_source_id"):
+            # Never mistake the original seller's listing for our own advert.
+            # Compare stable source identity, not a mutable title or tracking URL.
+            from auto_parts_radar import initialize as initialize_radar
+            initialize_radar(conn)
+            source = conn.execute("SELECT source_key FROM auto_parts_radar_items WHERE id=%s",
+                                  (payload["radar_source_id"],)).fetchone()
+            if source is None or source[0] == source_key:
+                raise PurchaseListingConflict("Susiekite tik savo pardavimo skelbimą, ne automobilio pirkimo šaltinį.")
         initialize(conn)
         # Serialize attempts to assign the same original to different cars.
         conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s)::bigint)", ("autovalta:listing:" + platform + ":" + external_id,))
@@ -279,16 +292,19 @@ def record_manual_observation(inventory_id, data):
             FROM auto_parts_external_listings WHERE inventory_id=%s AND platform=%s FOR UPDATE""",
             (inventory_id, platform)).fetchone()
         if action == "link":
-            if existing and (existing[0] != external_id or existing[2] != "owner_reported_active"):
+            allowed_states = ("owner_reported_active", "owner_reported_closed") if payload["status"] == "sold" else ("owner_reported_active",)
+            if existing and (existing[0] != external_id or existing[2] not in allowed_states):
                 raise store.InventoryConflict("Existing listing cannot be overwritten")
             if existing is None:
                 conn.execute("""INSERT INTO auto_parts_external_listings
                     (inventory_id,platform,external_id,external_url,status,last_price_cents)
                     VALUES (%s,%s,%s,%s,'owner_reported_active',%s)""",
                     (inventory_id,platform,external_id,url,price))
-            elif existing[1] != url or existing[3] != price:
+            elif existing[1] != url or existing[3] != price or existing[2] == "owner_reported_closed":
+                # A fresh explicit owner observation can correct a mistaken
+                # manual closure; confirmed provider closures stay immutable.
                 conn.execute("""UPDATE auto_parts_external_listings
-                    SET external_url=%s,last_price_cents=%s,updated_at=now()
+                    SET external_url=%s,last_price_cents=%s,status='owner_reported_active',updated_at=now()
                     WHERE inventory_id=%s AND platform=%s""",
                     (url,price,inventory_id,platform))
             if payload["status"] == "available":

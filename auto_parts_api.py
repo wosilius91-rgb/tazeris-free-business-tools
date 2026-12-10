@@ -295,6 +295,8 @@ def handle(h):
                 import auto_parts_publication as publication
                 try:
                     result=publication.record_manual_observation(path.split("/")[3],body(h,8192))
+                except publication.PurchaseListingConflict as exc:
+                    reply(h,409,{"error":str(exc)})
                 except store.InventoryConflict:
                     reply(h,409,{"error":"Skelbimas jau susietas arba automobilio duomenys pasikeitė. Atnaujinkite sandėlį."})
                 else:
