@@ -32,7 +32,10 @@ _OPPORTUNITY_WHERE = """status IN ('new','seen','contacted')
     AND (payload->>'price')::numeric <= %s
     AND payload->'assessment'->>'verification' = 'owner_reported'
     AND (payload->'assessment'->>'purchase')::numeric = (payload->>'price')::numeric
-    AND (payload->'assessment'->>'estimated_profit')::numeric >= 100"""
+    AND (payload->'assessment'->>'estimated_profit')::numeric >= 100
+    AND NOT EXISTS (SELECT 1 FROM auto_parts_inventory AS owned
+        WHERE owned.id=auto_parts_radar_items.id
+        AND owned.payload->>'radar_source_id'=auto_parts_radar_items.id::text)"""
 
 
 def _car_budget(settings):

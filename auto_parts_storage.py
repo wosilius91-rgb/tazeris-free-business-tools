@@ -168,6 +168,12 @@ def approve_valuation(key, data):
         if radar_id is not None:
             if fields["kind"]!="car": raise ValueError("Radaro registracija skirta automobiliui.")
             payload["radar_source_id"]=radar_id
+            # Serialize the approval with radar feed reads and invalidate older
+            # cursors when a candidate becomes an owned vehicle. This does not
+            # assert that its original external listing has been closed.
+            import auto_parts_radar as radar
+            radar.initialize(conn)
+            conn.execute("UPDATE auto_parts_radar_config SET feed_revision=feed_revision+1 WHERE id=1")
         conn.execute("INSERT INTO auto_parts_inventory (id,payload) VALUES (%s,%s::jsonb)",(key,json.dumps(payload,ensure_ascii=False)))
         if "purchase_cost_cents" in payload: cost_audit(conn,key,1,payload)
         import auto_parts_publication as publication

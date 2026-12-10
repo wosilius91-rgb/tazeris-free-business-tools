@@ -687,6 +687,10 @@ class RadarPostgresTests(unittest.TestCase):
         from auto_parts_api import public_item
         item=radar.ingest_portal(listing(title='Testinis automobilis',price=500))['item']
         key=item['id']
+        item=radar.assess_item(key,{'revision':item['revision'],'resale':750,'expenses':50,
+            'evidence_type':'buyer_offer','evidence':'Sintetinis testinis pasiūlymas'})['item']
+        self.assertEqual(radar.items('status=opportunities')['total'],1)
+        self.assertEqual(radar.state()['counts']['opportunities'],1)
         image=BytesIO(); Image.new('RGB',(64,64),'blue').save(image,format='PNG')
         photo='/api/image/'+store.put_image(image.getvalue(),'image/png')
         with self.assertRaises(ValueError):
@@ -705,8 +709,16 @@ class RadarPostgresTests(unittest.TestCase):
                'purchase_cost':500,'purchased_on':datetime.now(timezone.utc).date().isoformat(),'edit_revision':entry['edit_revision']}
         reviewed=queue.save_draft(key,draft)
         approval={**draft,'review_id':reviewed['review_id'],'edit_revision':reviewed['edit_revision']}
+        self.assertEqual(radar.items('status=opportunities')['total'],1)
+        with store.connection() as conn:
+            generation=conn.execute('SELECT feed_revision FROM auto_parts_radar_config WHERE id=1').fetchone()[0]
         self.assertFalse(store.approve_valuation(key,approval)['duplicate'])
         self.assertTrue(store.approve_valuation(key,approval)['duplicate'])
+        self.assertEqual(radar.items('status=opportunities')['total'],0)
+        self.assertEqual(radar.state()['counts']['opportunities'],0)
+        self.assertEqual(radar.items()['items'][0]['status'],item['status'])
+        with store.connection() as conn:
+            self.assertEqual(conn.execute('SELECT feed_revision FROM auto_parts_radar_config WHERE id=1').fetchone()[0],generation+1)
         with store.connection() as conn:
             rows=conn.execute('SELECT payload FROM auto_parts_inventory').fetchall()
         self.assertEqual(len(rows),1)
