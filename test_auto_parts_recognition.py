@@ -1333,6 +1333,35 @@ class ProviderPostgresTests(unittest.TestCase):
         self.assertEqual(calls, [])
         self.assertEqual(store.list_items(), [])
 
+    def test_recognition_retry_does_not_reuse_model_guess_as_owner_hint(self):
+        for hint in ("", "CB"):
+            key = str(uuid.uuid4())
+            queue.enqueue_details(key, [self.photo], hint, mode="recognition")
+            claim = queue.claim_recognition(key)
+            self.assertEqual(claim["hint"], hint)
+            self.assertTrue(queue.finish_recognition(key, claim["token"], {
+                "name": "Nepatikrintas modelio spėjimas", "description": "Testas",
+                "confidence": 0.6, "market": None, "quick": None, "sources": [],
+                "pricing_state": "needs_price"}))
+            # Simulate the legacy retry storing a model guess as its hint.
+            with store.connection() as conn:
+                conn.execute("""UPDATE auto_parts_valuation_queue SET recognition_payload=
+                    recognition_payload || '{"hint":"Ankstesnis spėjimas"}'::jsonb WHERE id=%s""", (key,))
+            retry = queue.enqueue_recognition(key, self.job(key)["edit_revision"])
+            self.assertEqual(retry["recognition"]["hint"], hint)
+            second = queue.claim_recognition(key)
+            self.assertEqual(second["hint"], hint)
+            self.assertTrue(queue.finish_recognition(key, second["token"], error="Provider unavailable"))
+            self.assertEqual(self.job(key)["draft"]["name"], "Nepatikrintas modelio spėjimas")
+            edited = queue.edit_identity(key, "Savininko patikslintas modelis", "",
+                                         expected_revision=self.job(key)["edit_revision"])
+            retry = queue.enqueue_recognition(key, edited["edit_revision"])
+            self.assertEqual(retry["recognition"]["hint"], "Savininko patikslintas modelis")
+            third = queue.claim_recognition(key)
+            self.assertEqual(third["hint"], "Savininko patikslintas modelis")
+            self.assertTrue(queue.finish_recognition(key, third["token"], error="Provider unavailable"))
+            self.assertEqual(store.list_items(), [])
+
     def test_recognition_retry_preserves_private_draft_on_terminal_failure(self):
         key = self.upload()
         original = queue.save_draft(key, {"name": "Savininko detalė", "description": "Patikrinta",
