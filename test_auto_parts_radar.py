@@ -930,6 +930,37 @@ class RadarPostgresTests(unittest.TestCase):
         self.assertEqual(state['listings'][0]['external_id'],'987654321')
         self.assertEqual(state['listings'][0]['status'],'owner_reported_active')
 
+        # Finish the same vehicle lifecycle through the actual HTTP sale endpoint
+        # and PostgreSQL ledger, with no external service calls.
+        linked=publication.record_manual_observation(key,{**observation,
+            'url':'https://autoplius.lt/skelbimai/sintetinis-musu-pardavimas-987654322.html'})
+        self.assertEqual(linked['listings'][0]['status'],'owner_reported_active')
+        self.assertIsNone(load_item_financial_summary(key)['margin_cents'])
+        sell_path='/api/items/'+key+'/sell'
+        sale={'revision':revision,'actual_price':'725.00'}
+        with self.http() as call:
+            self.assertEqual(call(sell_path,sale,authorized=False)[0],401)
+            self.assertEqual(call(sell_path,sale,origin='https://foreign.example')[0],403)
+            status,result,_=call(sell_path,sale)
+            self.assertEqual(status,200)
+            self.assertEqual(result['closure_intents'],'recorded_atomically')
+            self.assertEqual(call(sell_path,sale)[0],409)
+            state=call('/api/items/'+key+'/publications')[1]
+            self.assertEqual(call('/api/items/'+key+'/publications',authorized=False)[0],401)
+        self.assertEqual(state['listings'][0]['status'],'owner_reported_active')
+        closures=[j for j in state['jobs'] if j['action']=='close']
+        self.assertEqual(len(closures),1)
+        self.assertEqual(closures[0]['status'],'blocked')
+        self.assertFalse(any(j['action'] in ('publish','update') and j['status']=='blocked'
+                             for j in state['jobs']))
+        facts=load_item_financial_summary(key)
+        self.assertEqual((facts['status'],facts['actual_sale_cents'],facts['total_cost_cents'],
+                          facts['margin_cents']),('sold',72500,55000,17500))
+        with store.connection() as conn:
+            self.assertEqual(conn.execute('SELECT count(*) FROM auto_parts_sale_audit WHERE item_id=%s',
+                                          (key,)).fetchone()[0],1)
+        self.assertEqual(radar.items('status=opportunities')['total'],0)
+
     def test_rejected_radar_draft_can_be_restored_without_inventory_or_duplicate(self):
         from PIL import Image
         from io import BytesIO
