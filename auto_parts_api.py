@@ -110,6 +110,8 @@ def handle(h):
     try:
         import auto_parts_recognition as recognition
         if recognition.handle(h): return True
+        import auto_parts_meta as meta
+        if meta.handle(h): return True
         import auto_parts_website as website
         if website.handle(h): return True
         import auto_parts_notifications as notifications
