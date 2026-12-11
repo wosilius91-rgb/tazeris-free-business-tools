@@ -25,7 +25,7 @@ _CURSOR_AAD = b"AUTOVALTA public catalog cursor v2\0"
 _UUID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\Z")
 _PUBLIC_SQL = """(SELECT coalesce(jsonb_object_agg(k,v),'{}'::jsonb)
     FROM jsonb_each(payload) AS props(k,v)
-    WHERE k IN ('name','description','quick','status','sold_at','photo','photos'))"""
+    WHERE k IN ('name','description','quick','asking_price','sdk','sdk_reviewed','status','sold_at','photo','photos'))"""
 
 
 class CatalogQueryError(ValueError):
@@ -138,7 +138,8 @@ def _order_key(key, created, price, order):
 
 
 def renderable(item):
-    name, price = item.get("name"), item.get("quick")
+    name = item.get("name")
+    price = item.get("asking_price" if item.get("kind") == "car" else "quick")
     try:
         return (isinstance(name, str) and bool(name.strip()) and type(price) in (int, float)
                 and math.isfinite(price) and price > 0)
@@ -180,15 +181,18 @@ def page(query=""):
         # can fail the complete page or subtly change public visibility.
         text_columns = ",payload->'name',payload->'description'" if options["q"] else ",payload->'name',NULL"
         rows = conn.execute("SELECT id,created_at,payload->'status',payload->'sold_at',"
-                            "payload->'website_visible',payload->'kind',payload->'quick'" + text_columns +
+                            "payload->'website_visible',payload->'kind',"
+                            "CASE WHEN payload->>'kind'='car' THEN payload->'asking_price' ELSE payload->'quick' END,"
+                            "payload->'sdk',payload->'sdk_reviewed'" + text_columns +
                             " FROM auto_parts_inventory WHERE created_at<=%s "
                             "AND payload->>'status' IN ('available','sold') "
                             "AND payload->'website_visible' IS DISTINCT FROM 'false'::jsonb", (snapshot,)).fetchall()
         candidates, available_keys, available_car_keys = [], set(), set()
-        for key, created, status, sold_at, visible, kind, price, name, description in rows:
-            if not _visible({"status": status, "sold_at": sold_at, "website_visible": visible}, now):
-                continue
-            if not renderable({"name": name, "quick": price}):
+        for key, created, status, sold_at, visible, kind, price, sdk, sdk_reviewed, name, description in rows:
+            price_key = "asking_price" if kind == "car" else "quick"
+            item = {"status": status, "sold_at": sold_at, "website_visible": visible, "kind": kind,
+                    price_key: price, "name": name, "sdk": sdk, "sdk_reviewed": sdk_reviewed}
+            if not _visible(item, now) or not renderable(item):
                 continue
             kind = "car" if kind == "car" else "part"
             if options["kind"] != "all" and options["kind"] != kind:

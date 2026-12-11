@@ -99,6 +99,8 @@ class CatalogPostgresTests(unittest.TestCase):
                  "status": "available", "photo": PHOTO, "photos": [PHOTO],
                  "purchase_cost_cents": 87654321, "market": 987654.32, "cost_note": "PRIVATE_COST_SENTINEL",
                  "sources": [{"url": "https://private-source.invalid/secret"}], "private_notes": "PRIVATE_NOTES_SENTINEL"}
+        if value["kind"] == "car":
+            value.update(asking_price=value["quick"] + 200, sdk="TESTCODE", sdk_reviewed=True)
         value.update(updates)
         return value
 
@@ -125,24 +127,41 @@ class CatalogPostgresTests(unittest.TestCase):
             cursor = page["next_cursor"]
 
     @contextmanager
-    def http(self):
+    def http(self, real_login=False):
         import auto_parts_api as api
         import auto_parts_auth as auth
         from auto_parts_server import Handler
-        token = auth.issue_session()
-        api.register_session(token)
+        token = ''
+        if not real_login:
+            token = auth.issue_session()
+            api.register_session(token)
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
-        def call(path, owner=False):
+        def call(path, owner=False, data=None):
             client = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=5)
             try:
-                client.request("GET", path, headers={"Cookie": "auto_parts_session=" + token} if owner else {})
+                headers = {"Cookie": "auto_parts_session=" + token} if owner else {}
+                if data is not None:
+                    headers.update({"Origin": ORIGIN, "Content-Type": "application/json"})
+                client.request("POST" if data is not None else "GET", path,
+                               body=json.dumps(data) if data is not None else None, headers=headers)
                 response = client.getresponse()
                 return response.status, response.read(), dict(response.getheaders())
             finally:
                 client.close()
         try:
+            if real_login:
+                import hashlib
+                from http.cookies import SimpleCookie
+                password = "isolated-catalog-test-only"
+                salt = bytes.fromhex("abcdef0123456789abcdef0123456789")
+                digest = hashlib.pbkdf2_hmac("sha256", password.encode(), salt, 600000)
+                with patch.dict(os.environ, {"AUTO_PARTS_PASSWORD_HASH": f"{salt.hex()}:600000:{digest.hex()}"}):
+                    status, raw, headers = call("/api/login", data={"password": password})
+                self.assertEqual(status, 200, raw)
+                token = SimpleCookie(headers["Set-Cookie"])["auto_parts_session"].value
+                self.assertTrue(json.loads(call("/api/session", owner=True)[1])["admin"])
             yield call
         finally:
             server.shutdown()
@@ -169,9 +188,68 @@ class CatalogPostgresTests(unittest.TestCase):
             values, pages = self.all_pages(sort=sort, kind="car")
             expected = {key for key in self.visible if self.rows[key]["kind"] == "car"}
             self.assertEqual({value["id"] for value in values}, expected)
-            self.assertEqual([value["quick"] for value in values], sorted([self.rows[key]["quick"] for key in expected], reverse=reverse))
+            self.assertEqual([value["asking_price"] for value in values], sorted([self.rows[key]["asking_price"] for key in expected], reverse=reverse))
             self.assertTrue(all(page["total"] == len(expected) for page in pages))
             self.assertNotIn("featured", pages[0])
+
+    def test_car_offer_uses_reviewed_asking_and_sdk_and_never_uses_quick_price(self):
+        self.insert(801, name="Pasiūlymas be kodo", kind="car", quick=550, asking_price=700)
+        self.insert(802, name="Pasiūlymas su kodu", kind="car", quick=550, asking_price=700,
+                    sdk="TESTCODE", sdk_reviewed=True)
+        self.insert(803, name="Pasiūlymas pigesnis", kind="car", quick=600, asking_price=650,
+                    sdk="TESTCODE", sdk_reviewed=True)
+        page = catalog.page("q=Pasi%C5%ABlymas&kind=car&sort=low")
+        self.assertEqual([x["id"] for x in page["items"]], [key(803), key(802)])
+        self.assertIsNone(catalog.detail(key(801)))
+        for row in (page["items"][1], catalog.detail(key(802))):
+            self.assertEqual((row["asking_price"], row["sdk"]), (700, "TESTCODE"))
+            self.assertNotIn("quick", row)
+            self.assertNotIn("sdk_reviewed", row)
+
+    def test_owner_login_reviewed_offer_private_catalog_sort_and_sale(self):
+        car = key(811)
+        other = key(812)
+        self.insert(811, name="SDK eigos automobilis", kind="car", market=800, quick=550,
+                    description="Važiuojantis.\nSDK: OLDOWNER", sdk="OLDOWNER")
+        self.insert(812, name="SDK eigos palyginimas", kind="car", quick=750,
+                    asking_price=650, sdk="TESTCODE", sdk_reviewed=True)
+        from auto_parts_api import load_item
+        with patch.dict(os.environ, {"AUTO_PARTS_WEBSITE_PUBLIC": "0"}), self.http(real_login=True) as call:
+            route = "/api/items/" + car + "/car-offer"
+            detail = "/api/website/items/" + car
+            listing = "/api/website/items?q=SDK+eigos&kind=car&sort=low"
+            revision = load_item(car)["revision"]
+            offer = {"revision": revision, "asking_price": 700, "sdk": "TESTCODE", "confirm": True}
+            self.assertEqual(call(route, data=offer)[0], 401)
+            self.assertEqual(call(detail)[0], 401)
+            self.assertEqual(call(detail, owner=True)[0], 404)
+            self.assertEqual(call(route, owner=True, data={**offer, "confirm": False})[0], 400)
+            status, raw, _ = call(route, owner=True, data=offer)
+            self.assertEqual(status, 200, raw)
+            saved = json.loads(raw)
+            self.assertFalse(saved["published"])
+            self.assertEqual(call(route, owner=True, data=offer)[0], 409)
+            self.assertEqual(load_item(car)["quick"], 550)
+            status, raw, _ = call(listing, owner=True)
+            self.assertEqual(status, 200, raw)
+            rows = json.loads(raw)["items"]
+            self.assertEqual([x["id"] for x in rows], [other, car])
+            item = json.loads(call(detail, owner=True)[1])["item"]
+            self.assertEqual((item["asking_price"], item["sdk"]), (700, "TESTCODE"))
+            self.assertNotIn("quick", item)
+            self.assertNotIn("OLDOWNER", item["description"])
+            self.assertNotIn("sdk_reviewed", item)
+            self.assertEqual(call(detail)[0], 401)
+            status, raw, _ = call("/api/items/" + car + "/sell", owner=True,
+                                  data={"revision": saved["revision"], "actual_price": 680})
+            self.assertEqual(status, 200, raw)
+            sold = load_item(car)
+            self.assertEqual((sold["status"], sold["actual_price_cents"], sold["quick"]), ("sold", 68000, 550))
+            self.assertEqual(call(route, owner=True, data={**offer, "revision": sold["revision"]})[0], 409)
+            item = json.loads(call(detail, owner=True)[1])["item"]
+            self.assertEqual(item["status"], "sold")
+            self.assertNotIn("actual_price_cents", item)
+            self.assertEqual(call(detail)[0], 401)
 
     def test_unicode_normalized_literal_search_finds_last_page_item(self):
         for query in ("  žibintas  ", "ŽIBINTAS", "z\u030cibintas", "50%", "A_B"):
@@ -263,7 +341,8 @@ class CatalogPostgresTests(unittest.TestCase):
     def test_equal_date_and_price_ties_use_uuid_for_stable_cursors(self):
         tied_date = self.now - timedelta(milliseconds=1)
         for number in range(1000, 1030):
-            self.insert(number, created=tied_date, name="Vienoda prekė", quick=15.25)
+            self.insert(number, created=tied_date, name="Vienoda prekė", quick=15.25,
+                        **({"asking_price": 15.25} if number % 5 == 0 else {}))
         first = catalog.page("q=Vienoda&sort=low")
         second = catalog.page(urlencode({"q": "vienoda", "sort": "low", "cursor": first["next_cursor"]}))
         actual = [row["id"] for row in first["items"] + second["items"]]

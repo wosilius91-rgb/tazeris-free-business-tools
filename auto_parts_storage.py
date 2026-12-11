@@ -275,6 +275,18 @@ def insert_item(payload, request_id=None, search_id=None, edit_revision=None):
                 SET status='completed',note=NULL,updated_at=now() WHERE id=%s""", (key,))
     return key
 
+def save_car_offer(key, offer, revision):
+    """Owner-reviewed sale data; this does not queue publishing or open the site."""
+    with connection() as conn:
+        row=conn.execute("""UPDATE auto_parts_inventory
+            SET payload=payload || %s::jsonb,revision=revision+1
+            WHERE id=%s AND revision=%s AND payload->>'kind'='car' AND payload->>'status'='available'
+            RETURNING revision""",(json.dumps(offer),key,revision)).fetchone()
+        if not row:
+            raise InventoryConflict("Missing current car or conflicting revision")
+    return row[0]
+
+
 def update_item(key, payload, revision):
     with connection() as conn:
         row = conn.execute("UPDATE auto_parts_inventory SET payload=%s::jsonb, revision=revision+1 WHERE id=%s AND revision=%s RETURNING revision", (json.dumps(payload,ensure_ascii=False),key,revision)).fetchone()
@@ -319,7 +331,11 @@ def correct_sale(key, actual_price_cents, revision):
 def update_cost(key, fields, revision):
     from auto_parts_finance import cost_audit
     with connection() as conn:
-        row=conn.execute("UPDATE auto_parts_inventory SET payload=payload || %s::jsonb,revision=revision+1 WHERE id=%s AND revision=%s RETURNING revision,payload",(json.dumps(fields),key,revision)).fetchone()
+        row=conn.execute("""UPDATE auto_parts_inventory SET payload=(
+            CASE WHEN payload->>'kind' IS DISTINCT FROM %s
+              THEN payload - 'asking_price' - 'sdk' - 'sdk_reviewed' ELSE payload END
+            ) || %s::jsonb,revision=revision+1 WHERE id=%s AND revision=%s RETURNING revision,payload""",
+            (fields["kind"],json.dumps(fields),key,revision)).fetchone()
         if not row: raise InventoryConflict("Missing item or conflicting revision")
         cost_audit(conn,key,row[0],row[1])
         return row[0]

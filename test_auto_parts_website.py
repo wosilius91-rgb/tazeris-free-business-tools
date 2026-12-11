@@ -29,7 +29,7 @@ CAR = "33333333-3333-4333-8333-333333333333"
 FIXTURE = {"items": [
     {"id": RADIO, "name": "Dacia radijas", "description": "Tik testinis radijo įrašas", "quick": 34.56, "status": "available", "kind": "part", "photos": [PHOTO, PHOTO2]},
     {"id": SOLD, "name": "Parduotas starteris", "description": "Testinė parduota detalė", "quick": 27, "status": "sold", "kind": "part", "photos": [PHOTO]},
-    {"id": CAR, "name": "Testinis automobilis", "description": "Testinė transporto priemonė", "quick": 490, "status": "available", "kind": "car", "photos": []},
+    {"id": CAR, "name": "Testinis automobilis", "description": "Testinė transporto priemonė", "asking_price": 700, "sdk": "TESTCODE", "status": "available", "kind": "car", "photos": []},
 ]}
 
 MOCK = r"""<script>
@@ -40,7 +40,7 @@ const fixtureVariant=new URLSearchParams(location.search).get('fixture')||'priva
 window.__itemsFailure=fixtureVariant==='catalog-failure';
 window.__stock=FIXTURE.items;
 if(fixtureVariant==='long-name')window.__stock[0].name='Testinė detalė '+'Ž'.repeat(200-'Testinė detalė '.length);
-if(fixtureVariant==='large')window.__stock=Array.from({length:500},(_,i)=>({id:(i+1).toString(16).padStart(8,'0')+'-0000-4000-8000-000000000000',name:i===499?'Retas testinis žibintas':'Testinė prekė '+String(i+1).padStart(3,'0'),description:'Tik sintetinė prekė '+(i+1),quick:500-i,status:'available',kind:i%5===0?'car':'part',photos:['/api/image/'+'a'.repeat(64),'/api/image/'+'b'.repeat(64)]}));
+if(fixtureVariant==='large')window.__stock=Array.from({length:500},(_,i)=>({id:(i+1).toString(16).padStart(8,'0')+'-0000-4000-8000-000000000000',name:i===499?'Retas testinis žibintas':'Testinė prekė '+String(i+1).padStart(3,'0'),description:'Tik sintetinė prekė '+(i+1),quick:500-i,asking_price:500-i,sdk:'TESTCODE',status:'available',kind:i%5===0?'car':'part',photos:['/api/image/'+'a'.repeat(64),'/api/image/'+'b'.repeat(64)]}));
 window.__copyCalls=[];window.__shareCalls=[];window.__clipboardMode='success';window.__shareMode='success';window.__resolveCopy=null;window.__resolveShare=null;
 Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{window.__copyCalls.push(text);if(window.__clipboardMode==='failure')throw new DOMException('Fixture copy denied','NotAllowedError');if(window.__clipboardMode==='pending')await new Promise(resolve=>window.__resolveCopy=resolve)}}});
 Object.defineProperty(navigator,'share',{configurable:true,value:async data=>{window.__shareCalls.push(data);if(window.__shareMode==='cancel')throw new DOMException('Fixture share cancelled','AbortError');if(window.__shareMode==='failure')throw new DOMException('Fixture share denied','NotAllowedError');if(window.__shareMode==='pending')await new Promise(resolve=>window.__resolveShare=resolve)}});
@@ -58,7 +58,7 @@ window.fetch=async (url,options={})=>{
   if(window.__badCursorOnce&&path.searchParams.has('cursor')){window.__badCursorOnce=false;return response({error:'Kursorius nebegalioja'},400)}
   const query=(path.searchParams.get('q')||'').trim().toLocaleLowerCase('lt'),kind=path.searchParams.get('kind')||'all',sort=path.searchParams.get('sort')||'default';
   const rows=(window.__empty?[]:window.__stock).filter(item=>(kind==='all'||item.kind===kind)&&(!query||(item.name+' '+item.description).toLocaleLowerCase('lt').includes(query)));
-  if(sort==='low')rows.sort((a,b)=>a.quick-b.quick);if(sort==='high')rows.sort((a,b)=>b.quick-a.quick);
+  const price=item=>item.kind==='car'?item.asking_price:item.quick;if(sort==='low')rows.sort((a,b)=>price(a)-price(b));if(sort==='high')rows.sort((a,b)=>price(b)-price(a));
   const offset=Number((path.searchParams.get('cursor')||'fixture:0').split(':')[1]),next=offset+24;
   const page={items:rows.slice(offset,next),total:rows.length,has_more:next<rows.length,next_cursor:next<rows.length?'fixture:'+next:null};
   if(!query&&kind==='all'&&sort==='default'&&!offset)page.featured=(window.__empty?[]:window.__stock).find(item=>item.status==='available')||null;

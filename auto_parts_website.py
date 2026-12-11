@@ -156,8 +156,8 @@ def config():
 
 
 def _visible(item, now):
-    from auto_parts_domain import public_visible
-    if item.get("website_visible") is False:
+    from auto_parts_domain import public_visible, reviewed_car_offer
+    if item.get("website_visible") is False or (item.get("kind") == "car" and not reviewed_car_offer(item)):
         return False
     try:
         return public_visible(item, now)

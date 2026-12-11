@@ -64,7 +64,7 @@ def _product_id(query):
 
 
 def _price(item):
-    value = item.get("quick")
+    value = item.get("asking_price" if item.get("kind") == "car" else "quick")
     if isinstance(value, bool):
         return None
     try:

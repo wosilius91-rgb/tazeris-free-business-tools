@@ -2,6 +2,7 @@
 from datetime import datetime, timezone, timedelta
 from calendar import monthrange
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+import re
 
 def money(value):
     try:
@@ -11,6 +12,26 @@ def money(value):
         return int(d.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP) * 100)
     except (InvalidOperation, TypeError):
         raise ValueError("Neteisinga kaina") from None
+
+def review_car_offer(asking_price, sdk):
+    if type(asking_price) not in (int, float) or not isinstance(sdk, str):
+        raise ValueError("Invalid car offer")
+    amount = money(asking_price)
+    code = sdk.strip().upper()
+    if amount <= 0 or Decimal(str(asking_price)) * 100 != amount or not re.fullmatch(r"[A-Z]{8}", code):
+        raise ValueError("Invalid asking price or SDK")
+    return {"asking_price": amount / 100, "sdk": code, "sdk_reviewed": True}
+
+
+def reviewed_car_offer(item):
+    if item.get("kind") != "car" or item.get("sdk_reviewed") is not True:
+        return None
+    try:
+        offer = review_car_offer(item.get("asking_price"), item.get("sdk"))
+    except ValueError:
+        return None
+    return offer if offer["sdk"] == item.get("sdk") else None
+
 
 def quick_sale_cents(market_cents):
     """The owner's chosen default is 20 percent below the suggested market price."""
