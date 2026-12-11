@@ -855,7 +855,7 @@ def handle(h):
         elif h.command == "POST" and path == "/api/radar/portal":
             result = ingest_portal(body(h, 32768))
         elif h.command == "POST" and assessment:
-            result = assess_item(assessment.group(1), body(h, 8192))
+            result = assess_item(assessment.group(1), body(h, 16384))
         elif h.command == "POST" and item:
             result = update_item(item.group(1), body(h, 2048))
         elif h.command == "POST" and path == "/api/radar/monitoring":
