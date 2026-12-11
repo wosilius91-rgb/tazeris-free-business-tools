@@ -117,11 +117,11 @@ frame.addEventListener('load',async()=>{
   check(!!draftButton&&stock.querySelectorAll('.manual-listing-draft').length===1,'Only available car gets manual draft');
   draftButton.click();await until(()=>!car.querySelector('.manual-listing-draft').hidden);
   let draft=car.querySelector('textarea');
-  check(draft.readOnly&&draft.value.includes('Testinis VW Golf')&&draft.value.includes('750')&&!draft.value.includes('900')&&!draft.value.includes('500'),'Draft contains quick-sale price, not market or cost');
+  check(draft.readOnly&&draft.value.includes('Testinis VW Golf')&&draft.value.includes('900')&&!draft.value.includes('750')&&!draft.value.includes('500'),'Car draft contains target market price, not quick-sale price or cost');
   check(draft.value.includes('<b>Testas</b>')&&!car.querySelector('.manual-listing-draft b'),'Draft is plain text, not executable markup');
   check(!draft.value.includes('+370')&&!draft.value.includes('autovalta.lt'),'No invented or configured contacts added');
   check(car.textContent.includes('Skelbimas nepaskelbtas'),'Manual draft never claims publication');
-  w.__stock[0]={...testCar,quick:700,revision:2};draftButton.click();
+  w.__stock[0]={...testCar,market:850,revision:2};draftButton.click();
   await until(()=>!draftButton.disabled);
   check(car.querySelector('.manual-listing-draft').hidden&&draft.value===''&&car.textContent.includes('duomenys pasikeitė'),'Stale price prevents preparing draft');
   w.__stock[0]={...testCar,status:'sold',revision:2};draftButton.click();

@@ -129,8 +129,8 @@ button {background:#42a5f5;color:#071b2e} a{color:#8bcaff}
 <h4>Gauti skelbimai</h4>
 <details id="radarManualEditor"><summary>Pridėti rastą skelbimą rankiniu būdu</summary><p class="radar-help">Įveskite tik tai, ką matote originaliame skelbime. Nieko nepublikuojame ir Facebook neskaitome automatiškai. Taikomos išsaugotos atrankos taisyklės; kainos ar vietovės nežinant palikite tuščia.</p><form id="radarManualForm"><fieldset id="radarManualFields" class="radar-fields" disabled><label for="radarManualGroup">Išsaugota įjungta grupė</label><select id="radarManualGroup" required></select><label for="radarManualUrl">Originali grupės skelbimo nuoroda</label><input id="radarManualUrl" type="url" required maxlength="2048" inputmode="url" autocomplete="off" placeholder="https://www.facebook.com/groups/…/posts/…"><label for="radarManualTitle">Skelbimo pavadinimas</label><input id="radarManualTitle" required maxlength="200" autocomplete="off"><label for="radarManualText">Skelbimo tekstas (be asmens kontaktų)</label><textarea id="radarManualText" rows="3" maxlength="4000"></textarea><div class="radar-pair"><div><label for="radarManualPrice">Kaina (€)</label><input id="radarManualPrice" inputmode="decimal" maxlength="12"></div><div><label for="radarManualLocation">Vietovė</label><input id="radarManualLocation" maxlength="120"></div></div><button type="submit" id="radarManualSave">Išsaugoti radare</button></fieldset></form><p id="radarManualStatus" class="radar-message" role="status" aria-live="polite"></p></details>
 <details id="radarPortalEditor"><summary>Pridėti automobilį iš portalų ar Facebook</summary><p class="radar-help">Rankinis įvedimas: nukopijuokite originalaus Autoplius, Autogidas, Skelbiu, Marketplace arba Facebook grupės skelbimo adresą ir įrašykite pardavėjo nurodytą kainą. Iš anksto pridėti grupės nereikia. Sistema tik išsaugo duomenis ir taiko jūsų taisykles; skelbimų automatiškai netikrina.</p><form id="radarPortalForm"><fieldset id="radarPortalFields" class="radar-fields" disabled><label for="radarPortalUrl">Originali skelbimo nuoroda arba bendrinimo tekstas</label><textarea id="radarPortalUrl" rows="2" required maxlength="4096" autocomplete="off" spellcheck="false"></textarea><p class="radar-help">Galite įklijuoti visą programėlės bendrinimo tekstą su viena originalia nuoroda. Išsaugoma tik nuoroda, ne visas tekstas. Kainą ir automobilio duomenis patikrinkite patys.</p><label for="radarPortalTitle">Markė, modelis, metai</label><input id="radarPortalTitle" required maxlength="200" autocomplete="off"><div class="radar-pair"><div><label for="radarPortalPrice">Pardavėjo kaina (€)</label><input id="radarPortalPrice" inputmode="decimal" maxlength="12"></div><div><label for="radarPortalLocation">Vietovė</label><input id="radarPortalLocation" maxlength="120"></div></div><label for="radarPortalText">Būklė ir pastabos (be kontaktų)</label><textarea id="radarPortalText" rows="3" maxlength="4000"></textarea><button type="submit">Išsaugoti radare</button></fieldset></form><p id="radarPortalStatus" class="radar-message" role="status" aria-live="polite"></p></details>
-<div id="radarTabs" class="radar-tabs" role="group" aria-label="Skelbimų būsena"><button type="button" data-radar-status="all" aria-pressed="true">Visi neparduoti</button><button type="button" data-radar-status="opportunities" aria-pressed="false">Atrinkti ≥100 €</button><button type="button" data-radar-status="new" aria-pressed="false">Nauji</button><button type="button" data-radar-status="seen" aria-pressed="false">Peržiūrėti</button><button type="button" data-radar-status="contacted" aria-pressed="false">Susisiekta</button><button type="button" data-radar-status="dismissed" aria-pressed="false">Atmesti</button><button type="button" data-radar-status="sold" aria-pressed="false">Parduoti</button></div>
-<p class="radar-help" id="radarOpportunityNote">Atrinkti: savininko pagrįstas numatomas pelnas bent 100 €, pirkimo kaina iki 1 000 € (arba jūsų nustatytos ribos). Tai ne garantuotas pelnas.</p><div class="radar-toolbar"><div><label for="radarSearch">Paieška gautuose skelbimuose</label><input id="radarSearch" type="search" maxlength="200" autocomplete="off" placeholder="Pavadinimas, tekstas, vietovė…"><label for="radarSort">Rikiuoti</label><select id="radarSort"><option value="price">Pigiausi pirmiausia</option><option value="recent">Naujausi pirmiausia</option></select></div><button id="radarRefresh" type="button" class="secondary-button">Atnaujinti sąrašą</button></div>
+<div id="radarTabs" class="radar-tabs" role="group" aria-label="Skelbimų būsena"><button type="button" data-radar-status="all" aria-pressed="true">Visi neparduoti</button><button type="button" data-radar-status="opportunities" aria-pressed="false">Savininko patikrinti ≥100 €</button><button type="button" data-radar-status="new" aria-pressed="false">Nauji</button><button type="button" data-radar-status="seen" aria-pressed="false">Peržiūrėti</button><button type="button" data-radar-status="contacted" aria-pressed="false">Susisiekta</button><button type="button" data-radar-status="dismissed" aria-pressed="false">Atmesti</button><button type="button" data-radar-status="sold" aria-pressed="false">Parduoti</button></div>
+<p class="radar-help" id="radarOpportunityNote">Atrinkti: savininko pagrįstas kainų skirtumas bent 100 €, pirkimo kaina iki 1 000 € (arba jūsų nustatytos ribos). Tai bruto kainų skirtumas, ne grynasis pelnas.</p><div class="radar-toolbar"><div><label for="radarSearch">Paieška gautuose skelbimuose</label><input id="radarSearch" type="search" maxlength="200" autocomplete="off" placeholder="Pavadinimas, tekstas, vietovė…"><label for="radarSort">Rikiuoti</label><select id="radarSort"><option value="price">Pigiausi pirmiausia</option><option value="recent">Naujausi pirmiausia</option></select></div><button id="radarRefresh" type="button" class="secondary-button">Atnaujinti sąrašą</button></div>
 <p id="radarFeedStatus" class="radar-message" role="status" aria-live="polite"></p><button id="radarFeedRetry" class="secondary-button" type="button" hidden>Pakartoti</button>
 <div id="radarList" class="radar-feed" aria-busy="false"></div><div class="radar-pagination"><span id="radarPage" class="radar-help"></span><button id="radarMore" type="button" class="secondary-button" hidden>Rodyti daugiau</button></div>
 </div>
@@ -147,15 +147,15 @@ const euro=n=>Number(n).toFixed(2)+' €';
 // A private, reviewed text draft only. No platform call, contact disclosure or publishing.
 function manualListingDraft(item){
   if(!item||item.status!=='available'||item.kind!=='car'||typeof item.name!=='string'||!item.name.trim()||
-     typeof item.quick!=='number'||!Number.isFinite(item.quick)||item.quick<=0||item.quick>1000000||
-     Math.abs(item.quick*100-Math.round(item.quick*100))>0.000001)return null;
-  return [item.name.trim(),'Kaina: '+euro(item.quick),typeof item.description==='string'?item.description.trim():''].filter(Boolean).join('\n\n');
+     typeof item.market!=='number'||!Number.isFinite(item.market)||item.market<=0||item.market>1000000||
+     Math.abs(item.market*100-Math.round(item.market*100))>0.000001)return null;
+  return [item.name.trim(),'Kaina: '+euro(item.market),typeof item.description==='string'?item.description.trim():''].filter(Boolean).join('\n\n');
 }
 function addManualListingDraft(card,item,generation){
   if(!manualListingDraft(item))return;
   const button=document.createElement('button');button.type='button';button.textContent='Paruošti skelbimo tekstą';
   const view=document.createElement('div');view.hidden=true;view.className='manual-listing-draft';
-  const note=document.createElement('p');note.className='panelNote';note.textContent='Privatus juodraštis. Nieko neskelbiame. Prieš naudodami patikrinkite aprašymą, asmens duomenis, kontaktus ir leidimus.';
+  const note=document.createElement('p');note.className='panelNote';note.textContent='Privatus juodraštis su patvirtinta siektina rinkos kaina, ne greito pardavimo orientyru. Nieko neskelbiame. Prieš naudodami patikrinkite aprašymą, asmens duomenis, kontaktus ir leidimus.';
   const field=document.createElement('textarea');field.rows=6;field.readOnly=true;field.style.width='100%';field.setAttribute('aria-label','Privatus skelbimo tekstas');
   const select=document.createElement('button');select.type='button';select.className='secondary-button';select.textContent='Pažymėti tekstą kopijavimui';
   select.onclick=()=>{if(admin&&generation===catalogGeneration&&card.isConnected&&!view.hidden){field.focus();field.select();field.setSelectionRange(0,field.value.length)}};
@@ -1289,7 +1289,7 @@ for(const button of document.querySelectorAll('[data-customer-service]'))button.
 
 // The radar is owner-only and deliberately has no connection, polling, or notification side effects.
 const radar=(()=>{
- const statusNames={all:'Visi neparduoti',opportunities:'Atrinkti ≥100 €',new:'Nauji',seen:'Peržiūrėti',contacted:'Susisiekta',dismissed:'Atmesti',sold:'Parduoti (patvirtinta)'};
+ const statusNames={all:'Visi neparduoti',opportunities:'Savininko patikrinti ≥100 €',new:'Nauji',seen:'Peržiūrėti',contacted:'Susisiekta',dismissed:'Atmesti',sold:'Parduoti (patvirtinta)'};
  const idPattern=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
  const requests=new Set();let state=null,stateRead=null,write=null,listRead=null,rows=[],nextCursor=null,total=null,filter='all',searchTimer=null,searchVersion=0,loaded=false,retryMore=false,conflict=false,groupId=null,groupAttemptId=null,groupOffset=0,groupMatchCount=0;
  const groupPageSize=25;
@@ -1364,7 +1364,7 @@ const radar=(()=>{
  function acceptState(data,replaceForms=false){
   if(!data||!Number.isInteger(data.revision)||!data.settings||!Array.isArray(data.groups)||!data.counts||!['include','exclude','locations'].every(key=>Array.isArray(data.settings[key])))throw Error('Nepavyko perskaityti radaro nustatymų. Atnaujinkite.');
   if(state&&data.revision<state.revision)return;
-  state=data;el('radarOpportunityNote').textContent='Atrinkti: savininko pagrįstas numatomas pelnas bent 100 €, pirkimo kaina iki '+euro(data.opportunity_budget??data.settings.max_price??1000)+'. Tai ne garantuotas pelnas.';const selection=el('radarManualGroup').value;el('radarManualGroup').replaceChildren();for(const group of data.groups){if(group.enabled===true&&idPattern.test(group.id)){const option=node('option',text(group.name));option.value=group.id;el('radarManualGroup').append(option)}}if(Array.from(el('radarManualGroup').options).some(o=>o.value===selection))el('radarManualGroup').value=selection;renderGroups();
+  state=data;el('radarOpportunityNote').textContent='Atrinkti: savininko pagrįstas kainų skirtumas bent 100 €, pirkimo kaina iki '+euro(data.opportunity_budget??data.settings.max_price??1000)+'. Tai bruto kainų skirtumas, ne grynasis pelnas.';const selection=el('radarManualGroup').value;el('radarManualGroup').replaceChildren();for(const group of data.groups){if(group.enabled===true&&idPattern.test(group.id)){const option=node('option',text(group.name));option.value=group.id;el('radarManualGroup').append(option)}}if(Array.from(el('radarManualGroup').options).some(o=>o.value===selection))el('radarManualGroup').value=selection;renderGroups();
   for(const button of el('radarTabs').querySelectorAll('button')){const key=button.dataset.radarStatus,count=data.counts[key];button.textContent=statusNames[key]+(Number.isInteger(count)&&count>=0?' · '+count:'')}
   el('radarLastChecked').textContent=data.last_checked_at&&customerDate(data.last_checked_at)?'Paskutinį kartą tikrinta: '+customerDate(data.last_checked_at):'Grupės dar netikrintos.';
   if(replaceForms){fillSettings(data.settings);resetGroup();el('radarGroupEditor').open=data.groups.length===0;conflict=false;el('radarConflict').hidden=true;el('radarGroupStatus').textContent='';el('radarSettingsStatus').textContent=''}
@@ -1461,27 +1461,42 @@ const radar=(()=>{
   const published=customerDate(item.published_at||''),seen=customerDate(item.first_seen_at||'');if(published)article.append(node('p','Paskelbta: '+published,'radar-meta'));else if(seen)article.append(node('p','Gauta: '+seen,'radar-meta'));
   const url=safeFacebook(item.url)||safePortal(item.url);if(url){const original=node('a',item.group?.id===null?'Atverti originalų skelbimą ↗':'Atverti originalą „Facebook“ ↗','radar-original');original.href=url;original.target='_blank';original.rel='noopener noreferrer';article.append(original)}else article.append(node('p','Tinkama originalo nuoroda nepateikta.','radar-help'));
   if(item.status!=='sold'&&typeof item.price==='number'&&Number.isFinite(item.price)){
-   const a=item.assessment,details=node('details',''),summary=node('summary','Pelningumo vertinimas');
-   details.append(summary,node('p','Tik savininko vertinimas, ne garantuotas pelnas. Tikslas: bent 100 € iki mokesčių po tiesioginių išlaidų.','radar-help'));
-   if(a&&typeof a.estimated_profit==='number'){
-    details.append(node('p','Numatomas pelnas: '+euro(a.estimated_profit)+' · '+(a.target_met?'Tikslas pasiektas':'Tikslas nepasiektas'),'radar-meta'),node('p','Savininko pagrindimas: '+text(a.evidence),'radar-copy'));
-    if(Object.hasOwn(a,'max_purchase_price'))details.append(node('p',a.max_purchase_price===null?'100 € tikslas nepasiekiamas net gavus automobilį nemokamai.':'Didžiausia pirkimo kaina pagal šį vertinimą: '+euro(a.max_purchase_price),'radar-meta'));
-    summary.textContent='Numatomas pelnas: '+euro(a.estimated_profit);
-   }
-   const form=node('form',''),resale=node('input',''),expenses=node('input',''),kind=node('select',''),evidence=node('textarea',''),submit=node('button','Išsaugoti vertinimą','secondary-button');
-   function field(label,input){const wrap=node('label',label);wrap.append(input);form.append(wrap)}
-   for(const [label,input,value] of [['Greito pardavimo kaina, €',resale,a?.resale],['Išlaidos su rezervu (remontas, parvežimas, skelbimai), €',expenses,a?.expenses]]){
-    input.type='text';input.inputMode='decimal';input.required=true;input.maxLength=12;input.value=value==null?'':String(value);field(label,input);
-   }
-   for(const [value,label] of [['comparable','Patikrinti panašūs skelbimai'],['buyer_offer','Faktinis pirkėjo pasiūlymas']]){const option=node('option',label);option.value=value;kind.append(option)}
-   kind.value=a?.evidence_type||'comparable';field('Kainos pagrindas',kind);evidence.required=true;evidence.maxLength=1000;evidence.value=text(a?.evidence);evidence.placeholder='Nuorodos arba pasiūlymo faktai';field('Kainos pagrindimas',evidence);
+   const a=item.assessment,details=node('details',''),summary=node('summary','Kainų skirtumo vertinimas');
+   details.append(summary,node('p','Tik savininko pagrįstas vertinimas. Atrankai taikomas bent 100 € bruto kainų skirtumas, be išlaidų ar rezervo. Tai nėra garantuotas pardavimas ar grynasis pelnas.','radar-help'));
+   if(a&&typeof a.gross_difference==='number'){
+    const reviewed=a.review_confirmed===true;
+    const cap=typeof state?.opportunity_budget==='number'?state.opportunity_budget:null;
+    const withinBudget=cap!==null&&item.price<=cap;
+    details.append(node('p','Siektina pardavimo kaina: '+euro(a.target_resale)+' · Greito pardavimo orientyras: '+(a.resale==null?'Nežinomas':euro(a.resale)),'radar-meta'),
+      node('p','Bruto kainų skirtumas: '+euro(a.gross_difference)+' · '+(!reviewed?'Nepatvirtintas vertinimas':!a.target_met?'100 € tikslas nepasiektas':!withinBudget?'Pirkimo biudžetas nepatvirtintas arba viršytas':'100 € tikslas pagal savininko vertinimą'),'radar-meta'),
+      node('p','Minimali pardavimo kaina 100 € skirtumui: '+euro(a.minimum_sale_price),'radar-meta'),node('p','Metalo laužo išėjimas: nepatvirtintas, jei nėra faktinio supirkėjo pasiūlymo.','radar-help'),node('p','Savininko pagrindimas: '+text(a.evidence),'radar-copy'));
+    if(!reviewed)details.append(node('p','Pirkimo riba nepatvirtinta – peržiūrėkite kainų palyginimus.','radar-help'));
+    else if(a.max_purchase_price===null)details.append(node('p','100 € tikslas nepasiekiamas net gavus automobilį nemokamai.','radar-meta'));
+    else if(typeof a.max_purchase_price==='number'){
+     details.append(node('p','Ekonominė pirkimo riba: '+euro(a.max_purchase_price),'radar-meta'));
+     if(cap!==null)details.append(node('p','Didžiausia pirkimo kaina pagal biudžetą: '+euro(Math.min(cap,a.max_purchase_price)),'radar-meta'));
+    }
+    summary.textContent=(reviewed?'Bruto kainų skirtumas: ':'Nepatvirtintas kainų skirtumas: ')+euro(a.gross_difference);
+   }else details.append(node('p','Nepatvirtinta – dar nėra kainų pagrindimo.','radar-help'));
+   const form=node('form',''),resale=node('input',''),target=node('input',''),kind=node('select',''),evidence=node('textarea',''),urls=node('textarea',''),review=node('input',''),submit=node('button','Išsaugoti vertinimą','secondary-button');
+   function field(label,input){const wrap=node('label',label);wrap.append(input);form.append(wrap);return wrap}
+   target.type='text';target.inputMode='decimal';target.required=true;target.maxLength=12;target.value=a?.target_resale==null?'':String(a.target_resale);field('Rinkos pagrįsta siektina pardavimo kaina, €',target);
+   resale.type='text';resale.inputMode='decimal';resale.maxLength=12;resale.value=a?.resale==null?'':String(a.resale);field('Greito pardavimo orientyras, € (nebūtina)',resale);
+   if(a?.expenses!=null)form.append(node('p','Ankstesnės išlaidos išsaugotos: '+euro(a.expenses)+'. Atrankai jos nenaudojamos.','radar-help'));
+   for(const [value,label] of [['comparable','Panašūs originalūs skelbimai'],['buyer_offer','Faktinis pirkėjo pasiūlymas']]){const option=node('option',label);option.value=value;kind.append(option)}
+   kind.value=a?.evidence_type||'comparable';field('Kainos pagrindas',kind);
+   evidence.required=true;evidence.maxLength=1000;evidence.value=text(a?.evidence);evidence.placeholder='Palyginkite modelį, variklį, ridą, TA, būklę ir regioną; pagrįskite kainą arba aprašykite faktinį pirkėjo pasiūlymą.';field('Kainos pagrindimas',evidence);
+   urls.rows=3;urls.maxLength=10000;urls.value=Array.isArray(a?.comparable_urls)?a.comparable_urls.join('\n'):'';urls.placeholder='Bent 2 skirtingi aktyvūs originalai, po vieną nuorodą eilutėje';const urlsLabel=field('Palyginamų skelbimų nuorodos (iki 5)',urls);
+   function updateEvidenceKind(){urlsLabel.hidden=kind.value!=='comparable'}kind.onchange=updateEvidenceKind;updateEvidenceKind();
+   review.type='checkbox';review.checked=false;field('Patikrinau kainos įrodymus, palyginau būklę, TA, variklį, ridą ir vietovę (arba turiu faktinį pasiūlymą). Patvirtinu savo vertinimą.',review);
    submit.type='submit';form.append(submit);details.append(form);article.append(details);
    form.onsubmit=async e=>{
     e.preventDefault();if(!admin||session!==sessionGeneration||!article.isConnected||write||stateRead||listRead||conflict)return;
     const parse=input=>{const value=input.value.trim().replace(',','.');return /^[0-9]{1,7}(?:\.[0-9]{1,2})?$/.test(value)?Number(value):null};
-    const sale=parse(resale),cost=parse(expenses);
-    if(sale===null||cost===null||!evidence.value.trim()){el('radarFeedStatus').textContent='Įrašykite abi sumas ir kainos pagrindimą.';return}
-    const saved=await change('items/'+item.id+'/assessment',{revision:item.revision,resale:sale,expenses:cost,evidence_type:kind.value,evidence:evidence.value.trim()},'radarFeedStatus',data=>{
+    const sale=parse(target),quick=resale.value.trim()?parse(resale):null;
+    if(sale===null||(resale.value.trim()&&quick===null)||!evidence.value.trim()){el('radarFeedStatus').textContent='Įrašykite siektiną pardavimo kainą ir pagrindimą.';return}
+    const originals=kind.value==='comparable'?urls.value.split(/\r?\n/).map(value=>value.trim()).filter(Boolean):[];
+    const saved=await change('items/'+item.id+'/assessment',{revision:item.revision,target_resale:sale,resale:quick,evidence_type:kind.value,evidence:evidence.value.trim(),comparable_urls:originals,review_confirmed:review.checked},'radarFeedStatus',data=>{
      if(!data.item||data.item.id!==item.id||!data.item.assessment)throw Error('Vertinimo nepavyko perskaityti.');
      el('radarFeedStatus').textContent='Privatus vertinimas išsaugotas.';
     },true);
