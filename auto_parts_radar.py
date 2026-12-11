@@ -28,10 +28,12 @@ CURSOR_TTL = 1800
 MAX_PRICE = Decimal("1000000")
 DEFAULT_CAR_BUDGET = 1000
 MIN_CAR_PROFIT = Decimal("100")
+CAR_COST_FIELDS = ("repair", "collection", "preparation", "transaction", "reserve")
 # An opportunity is only an owner-assessed candidate, not an independently verified offer.
 _OPPORTUNITY_WHERE = """status IN ('new','seen','contacted')
     AND (payload->>'price')::numeric <= %s
     AND payload->'assessment'->>'verification' = 'owner_reported'
+    AND payload->'assessment'->'review_confirmed' = 'true'::jsonb
     AND (payload->'assessment'->>'purchase')::numeric = (payload->>'price')::numeric
     AND (payload->'assessment'->>'estimated_profit')::numeric >= 100
     AND NOT EXISTS (SELECT 1 FROM auto_parts_inventory AS owned
@@ -747,7 +749,10 @@ def assess_item(key, data):
     preserves it because the observation hash excludes the assessment.
     """
     key = _identifier(key)
-    _object(data, ("revision", "resale", "expenses", "evidence_type", "evidence"))
+    legacy_fields = {"revision", "resale", "expenses", "evidence_type", "evidence"}
+    review_fields = {"cost_breakdown", "comparable_urls", "review_confirmed"}
+    if not isinstance(data, dict) or set(data) not in (legacy_fields, legacy_fields | review_fields):
+        raise RadarError("Patikrinkite vertinimo laukus.")
     expected = _revision(data["revision"])
     resale, expenses = _money(data["resale"]), _money(data["expenses"])
     if resale is None or expenses is None:
@@ -755,6 +760,31 @@ def assess_item(key, data):
     if data["evidence_type"] not in ("comparable", "buyer_offer"):
         raise RadarError("Pasirinkite kainos pagrindą.")
     evidence = _text(data["evidence"], 1000, "Kainos pagrindimas", required=True, multiline=True)
+    # Older clients may still save arithmetic, but lack the explicit review
+    # and cost evidence needed to enter the opportunity filter.
+    reviewed = data.get("review_confirmed", False)
+    if type(reviewed) is not bool:
+        raise RadarError("Patikrinkite vertinimo patvirtinimą.")
+    breakdown = data.get("cost_breakdown")
+    if breakdown is not None:
+        _object(breakdown, CAR_COST_FIELDS)
+        breakdown = {field: _money(breakdown[field]) for field in CAR_COST_FIELDS}
+        if any(value is None for value in breakdown.values()):
+            raise RadarError("Nurodykite kiekvieną išlaidų sumą, įskaitant rezervą.")
+        total = sum((Decimal(str(value)) for value in breakdown.values()), Decimal(0))
+        if total != Decimal(str(expenses)):
+            raise RadarError("Bendra išlaidų suma nesutampa su išlaidų eilutėmis.")
+    if reviewed and breakdown is None:
+        raise RadarError("Patvirtinimui reikia visų išlaidų eilučių ir rezervo.")
+    raw_urls = data.get("comparable_urls", [])
+    if not isinstance(raw_urls, list) or len(raw_urls) > 5:
+        raise RadarError("Pateikite iki penkių originalių palyginamų skelbimų nuorodų.")
+    comparable_sources = {}
+    for value in raw_urls:
+        original, source, _ = portal_original(value)
+        comparable_sources.setdefault(source, original)
+    if reviewed and data["evidence_type"] == "comparable" and len(comparable_sources) < 2:
+        raise RadarError("Patvirtinimui reikia bent dviejų skirtingų originalių palyginamų skelbimų.")
     with store.connection() as conn:
         initialize(conn)
         _config(conn, write=True)
@@ -766,14 +796,17 @@ def assess_item(key, data):
         purchase = payload["price"]
         if purchase is None or existing[2] == "sold":
             raise RadarError("Vertinti galima tik neparduotą skelbimą su nurodyta kaina.")
+        if portal_original(payload["url"])[1] in comparable_sources:
+            raise RadarError("Vertinamas skelbimas negali būti savo paties kainos palyginimas.")
         net_resale = Decimal(str(resale)) - Decimal(str(expenses))
         profit = net_resale - Decimal(str(purchase))
         ceiling = net_resale - MIN_CAR_PROFIT
         assessment = {"purchase": purchase, "resale": resale, "expenses": expenses,
-                      "estimated_profit": float(profit), "target_met": profit >= MIN_CAR_PROFIT,
-                      "max_purchase_price": float(ceiling) if ceiling >= 0 else None,
+                      "estimated_profit": float(profit), "target_met": reviewed and profit >= MIN_CAR_PROFIT,
+                      "max_purchase_price": float(ceiling) if reviewed and ceiling >= 0 else None,
                       "evidence_type": data["evidence_type"], "evidence": evidence,
-                      "verification": "owner_reported"}
+                      "verification": "owner_reported", "review_confirmed": reviewed,
+                      "cost_breakdown": breakdown, "comparable_urls": list(comparable_sources.values())}
         if payload.get("assessment") != assessment:
             payload["assessment"] = assessment
             conn.execute("""UPDATE auto_parts_radar_items SET payload=%s::jsonb,
