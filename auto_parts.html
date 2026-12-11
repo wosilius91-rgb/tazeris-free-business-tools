@@ -70,6 +70,7 @@ button {background:#42a5f5;color:#071b2e} a{color:#8bcaff}
 <label for="sharedPhoto">Prekės nuotraukos (iki 6)</label><input id="sharedPhoto" type="file" multiple accept="image/jpeg,image/png,image/webp"><p class="panelNote">Pridėkite bendrą vaizdą ir aiškią modelio etiketę, jei ji yra. Venkite veidų, asmens dokumentų, kontaktų ir kitų privačių duomenų nuotraukose bei pavadinime.</p><div class="valuation-actions"><button id="sharedUploadCar" type="button">Registruoti automobilį</button><button id="sharedUpload" type="button">Atpažinti ir paruošti aprašymą</button><button id="sharedUploadSearch" class="secondary-button" type="button">Ieškoti kainų pagal pavadinimą</button></div><p id="uploadActionNote" class="panelNote">Atpažinimas ruošia aprašymą ir kainų pasiūlymą pagal rastus šaltinius. Paieška pagal pavadinimą arba OEM kodą pateikia skelbimus jūsų peržiūrai.</p>
 <div id="radarRegistrationNote" class="valuation-notice" hidden><span>Registracija susieta su radaro skelbimu. </span><button type="button" class="secondary-button" id="radarRegistrationCancel">Atsieti skelbimą</button></div><p id="sharedUploadStatus" class="valuation-notice" role="status"></p><img id="sharedPreview" alt="Įkelta prekės nuotrauka" hidden><div id="sharedExtraPreview"></div>
 <div id="sharedValuation" hidden><h3>Prekės juodraštis</h3><p id="sharedRecognitionNote" class="panelNote" role="status"></p>
+<button id="sharedRadarPrices" type="button" class="secondary-button" hidden>Perkelti siūlomas kainas iš radaro</button>
 <label for="sharedName">Prekės pavadinimas</label><input id="sharedName" maxlength="200" placeholder="Prekės pavadinimas ir tikslus modelis, jei žinomas">
 <label for="sharedDescription">Aprašymas</label><textarea id="sharedDescription" maxlength="10000" placeholder="Prekės aprašymas lietuviškai" rows="6"></textarea>
 <div class="valuation-prices"><div><label for="sharedMarket">Rinkos kaina (€)</label><input id="sharedMarket" inputmode="decimal" placeholder="Dar nenustatyta"></div><div><label for="sharedQuick">Greito pardavimo kaina (€)</label><input id="sharedQuick" inputmode="decimal" placeholder="Dar nenustatyta"></div></div><p class="panelNote">Automobiliui abi kainas patvirtinkite patys pagal realius pasiūlymus. Dalių vertinime greito pardavimo kainos pasiūlymas gali būti 20 % mažesnis už rinkos kainą.</p><div id="sharedSources"></div>
@@ -423,6 +424,7 @@ function updateApprovalState(){
   el('sharedApprovalNote').textContent=proposalConflict?'Pasirinkite, kurią juodraščio versiją išsaugoti.':reason||'Viskas paruošta jūsų patvirtinimui. Įrašius prekė bus matoma sandėlyje.';
 }
 function editProposal(){
+  el('sharedRadarPrices').hidden=true;
   proposalDirty=true;searchGeneration++;waitingPhotoDraft=null;activeSearch=null;sharedQuote=null;
   updateApprovalState();
 }
@@ -434,6 +436,32 @@ function setRadarRegistration(id){
   radarRegistrationId=id;el("radarRegistrationNote").hidden=!id;
 }
 el("radarRegistrationCancel").onclick=()=>{if(!admin||uploadOperation||uploadAttempt||commitBusy)return;setRadarRegistration(null);el("sharedUploadStatus").textContent="Radaro sąsaja atšaukta. Naują automobilį galite registruoti atskirai.";};
+function offerRadarDraftPrices(job){
+  const button=el('sharedRadarPrices'),market=el('sharedMarket'),quick=el('sharedQuick'),notice=el('sharedRecognitionNote');
+  if(job.id!==job.radar_id||job.status!=='needs_review'||job.draft||job.edit_revision!==0||market.value||quick.value)return;
+  button.hidden=false;
+  const session=sessionGeneration,generation=uploadGeneration,version=searchGeneration;
+  const current=()=>admin&&session===sessionGeneration&&generation===uploadGeneration&&version===searchGeneration&&
+    submissionId===job.id&&draftRevision===0&&!proposalDirty&&!market.value&&!quick.value&&el('sharedKind').value==='car';
+  button.onclick=async()=>{
+    if(!current()||button.disabled)return;
+    button.disabled=true;
+    try{
+      const data=await api('radar/items/'+encodeURIComponent(job.id)+'/draft-prices');
+      if(!current())return;
+      const s=data.suggestion;
+      if(s?.radar_id!==job.id||!Number.isFinite(s.target)||s.target<=0){
+        button.hidden=true;notice.textContent='Aktualių patvirtintų radaro kainų nėra. Įveskite kainas pagal dabartinę automobilio būklę.';return;
+      }
+      market.value=String(s.target);
+      quick.value=Number.isFinite(s.quick)&&s.quick>0&&s.quick<=s.target?String(s.quick):'';
+      quickAuto=false;
+      editProposal();
+      notice.textContent='Siūlomos kainos perkeltos iš jūsų patikrinto radaro vertinimo. Patikrinkite pagal dabartinę būklę. Faktinę įsigijimo kainą įveskite atskirai.';
+    }catch(e){if(current())notice.textContent='Radaro kainų patikrinti nepavyko. Galite bandyti dar kartą arba įvesti patys.'}
+    finally{if(session===sessionGeneration&&generation===uploadGeneration)button.disabled=false}
+  };
+}
 function openDraft(job, hint='',keepLocalCosts=false){
   setRadarRegistration(null);
   const costs=keepLocalCosts?[...localCostEdits].map(id=>[id,el(id).value]):[];
@@ -474,6 +502,7 @@ function openDraft(job, hint='',keepLocalCosts=false){
     }
   }
   for(const [id,value] of costs){el(id).value=value;localCostEdits.add(id)}
+  offerRadarDraftPrices(job);
   updateApprovalState();
 }
 async function refreshRequests(catalogFresh=false){
@@ -556,6 +585,7 @@ function clearQuote(){
   el('sharedEvidence').replaceChildren();
 }
 function resetUpload(){
+  const radarPrices=el('sharedRadarPrices');radarPrices.hidden=true;radarPrices.disabled=false;radarPrices.onclick=null;
   uploadGeneration++;
   clearQuote();
   el('sharedConflict').hidden=true;el('sharedConflict').replaceChildren();
@@ -1557,7 +1587,7 @@ const radar=(()=>{
      setRadarRegistration(item.id);
      el('sharedHint').value=text(item.title).slice(0,200);
      showAdminPage('valuation');
-     el('sharedUploadStatus').textContent='Pavadinimas perkeltas iš radaro. Patikrinkite markę ir modelį, pridėkite savo nuotraukas. Faktinę savikainą ir pardavimo kainas įveskite patys.';
+     el('sharedUploadStatus').textContent='Pavadinimas perkeltas iš radaro. Pridėkite savo nuotraukas. Atvertame juodraštyje galėsite perkelti aktualias peržiūrėtas pardavimo kainas; faktinę savikainą įveskite patys.';
      el('sharedHint').scrollIntoView({block:'center'});
     }catch(e){if(admin&&session===sessionGeneration&&article.isConnected)el('radarFeedStatus').textContent='Nepavyko patikrinti registracijos. '+e.message;}
     finally{if(admin&&session===sessionGeneration&&article.isConnected)controls();}

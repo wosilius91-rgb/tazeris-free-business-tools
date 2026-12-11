@@ -459,6 +459,38 @@ assert.equal(groupSearchText('https://www.facebook.com/groups/synthetic-487/').i
             run = subprocess.run([NODE, str(path)], capture_output=True, text=True, timeout=10)
             self.assertEqual(run.returncode, 0, run.stderr)
 
+    @unittest.skipUnless(NODE, 'Node unavailable')
+    def test_radar_price_use_preserves_actual_cost_and_local_edit(self):
+        content = (ROOT / 'auto_parts.html').read_text(encoding='utf-8')
+        helper = content.split('function offerRadarDraftPrices(', 1)[1].split('function openDraft(', 1)[0]
+        harness = r"""
+import assert from 'node:assert/strict';
+const ids={},el=id=>ids[id]??={value:'',hidden:true,disabled:false};
+let admin=true,sessionGeneration=1,uploadGeneration=1,searchGeneration=1,submissionId='test',draftRevision=0,proposalDirty=false,quickAuto=true;
+const editProposal=()=>{proposalDirty=true;searchGeneration++};
+let resolve;
+const api=path=>{assert.equal(path,'radar/items/test/draft-prices');return new Promise(r=>resolve=r)};
+const job={id:'test',radar_id:'test',status:'needs_review',edit_revision:0};
+el('sharedKind').value='car';el('sharedPurchaseCost').value='350';
+offerRadarDraftPrices(job);
+const button=el('sharedRadarPrices');assert.equal(button.hidden,false);
+let task=button.onclick();
+el('sharedMarket').value='720';editProposal();
+resolve({suggestion:{radar_id:'test',target:700,quick:550}});
+await task;assert.equal(el('sharedMarket').value,'720');
+assert.equal(el('sharedQuick').value,'');assert.equal(el('sharedPurchaseCost').value,'350');
+el('sharedMarket').value='';proposalDirty=false;
+offerRadarDraftPrices(job);
+task=button.onclick();resolve({suggestion:{radar_id:'test',target:700,quick:550}});await task;
+assert.equal(el('sharedMarket').value,'700');assert.equal(el('sharedQuick').value,'550');
+assert.equal(el('sharedPurchaseCost').value,'350');assert.equal(quickAuto,false);
+"""
+        with tempfile.TemporaryDirectory() as temp:
+            path = pathlib.Path(temp) / 'radar-price-suggestions.mjs'
+            path.write_text('function offerRadarDraftPrices(' + helper + harness, encoding='utf-8')
+            run = subprocess.run([NODE, str(path)], capture_output=True, text=True, timeout=10)
+            self.assertEqual(run.returncode, 0, run.stderr)
+
     def run_browser(self, path, label, minimum):
         report = {'event': threading.Event()}
         with fixture_server(report) as base, browser_profile() as profile, tempfile.TemporaryFile() as logs:

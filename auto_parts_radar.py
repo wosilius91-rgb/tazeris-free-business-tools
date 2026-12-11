@@ -751,6 +751,40 @@ def items(query=""):
                 "next_cursor": _cursor(options, config[2], rows[-1]) if has_more else None}
 
 
+def _reviewed_draft_prices(payload):
+    """Expose just private sale suggestions, never the seller's asking price."""
+    assessment = payload.get("assessment")
+    if not isinstance(assessment, dict) or assessment.get("review_confirmed") is not True:
+        return None
+    if assessment.get("purchase") != payload.get("price") or payload.get("price") is None:
+        return None
+    try:
+        target = _money(assessment.get("target_resale"))
+        quick = _money(assessment.get("resale"))
+    except RadarError:
+        return None
+    if not target:
+        return None
+    return {"target": target, "quick": quick if quick and quick <= target else None}
+
+
+def draft_prices(key):
+    key = _identifier(key)
+    from auto_parts_valuation_queue import initialize as initialize_queue
+    with store.connection() as conn:
+        initialize(conn)
+        initialize_queue(conn)
+        source = conn.execute("""SELECT r.payload,r.revision FROM auto_parts_radar_items r
+            JOIN auto_parts_valuation_queue q ON q.id=r.id
+            WHERE r.id=%s AND r.status NOT IN ('sold','dismissed')
+            AND q.upload_intent->>'radar_id'=r.id::text AND q.status='needs_review'
+            AND q.rejected_at IS NULL AND q.edit_revision=0 AND q.draft_payload IS NULL
+            AND NOT EXISTS (SELECT 1 FROM auto_parts_inventory i WHERE i.id=r.id)""",(key,)).fetchone()
+        if not source or not (prices := _reviewed_draft_prices(source[0])):
+            return {"suggestion": None}
+        return {"suggestion": dict(prices, radar_id=key, radar_revision=source[1])}
+
+
 def update_item(key, data):
     key = _identifier(key)
     _object(data, ("revision", "status"))
@@ -876,7 +910,8 @@ def handle(h):
         group = re.fullmatch(r"/api/radar/groups/([^/]+)(/delete)?", path)
         item = re.fullmatch(r"/api/radar/items/([^/]+)", path)
         assessment = re.fullmatch(r"/api/radar/items/([^/]+)/assessment", path)
-        known = path in ("/api/radar/state", "/api/radar/settings", "/api/radar/groups", "/api/radar/items", "/api/radar/manual", "/api/radar/portal", "/api/radar/monitoring") or group or item or assessment
+        suggestions = re.fullmatch(r"/api/radar/items/([^/]+)/draft-prices", path)
+        known = path in ("/api/radar/state", "/api/radar/settings", "/api/radar/groups", "/api/radar/items", "/api/radar/manual", "/api/radar/portal", "/api/radar/monitoring") or group or item or assessment or suggestions
         if not known:
             reply(h, 404, {"error": "Radaro veiksmas nerastas."})
             return True
@@ -886,6 +921,8 @@ def handle(h):
             result = state()
         elif h.command == "GET" and path == "/api/radar/items":
             result = items(parsed.query)
+        elif h.command == "GET" and suggestions:
+            result = draft_prices(suggestions.group(1))
         elif h.command == "POST" and path == "/api/radar/settings":
             result = update_settings(body(h, 32768))
         elif h.command == "POST" and path == "/api/radar/groups":

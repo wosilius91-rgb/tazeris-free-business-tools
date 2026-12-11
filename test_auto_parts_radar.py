@@ -914,6 +914,37 @@ class RadarPostgresTests(unittest.TestCase):
         with store.connection() as conn:
             self.assertEqual(conn.execute("SELECT count(*) FROM auto_parts_inventory").fetchone()[0], 0)
 
+    def test_linked_car_draft_reads_only_current_reviewed_sale_suggestions(self):
+        from PIL import Image
+        from io import BytesIO
+        import auto_parts_valuation_queue as queue
+        raw=listing(title="Testinis automobilis",price=400,
+                    url="https://autoplius.lt/skelbimai/testinis-automobilis-123456789.html")
+        item=radar.ingest_portal(raw)["item"]
+        key=item["id"]
+        self.assertIsNone(radar.draft_prices(key)["suggestion"])
+        image=BytesIO(); Image.new("RGB",(64,64),"blue").save(image,format="PNG")
+        photo="/api/image/"+store.put_image(image.getvalue(),"image/png")
+        queue.enqueue_details(key,[photo],item["title"],mode="manual_car",radar_id=key)
+        assessment=dict(target_resale=700,resale=550,evidence_type="buyer_offer",
+                        evidence="Testinis vertinimas",comparable_urls=[])
+        item=radar.assess_item(key,dict(assessment,revision=item["revision"],review_confirmed=False))["item"]
+        self.assertIsNone(radar.draft_prices(key)["suggestion"])
+        item=radar.assess_item(key,dict(assessment,revision=item["revision"],review_confirmed=True))["item"]
+        self.assertEqual(radar.draft_prices(key)["suggestion"],
+                         dict(target=700,quick=550,radar_id=key,radar_revision=item["revision"]))
+        item=radar.assess_item(key,dict(assessment,resale=None,revision=item["revision"],review_confirmed=True))["item"]
+        self.assertIsNone(radar.draft_prices(key)["suggestion"]["quick"])
+        item=radar.ingest_portal(dict(raw,price=420))["item"]
+        self.assertIsNone(radar.draft_prices(key)["suggestion"])
+        item=radar.assess_item(key,dict(assessment,revision=item["revision"],review_confirmed=True))["item"]
+        queue.save_draft(key,dict(name=item["title"],description="Testas",market=720,quick=560,kind="car",
+                                  purchase_cost=350,purchased_on=datetime.now(timezone.utc).date().isoformat(),
+                                  edit_revision=0))
+        self.assertIsNone(radar.draft_prices(key)["suggestion"])
+        draft=next(job["draft"] for job in queue.list_requests(key) if job["id"]==key)
+        self.assertEqual((draft["market"],draft["quick"],draft["purchase_cost_cents"]),(720,560,35000))
+
     def test_radar_registration_has_stable_private_draft_and_one_inventory_record(self):
         from PIL import Image
         from io import BytesIO
