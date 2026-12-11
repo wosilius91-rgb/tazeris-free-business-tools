@@ -99,6 +99,8 @@ class CatalogPostgresTests(unittest.TestCase):
                  "status": "available", "photo": PHOTO, "photos": [PHOTO],
                  "purchase_cost_cents": 87654321, "market": 987654.32, "cost_note": "PRIVATE_COST_SENTINEL",
                  "sources": [{"url": "https://private-source.invalid/secret"}], "private_notes": "PRIVATE_NOTES_SENTINEL"}
+        if value["kind"] == "car":
+            value.update(asking_price=value["quick"] + 200, sdk="TESTCODE", sdk_reviewed=True)
         value.update(updates)
         return value
 
@@ -169,9 +171,23 @@ class CatalogPostgresTests(unittest.TestCase):
             values, pages = self.all_pages(sort=sort, kind="car")
             expected = {key for key in self.visible if self.rows[key]["kind"] == "car"}
             self.assertEqual({value["id"] for value in values}, expected)
-            self.assertEqual([value["quick"] for value in values], sorted([self.rows[key]["quick"] for key in expected], reverse=reverse))
+            self.assertEqual([value["asking_price"] for value in values], sorted([self.rows[key]["asking_price"] for key in expected], reverse=reverse))
             self.assertTrue(all(page["total"] == len(expected) for page in pages))
             self.assertNotIn("featured", pages[0])
+
+    def test_car_offer_uses_reviewed_asking_and_sdk_and_never_uses_quick_price(self):
+        self.insert(801, name="Pasiūlymas be kodo", kind="car", quick=550, asking_price=700)
+        self.insert(802, name="Pasiūlymas su kodu", kind="car", quick=550, asking_price=700,
+                    sdk="TESTCODE", sdk_reviewed=True)
+        self.insert(803, name="Pasiūlymas pigesnis", kind="car", quick=600, asking_price=650,
+                    sdk="TESTCODE", sdk_reviewed=True)
+        page = catalog.page("q=Pasi%C5%ABlymas&kind=car&sort=low")
+        self.assertEqual([x["id"] for x in page["items"]], [key(803), key(802)])
+        self.assertIsNone(catalog.detail(key(801)))
+        for row in (page["items"][1], catalog.detail(key(802))):
+            self.assertEqual((row["asking_price"], row["sdk"]), (700, "TESTCODE"))
+            self.assertNotIn("quick", row)
+            self.assertNotIn("sdk_reviewed", row)
 
     def test_unicode_normalized_literal_search_finds_last_page_item(self):
         for query in ("  žibintas  ", "ŽIBINTAS", "z\u030cibintas", "50%", "A_B"):

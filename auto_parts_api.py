@@ -93,7 +93,18 @@ def image_references(path):
     return [row[0] for row in rows]
 
 def public_item(x):
-    return dict({k:x[k] for k in ("id","name","description","quick","status","sold_at","photo","photos") if k in x},kind="car" if x.get("kind")=="car" else "part")
+    from auto_parts_domain import reviewed_car_offer
+    kind = "car" if x.get("kind") == "car" else "part"
+    fields = ("id","name","description","status","sold_at","photo","photos")
+    result = {k:x[k] for k in fields if k in x}
+    if kind == "part" and "quick" in x:
+        result["quick"] = x["quick"]
+    if kind == "car" and (offer := reviewed_car_offer(x)):
+        result.update(asking_price=offer["asking_price"], sdk=offer["sdk"])
+        if isinstance(result.get("description"), str):
+            result["description"] = "\n".join(line for line in result["description"].splitlines()
+                                               if not re.match(r"^\s*SDK\s*[:=]", line, re.I))
+    return dict(result,kind=kind)
 
 def publication_intents(item_id, action, quick_price_cents=None):
     import auto_parts_publication as publication
@@ -429,6 +440,15 @@ def handle(h):
                 if search_id is not None and (request_id is None or not isinstance(search_id,str) or not re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",search_id)):
                     raise ValueError("Invalid search identifier")
                 reply(h,201,{"id":store.insert_item(payload,request_id,search_id,data.get("edit_revision"))})
+            elif re.fullmatch(r"/api/items/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/car-offer",path):
+                from auto_parts_domain import review_car_offer
+                data=body(h,2048)
+                if (not isinstance(data,dict) or set(data)!={"revision","asking_price","sdk","confirm"}
+                        or type(data["revision"]) is not int or data["revision"]<1 or data["confirm"] is not True):
+                    raise ValueError("Invalid car offer approval")
+                offer=review_car_offer(data["asking_price"],data["sdk"])
+                revision=store.save_car_offer(path.split("/")[3],offer,data["revision"])
+                reply(h,200,{"revision":revision,"offer":offer,"published":False})
             elif re.fullmatch(r"/api/items/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/price",path):
                 from auto_parts_domain import money
                 data=body(h)
