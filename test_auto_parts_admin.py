@@ -107,7 +107,7 @@ frame.addEventListener('load',async()=>{
   check(d.querySelector('.workshop-banner img').getAttribute('src')==='/autovalta-logo.webp?w=520'&&d.querySelector('.workshop-banner img').getAttribute('width')==='2172','Owner same-logo responsive delivery');
   check($('sharedRequests').querySelectorAll('article').length===0,'No invented valuation requests');
   nav('stock');check($('stockEmpty').textContent.includes('prekių nėra'),'Real empty stock message');
-  const testCar={id:'11111111-1111-4111-8111-111111111111',name:'Testinis VW Golf',description:'Važiuojantis. <b>Testas</b>',kind:'car',status:'available',market:900,quick:750,asking_price:700,sdk:'TESTCODE',sdk_reviewed:true,revision:1,purchase_cost_cents:50000};
+  const testCar={id:'11111111-1111-4111-8111-111111111111',name:'Testinis VW Golf',description:'Važiuojantis. <b>Testas</b>',kind:'car',status:'available',market:900,quick:550,asking_price:700,sdk:'TESTCODE',sdk_reviewed:true,revision:1,purchase_cost_cents:50000};
   const testSold={...testCar,id:'22222222-2222-4222-8222-222222222222',status:'sold',name:'Parduotas automobilis'};
   const testPart={...testCar,id:'33333333-3333-4333-8333-333333333333',kind:'part',name:'Detalė'};
   w.__stock=[testCar,testSold,testPart];$('stockRefresh').click();
@@ -117,7 +117,7 @@ frame.addEventListener('load',async()=>{
   check(!!draftButton&&stock.querySelectorAll('div.manual-listing-draft').length===1,'Only available car gets manual draft');
   draftButton.click();await until(()=>!car.querySelector('div.manual-listing-draft').hidden);
   let draft=car.querySelector('textarea');
-  check(draft.readOnly&&draft.value.includes('Testinis VW Golf')&&draft.value.includes('700')&&!draft.value.includes('750')&&!draft.value.includes('500')&&draft.value.includes('SDK: TESTCODE'),'Car draft contains target market price, not quick-sale price or cost');
+  check(draft.readOnly&&draft.value.includes('Testinis VW Golf')&&draft.value.includes('700')&&!draft.value.includes('550')&&!draft.value.includes('500')&&draft.value.includes('SDK: TESTCODE'),'Car draft contains reviewed asking price, not quick-sale price or cost');
   check(draft.value.includes('<b>Testas</b>')&&!car.querySelector('.manual-listing-draft b'),'Draft is plain text, not executable markup');
   check(!draft.value.includes('+370')&&!draft.value.includes('autovalta.lt'),'No invented or configured contacts added');
   check(car.textContent.includes('Skelbimas nepaskelbtas'),'Manual draft never claims publication');
