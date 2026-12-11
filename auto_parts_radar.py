@@ -555,12 +555,14 @@ def ingest(group_id, data):
             raise RadarNotFound("Grupė nerasta.")
         if not payload["url"].startswith(group[2] + "posts/"):
             raise RadarError("Skelbimo nuoroda nepriklauso pasirinktai grupei.")
-        if not group[3]:
-            return {"accepted": False, "reason": "group_disabled", "duplicate": False, "item": None}
         payload["group"] = {"id": key, "name": group[1], "url": group[2]}
         source_key = payload["url"]
         digest = _hash(payload)
         existing = conn.execute("SELECT id,content_hash,payload,revision FROM auto_parts_radar_items WHERE source_key=%s", (source_key,)).fetchone()
+        # Disabling a group prevents new observations, but must not prevent
+        # the authenticated owner from correcting a previously stored original.
+        if not group[3] and not existing:
+            return {"accepted": False, "reason": "group_disabled", "duplicate": False, "item": None}
         # Filters gate new discoveries, not corrections to known observations.
         # Otherwise a price rise or changed location leaves stale profit visible.
         in_filter = matches(config[0], payload)
@@ -582,7 +584,9 @@ def ingest(group_id, data):
             conn.execute("UPDATE auto_parts_radar_config SET feed_revision=feed_revision+1 WHERE id=1")
         item = conn.execute(_ITEM_SELECT + " WHERE id=%s", (item_id,)).fetchone()
         result = {"accepted": True, "duplicate": existing is not None, "item": _item(item)}
-        if not in_filter:
+        if not group[3]:
+            result["reason"] = "updated_disabled_group"
+        elif not in_filter:
             result["reason"] = "updated_outside_filters"
         return result
 
@@ -602,11 +606,13 @@ def ingest_portal(data):
         if not existing and not in_filter:
             return {"accepted": False, "reason": "filtered", "duplicate": False, "item": None}
         group_id = None
+        group_disabled = False
         if label == "Facebook grupė":
             group_link = url.rsplit("posts/", 1)[0]
             group = conn.execute("SELECT id,name,url,enabled FROM auto_parts_radar_groups WHERE url=%s AND deleted_at IS NULL", (group_link,)).fetchone()
             if group:
-                if not group[3]:
+                group_disabled = not group[3]
+                if group_disabled and not existing:
                     return {"accepted": False, "reason": "group_disabled", "duplicate": False, "item": None}
                 group_id = str(group[0])
                 payload["group"] = {"id": group_id, "name": group[1], "url": group[2]}
@@ -633,7 +639,9 @@ def ingest_portal(data):
             conn.execute("UPDATE auto_parts_radar_config SET feed_revision=feed_revision+1 WHERE id=1")
         item = conn.execute(_ITEM_SELECT + " WHERE id=%s", (item_id,)).fetchone()
         result = {"accepted": True, "duplicate": existing is not None, "item": _item(item)}
-        if not in_filter:
+        if group_disabled:
+            result["reason"] = "updated_disabled_group"
+        elif not in_filter:
             result["reason"] = "updated_outside_filters"
         return result
 
