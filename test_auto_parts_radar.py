@@ -801,10 +801,10 @@ class RadarPostgresTests(unittest.TestCase):
             mobile = "https://" + host + path + "?ref=phone"
             canonical = "https://" + desktop + path
             self.assertEqual(radar.portal_original(mobile), radar.portal_original(canonical))
-            item = radar.ingest_portal(listing(url=mobile, price=500))["item"]
+            item = radar.ingest_portal(listing(url=mobile, title="Testinis automobilis", location="Klaipėda", price=500))["item"]
             self.assertEqual(item["url"], canonical)
             updated = radar.update_item(item["id"], {"revision": item["revision"], "status": "sold"})["item"]
-            duplicate = radar.ingest_portal(listing(url=canonical, price=450))
+            duplicate = radar.ingest_portal(listing(url=canonical, title="Testinis automobilis", location="Klaipėda", price=450))
             self.assertTrue(duplicate["duplicate"])
             self.assertEqual(duplicate["item"]["id"], updated["id"])
             self.assertEqual(duplicate["item"]["status"], "sold")
