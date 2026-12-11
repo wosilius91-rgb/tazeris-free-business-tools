@@ -1204,6 +1204,54 @@ class RadarPostgresTests(unittest.TestCase):
         self.assertEqual(radar.ingest_portal(listing())["reason"], "group_disabled")
         self.assertEqual(radar.items()["total"], 0)
 
+    def test_disabled_group_blocks_new_but_allows_owner_to_correct_known_original(self):
+        _, group = self.group()
+        raw = listing(51, title="Testinis automobilis", price=400,
+                      text="Tvarkingas", location="Klaipėda")
+        item = radar.ingest(group["id"], raw)["item"]
+        reviewed = radar.assess_item(item["id"], {
+            "revision": item["revision"], "target_resale": 700, "resale": 550,
+            "evidence_type": "buyer_offer", "evidence": "Sintetinis pasiūlymas",
+            "comparable_urls": [], "review_confirmed": True})["item"]
+        self.assertEqual(radar.items("status=opportunities")["total"], 1)
+        radar.edit_group(group["id"], {"revision": radar.state()["revision"],
+            "name": group["name"], "url": group["url"], "enabled": False})
+        with self.http() as call:
+            for endpoint, body in (("/api/radar/manual", {"group_id": group["id"], "listing": raw}),
+                                   ("/api/radar/portal", raw)):
+                code, repeat, _ = call(endpoint, body)
+                self.assertEqual(code, 200)
+                self.assertTrue(repeat["duplicate"])
+                self.assertEqual(repeat["item"], reviewed)
+            changed = dict(raw, text="Variklio gedimas")
+            self.assertEqual(call("/api/radar/portal", changed, authorized=False)[0], 401)
+            self.assertEqual(call("/api/radar/portal", changed, origin="https://foreign.example")[0], 403)
+            code, correction, _ = call("/api/radar/portal", changed)
+            self.assertEqual(code, 200)
+            self.assertEqual(correction["reason"], "updated_disabled_group")
+            self.assertTrue(correction["duplicate"])
+            self.assertIsNone(correction["item"]["assessment"])
+            self.assertEqual(radar.items("status=opportunities")["total"], 0)
+            code, second, _ = call("/api/radar/manual", {"group_id": group["id"],
+                "listing": dict(changed, price=350)})
+            self.assertEqual(code, 200)
+            self.assertEqual(second["reason"], "updated_disabled_group")
+            self.assertEqual(second["item"]["id"], item["id"])
+            self.assertEqual(second["item"]["price"], 350)
+            for endpoint, body in (("/api/radar/manual", {"group_id": group["id"], "listing": listing(52)}),
+                                   ("/api/radar/portal", listing(53))):
+                code, blocked, _ = call(endpoint, body)
+                self.assertEqual(code, 200)
+                self.assertFalse(blocked["accepted"])
+                self.assertEqual(blocked["reason"], "group_disabled")
+            self.assertFalse(call("/api/radar/state")[1]["notifications_active"])
+        self.assertEqual(radar.items()["total"], 1)
+        with store.connection() as conn:
+            payload = conn.execute("SELECT payload FROM auto_parts_radar_items WHERE id=%s",
+                                   (item["id"],)).fetchone()[0]
+        self.assertEqual(len(payload["assessment_history"]), 1)
+        self.assertEqual(payload["assessment_history"][0]["assessment"]["target_resale"], 700)
+
     def test_confirmed_sold_portal_listing_archived_and_not_reopened_by_duplicate(self):
         raw = listing(url="https://autoplius.lt/skelbimai/test-car-12345678.html",
                       title="Testinis automobilis", price=500)
