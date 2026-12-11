@@ -35,7 +35,7 @@ _OPPORTUNITY_WHERE = """status IN ('new','seen','contacted')
     AND payload->'assessment'->>'verification' = 'owner_reported'
     AND payload->'assessment'->'review_confirmed' = 'true'::jsonb
     AND (payload->'assessment'->>'purchase')::numeric = (payload->>'price')::numeric
-    AND (payload->'assessment'->>'estimated_profit')::numeric >= 100
+    AND COALESCE((payload->'assessment'->>'target_resale')::numeric, (payload->'assessment'->>'resale')::numeric) - (payload->>'price')::numeric >= 100
     AND NOT EXISTS (SELECT 1 FROM auto_parts_inventory AS owned
         WHERE owned.id=auto_parts_radar_items.id
         AND owned.payload->>'radar_source_id'=auto_parts_radar_items.id::text)"""
@@ -486,11 +486,39 @@ def matches(settings, listing):
     return not settings["locations"] or any(normalize(value) in place for value in settings["locations"])
 
 
+def _assessment_view(payload):
+    """Derive gross selection from saved prices, without rewriting historic costs."""
+    saved = payload.get("assessment")
+    if not isinstance(saved, dict):
+        return None
+    result = dict(saved)
+    target = saved.get("target_resale")
+    if target is None:
+        target = saved.get("resale")
+    purchase = payload.get("price")
+    reviewed = (saved.get("review_confirmed") is True
+                and saved.get("verification") == "owner_reported"
+                and saved.get("purchase") == purchase)
+    result["target_resale"] = target
+    result["gross_difference"] = None
+    result["minimum_sale_price"] = None if purchase is None else float(Decimal(str(purchase)) + MIN_CAR_PROFIT)
+    result["target_met"] = False
+    result["max_purchase_price"] = None
+    if target is not None and purchase is not None:
+        gross = Decimal(str(target)) - Decimal(str(purchase))
+        ceiling = Decimal(str(target)) - MIN_CAR_PROFIT
+        result["gross_difference"] = float(gross)
+        result["target_met"] = reviewed and gross >= MIN_CAR_PROFIT
+        if reviewed and ceiling >= 0:
+            result["max_purchase_price"] = float(ceiling)
+    return result
+
+
 def _item(row):
     key, payload, status, revision, created, updated = row
     return {**{field: payload[field] for field in _ITEM_FIELDS}, "id": str(key), "status": status,
             "revision": revision, "first_seen_at": _iso(created), "updated_at": _iso(updated),
-            "assessment": payload.get("assessment")}
+            "assessment": _assessment_view(payload)}
 
 
 _ITEM_SELECT = "SELECT id,payload,status,revision,first_seen_at,updated_at FROM auto_parts_radar_items"
@@ -753,12 +781,18 @@ def assess_item(key, data):
     key = _identifier(key)
     legacy_fields = {"revision", "resale", "expenses", "evidence_type", "evidence"}
     review_fields = {"cost_breakdown", "comparable_urls", "review_confirmed"}
-    if not isinstance(data, dict) or set(data) not in (legacy_fields, legacy_fields | review_fields):
+    price_fields = {"revision", "target_resale", "resale", "evidence_type", "evidence",
+                    "comparable_urls", "review_confirmed"}
+    if not isinstance(data, dict) or set(data) not in (legacy_fields, legacy_fields | review_fields, price_fields):
         raise RadarError("Patikrinkite vertinimo laukus.")
+    price_only = set(data) == price_fields
     expected = _revision(data["revision"])
-    resale, expenses = _money(data["resale"]), _money(data["expenses"])
-    if resale is None or expenses is None:
-        raise RadarError("Įrašykite greito pardavimo kainą ir visas numatomas tiesiogines išlaidas.")
+    resale, expenses = _money(data["resale"]), _money(data.get("expenses"))
+    target = _money(data.get("target_resale")) if price_only else resale
+    if target is None or (not price_only and expenses is None):
+        raise RadarError("Įrašykite siektiną pardavimo kainą.")
+    if resale is not None and resale > target:
+        raise RadarError("Greito pardavimo orientyras negali viršyti siektinos kainos.")
     if data["evidence_type"] not in ("comparable", "buyer_offer"):
         raise RadarError("Pasirinkite kainos pagrindą.")
     evidence = _text(data["evidence"], 1000, "Kainos pagrindimas", required=True, multiline=True)
@@ -776,7 +810,7 @@ def assess_item(key, data):
         total = sum((Decimal(str(value)) for value in breakdown.values()), Decimal(0))
         if total != Decimal(str(expenses)):
             raise RadarError("Bendra išlaidų suma nesutampa su išlaidų eilutėmis.")
-    if reviewed and breakdown is None:
+    if not price_only and reviewed and breakdown is None:
         raise RadarError("Patvirtinimui reikia visų išlaidų eilučių ir rezervo.")
     raw_urls = data.get("comparable_urls", [])
     if not isinstance(raw_urls, list) or len(raw_urls) > 5:
@@ -800,11 +834,18 @@ def assess_item(key, data):
             raise RadarError("Vertinti galima tik neparduotą skelbimą su nurodyta kaina.")
         if portal_original(payload["url"])[1] in comparable_sources:
             raise RadarError("Vertinamas skelbimas negali būti savo paties kainos palyginimas.")
-        net_resale = Decimal(str(resale)) - Decimal(str(expenses))
-        profit = net_resale - Decimal(str(purchase))
-        ceiling = net_resale - MIN_CAR_PROFIT
-        assessment = {"purchase": purchase, "resale": resale, "expenses": expenses,
-                      "estimated_profit": float(profit), "target_met": reviewed and profit >= MIN_CAR_PROFIT,
+        previous = payload.get("assessment") or {}
+        if price_only:
+            expenses = previous.get("expenses")
+            breakdown = previous.get("cost_breakdown")
+        # Retain historical cost data; it is not an input to car selection.
+        profit = (Decimal(str(resale)) - Decimal(str(expenses)) - Decimal(str(purchase))
+                  if resale is not None and expenses is not None else None)
+        gross = Decimal(str(target)) - Decimal(str(purchase))
+        ceiling = Decimal(str(target)) - MIN_CAR_PROFIT
+        assessment = {"purchase": purchase, "resale": resale, "target_resale": target, "expenses": expenses,
+                      "estimated_profit": float(profit) if profit is not None else None,
+                      "target_met": reviewed and gross >= MIN_CAR_PROFIT,
                       "max_purchase_price": float(ceiling) if reviewed and ceiling >= 0 else None,
                       "evidence_type": data["evidence_type"], "evidence": evidence,
                       "verification": "owner_reported", "review_confirmed": reviewed,
