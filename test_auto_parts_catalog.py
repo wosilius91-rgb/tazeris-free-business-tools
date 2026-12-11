@@ -158,7 +158,7 @@ class CatalogPostgresTests(unittest.TestCase):
         self.assertEqual(len(pages), 21)
         self.assertTrue(all(page["total"] == 504 for page in pages))
         self.assertEqual([value["id"] for value in pages[0]["items"]], [key(number) for number in range(1, 25)])
-        self.assertEqual(pages[0]["featured"]["id"], key(1))
+        self.assertEqual(pages[0]["featured"]["id"], key(5))
         self.assertNotIn("featured", pages[1])
         serialized = json.dumps(values)
         for secret in ("PRIVATE_", "private-source.invalid", "purchase_cost_cents", "website_visible", "987654", "87654321"):
@@ -287,6 +287,14 @@ class CatalogPostgresTests(unittest.TestCase):
         self.assertEqual(refreshed["total"], 503)
         self.assertNotIn(key(1), {row["id"] for row in refreshed["items"]})
 
+    def test_home_car_priority_falls_back_to_available_parts(self):
+        with store.connection() as conn:
+            conn.execute("UPDATE auto_parts_inventory SET payload=payload || %s::jsonb WHERE payload->>'kind'='car'",
+                         (json.dumps({"website_visible": False}),))
+        page = catalog.page()
+        self.assertEqual(page["featured"]["id"], key(1))
+        self.assertEqual(page["featured"]["kind"], "part")
+
     def test_home_featured_can_be_beyond_first_sold_page(self):
         with store.connection() as conn:
             conn.execute("UPDATE auto_parts_inventory SET payload=payload || %s::jsonb WHERE id=ANY(%s::uuid[])",
@@ -294,7 +302,7 @@ class CatalogPostgresTests(unittest.TestCase):
         with patch.object(catalog, "_public_rows", wraps=catalog._public_rows) as read:
             page = catalog.page()
         self.assertTrue(all(value["status"] == "sold" for value in page["items"]))
-        self.assertEqual(page["featured"]["id"], key(31))
+        self.assertEqual(page["featured"]["id"], key(35))
         self.assertEqual(page["featured"]["status"], "available")
         self.assertLessEqual(len(read.call_args.args[1]), 26)
 
