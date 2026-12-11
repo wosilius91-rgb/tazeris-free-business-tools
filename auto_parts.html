@@ -147,15 +147,15 @@ const euro=n=>Number(n).toFixed(2)+' €';
 // A private, reviewed text draft only. No platform call, contact disclosure or publishing.
 function manualListingDraft(item){
   if(!item||item.status!=='available'||item.kind!=='car'||typeof item.name!=='string'||!item.name.trim()||
-     typeof item.quick!=='number'||!Number.isFinite(item.quick)||item.quick<=0||item.quick>1000000||
-     Math.abs(item.quick*100-Math.round(item.quick*100))>0.000001)return null;
-  return [item.name.trim(),'Kaina: '+euro(item.quick),typeof item.description==='string'?item.description.trim():''].filter(Boolean).join('\n\n');
+     typeof item.market!=='number'||!Number.isFinite(item.market)||item.market<=0||item.market>1000000||
+     Math.abs(item.market*100-Math.round(item.market*100))>0.000001)return null;
+  return [item.name.trim(),'Kaina: '+euro(item.market),typeof item.description==='string'?item.description.trim():''].filter(Boolean).join('\n\n');
 }
 function addManualListingDraft(card,item,generation){
   if(!manualListingDraft(item))return;
   const button=document.createElement('button');button.type='button';button.textContent='Paruošti skelbimo tekstą';
   const view=document.createElement('div');view.hidden=true;view.className='manual-listing-draft';
-  const note=document.createElement('p');note.className='panelNote';note.textContent='Privatus juodraštis. Nieko neskelbiame. Prieš naudodami patikrinkite aprašymą, asmens duomenis, kontaktus ir leidimus.';
+  const note=document.createElement('p');note.className='panelNote';note.textContent='Privatus juodraštis su patvirtinta siektina rinkos kaina, ne greito pardavimo orientyru. Nieko neskelbiame. Prieš naudodami patikrinkite aprašymą, asmens duomenis, kontaktus ir leidimus.';
   const field=document.createElement('textarea');field.rows=6;field.readOnly=true;field.style.width='100%';field.setAttribute('aria-label','Privatus skelbimo tekstas');
   const select=document.createElement('button');select.type='button';select.className='secondary-button';select.textContent='Pažymėti tekstą kopijavimui';
   select.onclick=()=>{if(admin&&generation===catalogGeneration&&card.isConnected&&!view.hidden){field.focus();field.select();field.setSelectionRange(0,field.value.length)}};
