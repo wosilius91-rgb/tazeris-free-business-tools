@@ -1465,11 +1465,12 @@ const radar=(()=>{
    details.append(summary,node('p','Tik savininko vertinimas, ne garantuotas pelnas. Tikslas: bent 100 € iki mokesčių po tiesioginių išlaidų.','radar-help'));
    if(a&&typeof a.estimated_profit==='number'){
     details.append(node('p','Numatomas pelnas: '+euro(a.estimated_profit)+' · '+(a.target_met?'Tikslas pasiektas':'Tikslas nepasiektas'),'radar-meta'),node('p','Savininko pagrindimas: '+text(a.evidence),'radar-copy'));
+    if(Object.hasOwn(a,'max_purchase_price'))details.append(node('p',a.max_purchase_price===null?'100 € tikslas nepasiekiamas net gavus automobilį nemokamai.':'Didžiausia pirkimo kaina pagal šį vertinimą: '+euro(a.max_purchase_price),'radar-meta'));
     summary.textContent='Numatomas pelnas: '+euro(a.estimated_profit);
    }
    const form=node('form',''),resale=node('input',''),expenses=node('input',''),kind=node('select',''),evidence=node('textarea',''),submit=node('button','Išsaugoti vertinimą','secondary-button');
    function field(label,input){const wrap=node('label',label);wrap.append(input);form.append(wrap)}
-   for(const [label,input,value] of [['Greito pardavimo kaina, €',resale,a?.resale],['Visos numatomos tiesioginės išlaidos, €',expenses,a?.expenses]]){
+   for(const [label,input,value] of [['Greito pardavimo kaina, €',resale,a?.resale],['Išlaidos su rezervu (remontas, parvežimas, skelbimai), €',expenses,a?.expenses]]){
     input.type='text';input.inputMode='decimal';input.required=true;input.maxLength=12;input.value=value==null?'':String(value);field(label,input);
    }
    for(const [value,label] of [['comparable','Patikrinti panašūs skelbimai'],['buyer_offer','Faktinis pirkėjo pasiūlymas']]){const option=node('option',label);option.value=value;kind.append(option)}

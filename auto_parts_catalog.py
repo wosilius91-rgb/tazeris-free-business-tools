@@ -184,7 +184,7 @@ def page(query=""):
                             " FROM auto_parts_inventory WHERE created_at<=%s "
                             "AND payload->>'status' IN ('available','sold') "
                             "AND payload->'website_visible' IS DISTINCT FROM 'false'::jsonb", (snapshot,)).fetchall()
-        candidates, available_keys = [], set()
+        candidates, available_keys, available_car_keys = [], set(), set()
         for key, created, status, sold_at, visible, kind, price, name, description in rows:
             if not _visible({"status": status, "sold_at": sold_at, "website_visible": visible}, now):
                 continue
@@ -200,6 +200,8 @@ def page(query=""):
             candidates.append((_order_key(key, created, price, options["sort"]), str(key)))
             if status == "available":
                 available_keys.add(str(key))
+                if kind == "car":
+                    available_car_keys.add(str(key))
         candidates.sort()
         # A price/filter edit can move an unseen row behind a keyset boundary.
         # Detect order or membership drift instead of silently omitting that
@@ -207,7 +209,8 @@ def page(query=""):
         generation = _generation(candidates)
         if previous_generation is not None and not hmac.compare_digest(previous_generation, generation):
             raise CatalogQueryError("Katalogas pasikeitė. Atnaujinkite katalogą ir tęskite paiešką.")
-        featured_key = next((key for _, key in candidates if key in available_keys), None) if include_featured else None
+        featured_keys = available_car_keys or available_keys
+        featured_key = next((key for _, key in candidates if key in featured_keys), None) if include_featured else None
         total = len(candidates)
         remaining = candidates if after is None else [entry for entry in candidates if entry[0] > after]
         selected = remaining[:PAGE_SIZE + 1]

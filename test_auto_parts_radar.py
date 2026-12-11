@@ -358,6 +358,7 @@ class RadarPostgresTests(unittest.TestCase):
             self.assertEqual(code, 200)
             assessment = result["item"]["assessment"]
             self.assertEqual(assessment["estimated_profit"], 100)
+            self.assertEqual(assessment["max_purchase_price"], 700)
             self.assertTrue(assessment["target_met"])
             self.assertEqual(assessment["verification"], "owner_reported")
             self.assertEqual(call(path, data)[0], 409)
@@ -369,6 +370,13 @@ class RadarPostgresTests(unittest.TestCase):
             loss = call(path, {**data, "revision": current["revision"], "resale": 700})[1]["item"]["assessment"]
             self.assertEqual(loss["estimated_profit"], -250)
             self.assertFalse(loss["target_met"])
+            self.assertEqual(loss["max_purchase_price"], 450)
+            current = radar.items()["items"][0]
+            below = call(path, {**data, "revision": current["revision"], "resale": 240})[1]["item"]["assessment"]
+            self.assertIsNone(below["max_purchase_price"])
+            current = radar.items()["items"][0]
+            zero = call(path, {**data, "revision": current["revision"], "resale": 250})[1]["item"]["assessment"]
+            self.assertEqual(zero["max_purchase_price"], 0)
             current = radar.items()["items"][0]
             sold = radar.update_item(current["id"], {"revision": current["revision"], "status": "sold"})["item"]
             self.assertEqual(call(path, {**data, "revision": sold["revision"]})[0], 400)

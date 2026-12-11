@@ -27,6 +27,7 @@ MAX_GROUPS = 500
 CURSOR_TTL = 1800
 MAX_PRICE = Decimal("1000000")
 DEFAULT_CAR_BUDGET = 1000
+MIN_CAR_PROFIT = Decimal("100")
 # An opportunity is only an owner-assessed candidate, not an independently verified offer.
 _OPPORTUNITY_WHERE = """status IN ('new','seen','contacted')
     AND (payload->>'price')::numeric <= %s
@@ -765,9 +766,12 @@ def assess_item(key, data):
         purchase = payload["price"]
         if purchase is None or existing[2] == "sold":
             raise RadarError("Vertinti galima tik neparduotą skelbimą su nurodyta kaina.")
-        profit = Decimal(str(resale)) - Decimal(str(expenses)) - Decimal(str(purchase))
+        net_resale = Decimal(str(resale)) - Decimal(str(expenses))
+        profit = net_resale - Decimal(str(purchase))
+        ceiling = net_resale - MIN_CAR_PROFIT
         assessment = {"purchase": purchase, "resale": resale, "expenses": expenses,
-                      "estimated_profit": float(profit), "target_met": profit >= Decimal("100"),
+                      "estimated_profit": float(profit), "target_met": profit >= MIN_CAR_PROFIT,
+                      "max_purchase_price": float(ceiling) if ceiling >= 0 else None,
                       "evidence_type": data["evidence_type"], "evidence": evidence,
                       "verification": "owner_reported"}
         if payload.get("assessment") != assessment:
