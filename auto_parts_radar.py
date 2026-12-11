@@ -524,6 +524,21 @@ def _item(row):
 _ITEM_SELECT = "SELECT id,payload,status,revision,first_seen_at,updated_at FROM auto_parts_radar_items"
 
 
+def _archive_assessment(payload, previous, revision, reason):
+    """Keep earlier private assessments for audit, never for current selection.
+
+    Observation hashes are computed before adding this private history. An
+    exact repeat therefore neither invalidates a review nor duplicates history.
+    """
+    history = list(previous.get("assessment_history") or [])
+    assessment = previous.get("assessment")
+    if isinstance(assessment, dict):
+        history.append({"source_revision": revision, "reason": reason,
+                        "assessment": assessment})
+    if history:
+        payload["assessment_history"] = history
+
+
 def ingest(group_id, data):
     """Store one already obtained observation, with no external side effects.
 
@@ -545,7 +560,7 @@ def ingest(group_id, data):
         payload["group"] = {"id": key, "name": group[1], "url": group[2]}
         source_key = payload["url"]
         digest = _hash(payload)
-        existing = conn.execute("SELECT id,content_hash FROM auto_parts_radar_items WHERE source_key=%s", (source_key,)).fetchone()
+        existing = conn.execute("SELECT id,content_hash,payload,revision FROM auto_parts_radar_items WHERE source_key=%s", (source_key,)).fetchone()
         # Filters gate new discoveries, not corrections to known observations.
         # Otherwise a price rise or changed location leaves stale profit visible.
         in_filter = matches(config[0], payload)
@@ -555,6 +570,7 @@ def ingest(group_id, data):
         if existing:
             item_id = existing[0]
             if not hmac.compare_digest(existing[1], digest):
+                _archive_assessment(payload, existing[2], existing[3], "source_changed")
                 conn.execute("""UPDATE auto_parts_radar_items SET group_id=%s,payload=%s::jsonb,search_text=%s,
                     content_hash=%s,revision=revision+1,updated_at=now() WHERE id=%s""",
                     (key, json.dumps(payload, ensure_ascii=False), search_text, digest, item_id))
@@ -579,7 +595,7 @@ def ingest_portal(data):
     with store.connection() as conn:
         initialize(conn)
         config = _config(conn, write=True)
-        existing = conn.execute("SELECT id,content_hash,group_id,payload FROM auto_parts_radar_items WHERE source_key=%s", (source_key,)).fetchone()
+        existing = conn.execute("SELECT id,content_hash,group_id,payload,revision FROM auto_parts_radar_items WHERE source_key=%s", (source_key,)).fetchone()
         # A manually supplied correction to an existing original must not be
         # discarded just because the corrected price/location is now excluded.
         in_filter = matches(config[0], payload)
@@ -605,6 +621,7 @@ def ingest_portal(data):
         if existing:
             item_id = existing[0]
             if not hmac.compare_digest(existing[1], digest):
+                _archive_assessment(payload, existing[3], existing[4], "source_changed")
                 conn.execute("""UPDATE auto_parts_radar_items SET group_id=%s,payload=%s::jsonb,search_text=%s,
                     content_hash=%s,revision=revision+1,updated_at=now() WHERE id=%s""",
                     (group_id, json.dumps(payload, ensure_ascii=False), search_text, digest, item_id))
@@ -754,7 +771,8 @@ def items(query=""):
 def _reviewed_draft_prices(payload):
     """Expose just private sale suggestions, never the seller's asking price."""
     assessment = payload.get("assessment")
-    if not isinstance(assessment, dict) or assessment.get("review_confirmed") is not True:
+    if (not isinstance(assessment, dict) or assessment.get("review_confirmed") is not True
+            or assessment.get("verification") != "owner_reported"):
         return None
     if assessment.get("purchase") != payload.get("price") or payload.get("price") is None:
         return None
@@ -885,6 +903,7 @@ def assess_item(key, data):
                       "verification": "owner_reported", "review_confirmed": reviewed,
                       "cost_breakdown": breakdown, "comparable_urls": list(comparable_sources.values())}
         if payload.get("assessment") != assessment:
+            _archive_assessment(payload, payload, existing[3], "reassessed")
             payload["assessment"] = assessment
             conn.execute("""UPDATE auto_parts_radar_items SET payload=%s::jsonb,
                 revision=revision+1,updated_at=now() WHERE id=%s""",

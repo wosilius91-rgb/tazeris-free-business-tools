@@ -350,6 +350,54 @@ class RadarPostgresTests(unittest.TestCase):
         self.assertEqual(radar.state()["counts"]["all"], 0)
         self.assertEqual(radar.state()["counts"]["sold"], 2)
 
+    def test_material_condition_change_archives_review_and_never_reuses_old_prices(self):
+        _, group = self.group()
+        cases = (
+            (lambda raw: radar.ingest(group["id"], raw),
+             listing(32, price=400, title="Testinis automobilis", location="Klaipėda", text="Tvarkingas")),
+            (radar.ingest_portal, listing(url="https://www.facebook.com/marketplace/item/123456789/",
+                 price=400, title="Testinis automobilis", location="Klaipėda", text="Tvarkingas")),
+        )
+        for submit, raw in cases:
+            with self.subTest(url=raw["url"]):
+                item = submit(raw)["item"]
+                key = item["id"]
+                data = {"revision": item["revision"], "resale": 700, "expenses": 100,
+                        **reviewed_costs(100), "evidence_type": "buyer_offer",
+                        "evidence": "Sintetinis pasiūlymas"}
+                reviewed = radar.assess_item(key, data)["item"]
+                self.assertTrue(reviewed["assessment"]["target_met"])
+                self.assertEqual(submit(raw)["item"], reviewed)
+                changed = dict(raw, text="Variklio gedimas")
+                current = submit(changed)["item"]
+                self.assertIsNone(current["assessment"])
+                self.assertNotIn("assessment_history", current)
+                self.assertEqual(radar.items("status=opportunities")["total"], 0)
+                self.assertEqual(submit(changed)["item"], current)
+                self.assertIsNone(radar.draft_prices(key)["suggestion"])
+                with store.connection() as conn:
+                    payload = conn.execute("SELECT payload FROM auto_parts_radar_items WHERE id=%s",
+                                           (key,)).fetchone()[0]
+                history = payload["assessment_history"]
+                self.assertEqual(len(history), 1)
+                self.assertEqual(history[0]["reason"], "source_changed")
+                self.assertEqual(history[0]["assessment"]["expenses"], 100)
+                self.assertEqual(history[0]["assessment"]["resale"], 700)
+                updated = radar.assess_item(key, {"revision": current["revision"],
+                    "target_resale": 450, "resale": 420, "evidence_type": "buyer_offer",
+                    "evidence": "Naujas sintetinis pasiūlymas", "comparable_urls": [],
+                    "review_confirmed": True})["item"]
+                self.assertFalse(updated["assessment"]["target_met"])
+                self.assertIsNone(updated["assessment"]["expenses"])
+                self.assertEqual(submit(changed)["item"], updated)
+                current = submit(dict(changed, text="Nevažiuoja"))["item"]
+                self.assertIsNone(current["assessment"])
+                with store.connection() as conn:
+                    payload = conn.execute("SELECT payload FROM auto_parts_radar_items WHERE id=%s",
+                                           (key,)).fetchone()[0]
+                self.assertEqual(len(payload["assessment_history"]), 2)
+                self.assertEqual(payload["assessment_history"][0], history[0])
+
     def test_unreviewed_estimate_and_duplicate_comparables_never_qualify(self):
         raw = listing(url="https://autoplius.lt/skelbimai/test-car-12345678.html",
                       price=500, title="Sintetinis automobilis", location="Klaipėda")
