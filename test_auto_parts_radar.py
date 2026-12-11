@@ -31,6 +31,12 @@ def listing(number=1, **overrides):
             "location": "Šiauliai", "published_at": "2026-01-02T10:00:00+02:00", **overrides}
 
 
+def reviewed_costs(expenses):
+    return {"cost_breakdown": {"repair": expenses, "collection": 0, "preparation": 0,
+                               "transaction": 0, "reserve": 0},
+            "comparable_urls": [], "review_confirmed": True}
+
+
 @contextmanager
 def http_server(token=""):
     from auto_parts_server import Handler
@@ -325,7 +331,7 @@ class RadarPostgresTests(unittest.TestCase):
             with self.subTest(url=raw["url"]):
                 item = submit(raw)["item"]
                 item = radar.assess_item(item["id"], {"revision": item["revision"],
-                    "resale": 950, "expenses": 100,
+                    "resale": 950, "expenses": 100, **reviewed_costs(100),
                     "evidence_type": "buyer_offer", "evidence": "Sintetinis pasiūlymas"})["item"]
                 self.assertEqual(radar.items("status=opportunities")["total"], 1)
                 corrected = submit({**raw, "price": 1200, "location": "Vilnius"})
@@ -344,10 +350,38 @@ class RadarPostgresTests(unittest.TestCase):
         self.assertEqual(radar.state()["counts"]["all"], 0)
         self.assertEqual(radar.state()["counts"]["sold"], 2)
 
+    def test_unreviewed_estimate_and_duplicate_comparables_never_qualify(self):
+        raw = listing(url="https://autoplius.lt/skelbimai/test-car-12345678.html",
+                      price=500, title="Sintetinis automobilis", location="Klaipėda")
+        item = radar.ingest_portal(raw)["item"]
+        data = {"revision": item["revision"], "resale": 1000, "expenses": 200,
+                "evidence_type": "comparable", "evidence": "Sintetiniai palyginimai"}
+        unreviewed = radar.assess_item(item["id"], data)["item"]
+        self.assertEqual(unreviewed["assessment"]["estimated_profit"], 300)
+        self.assertFalse(unreviewed["assessment"]["target_met"])
+        self.assertIsNone(unreviewed["assessment"]["max_purchase_price"])
+        self.assertEqual(radar.items("status=opportunities")["total"], 0)
+        data = {**data, "revision": unreviewed["revision"], **reviewed_costs(200)}
+        source = "https://autoplius.lt/skelbimai/sintetinis-automobilis-12345679.html"
+        other = "https://www.skelbiu.lt/skelbimai/sintetinis-automobilis-12345680.html"
+        for changes in ({"cost_breakdown": None},
+                        {"cost_breakdown": {**data["cost_breakdown"], "reserve": 1}},
+                        {"comparable_urls": [source, source + "?ref=phone"]},
+                        {"comparable_urls": [raw["url"], other]}):
+            with self.assertRaises(radar.RadarError):
+                radar.assess_item(item["id"], {**data, **changes})
+        self.assertEqual(radar.state()["counts"]["opportunities"], 0)
+        reviewed = radar.assess_item(item["id"], {**data, "comparable_urls": [source, other]})["item"]
+        self.assertTrue(reviewed["assessment"]["review_confirmed"])
+        self.assertTrue(reviewed["assessment"]["target_met"])
+        self.assertEqual(reviewed["assessment"]["max_purchase_price"], 700)
+        self.assertEqual(reviewed["assessment"]["verification"], "owner_reported")
+        self.assertEqual(radar.items("status=opportunities")["total"], 1)
+
     def test_owner_assessment_lifecycle_and_exact_source_reimport(self):
         raw = listing(url="https://autoplius.lt/skelbimai/test-car-12345678.html", price=700)
         item = radar.ingest_portal(raw)["item"]
-        data = {"revision": item["revision"], "resale": 950, "expenses": 150,
+        data = {"revision": item["revision"], "resale": 950, "expenses": 150, **reviewed_costs(150),
                 "evidence_type": "buyer_offer", "evidence": "Sintetinis pirkėjo pasiūlymas"}
         path = "/api/radar/items/" + item["id"] + "/assessment"
         with self.http() as call:
@@ -388,7 +422,7 @@ class RadarPostgresTests(unittest.TestCase):
             item = radar.ingest_portal(raw)["item"]
             if profit is not None:
                 item = radar.assess_item(item["id"], {"revision": item["revision"],
-                    "resale": price + 50 + profit, "expenses": 50,
+                    "resale": price + 50 + profit, "expenses": 50, **reviewed_costs(50),
                     "evidence_type": "buyer_offer", "evidence": "Sintetinis pasiūlymas"})["item"]
             if status != "new":
                 item = radar.update_item(item["id"], {"revision": item["revision"], "status": status})["item"]
@@ -425,7 +459,7 @@ class RadarPostgresTests(unittest.TestCase):
                 url=f"https://autoplius.lt/skelbimai/test-car-{12346000+index}.html",
                 price=900))["item"]
             radar.assess_item(item["id"], {"revision": item["revision"],
-                "resale": 1100, "expenses": 50, "evidence_type": "buyer_offer",
+                "resale": 1100, "expenses": 50, **reviewed_costs(50), "evidence_type": "buyer_offer",
                 "evidence": "Sintetinis pasiūlymas"})
         budget(1200)
         self.settings(max_price=1500)
@@ -843,7 +877,7 @@ class RadarPostgresTests(unittest.TestCase):
         item=radar.ingest_portal(listing(title='Testinis automobilis',price=500,
             url='https://autoplius.lt/skelbimai/testinis-automobilis-123456789.html'))['item']
         key=item['id']
-        item=radar.assess_item(key,{'revision':item['revision'],'resale':750,'expenses':50,
+        item=radar.assess_item(key,{'revision':item['revision'],'resale':750,'expenses':50,**reviewed_costs(50),
             'evidence_type':'buyer_offer','evidence':'Sintetinis testinis pasiūlymas'})['item']
         self.assertEqual(radar.items('status=opportunities')['total'],1)
         self.assertEqual(radar.state()['counts']['opportunities'],1)
