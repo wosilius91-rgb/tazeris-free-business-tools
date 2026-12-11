@@ -211,9 +211,9 @@ function addPublicationView(card,item,generation){
   const states={owner_reported_active:'Savininko įvestas aktyvus skelbimas – platforma nepatvirtino',owner_reported_closed:'Savininkas pranešė apie uždarymą – platforma nepatvirtino',closed:'Uždaryta',confirmed_closed:'Patvirtintai uždaryta'};
   const safeLink=(value,platform)=>{try{
     const u=new URL(value);if(u.protocol!=='https:'||u.username||u.password||u.port)return null;
-    if(platform==='skelbiu_lt'&&['skelbiu.lt','www.skelbiu.lt'].includes(u.hostname)&&/^\/skelbimai\/[A-Za-z0-9][A-Za-z0-9._~-]*-[0-9]{5,15}\.html$/.test(u.pathname))return u.origin+u.pathname;
+    if(platform==='skelbiu_lt'&&['skelbiu.lt','www.skelbiu.lt','m.skelbiu.lt'].includes(u.hostname)&&/^\/skelbimai\/[A-Za-z0-9][A-Za-z0-9._~-]*-[0-9]{5,15}\.html$/.test(u.pathname))return 'https://www.skelbiu.lt'+u.pathname;
     if(platform==='facebook_marketplace'&&['facebook.com','www.facebook.com','m.facebook.com'].includes(u.hostname)&&/^\/marketplace\/item\/[0-9]{5,30}\/?$/.test(u.pathname))return 'https://www.facebook.com'+u.pathname;
-    if(platform==='autoplius_lt'&&['autoplius.lt','www.autoplius.lt'].includes(u.hostname)&&/^\/skelbimai\/[A-Za-z0-9][A-Za-z0-9._~-]*-[0-9]{5,15}\.html$/.test(u.pathname))return 'https://autoplius.lt'+u.pathname;
+    if(platform==='autoplius_lt'&&['autoplius.lt','www.autoplius.lt','m.autoplius.lt'].includes(u.hostname)&&/^\/skelbimai\/[A-Za-z0-9][A-Za-z0-9._~-]*-[0-9]{5,15}\.html$/.test(u.pathname))return 'https://autoplius.lt'+u.pathname;
     if(platform==='autogidas_lt'&&['autogidas.lt','www.autogidas.lt'].includes(u.hostname)&&/^\/skelbimas\/(?:[A-Za-z0-9._~-]+-)?[0-9]{5,15}\.html$/.test(u.pathname))return 'https://autogidas.lt'+u.pathname;
     return null;
   }catch{return null}};
@@ -1309,9 +1309,9 @@ const radar=(()=>{
   }catch{return null}
  }
  function safePortal(value){
-  try{const u=new URL(value);if(u.protocol!=='https:'||u.username||u.password||u.port)return null;const host=u.hostname.replace(/^www\./,'');
+  try{const u=new URL(value);if(u.protocol!=='https:'||u.username||u.password||u.port)return null;const host=u.hostname.replace(/^www\./,'').replace(/^m\.(autoplius\.lt|skelbiu\.lt)$/,'$1');
    const path=u.pathname;
-   if(['autoplius.lt','skelbiu.lt'].includes(host)&&/^\/skelbimai\/[A-Za-z0-9][A-Za-z0-9._~-]*-[0-9]{5,15}\.html$/.test(path))return u.origin+path;
+   if(['autoplius.lt','skelbiu.lt'].includes(host)&&/^\/skelbimai\/[A-Za-z0-9][A-Za-z0-9._~-]*-[0-9]{5,15}\.html$/.test(path))return 'https://'+(host==='skelbiu.lt'?'www.':'')+host+path;
    if(host==='autogidas.lt'&&/^\/skelbimas\/(?:[A-Za-z0-9._~-]+-)?[0-9]{5,15}\.html$/.test(path))return u.origin+path;
    if(['facebook.com','m.facebook.com'].includes(host)&&/^\/marketplace\/item\/[0-9]{5,30}\/?$/.test(path))return 'https://www.facebook.com'+path.replace(/\/?$/,'/');
    return null;

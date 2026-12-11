@@ -836,6 +836,27 @@ class RadarPostgresTests(unittest.TestCase):
         with self.assertRaises(radar.RadarError):
             radar.items("order=invalid")
 
+    def test_mobile_portal_aliases_share_identity_and_preserve_sold_state(self):
+        for host, desktop in (("m.autoplius.lt", "autoplius.lt"),
+                              ("m.skelbiu.lt", "www.skelbiu.lt")):
+            path = "/skelbimai/sintetinis-automobilis-12345678.html"
+            mobile = "https://" + host + path + "?ref=phone"
+            canonical = "https://" + desktop + path
+            self.assertEqual(radar.portal_original(mobile), radar.portal_original(canonical))
+            item = radar.ingest_portal(listing(url=mobile, title="Testinis automobilis", location="Klaipėda", price=500))["item"]
+            self.assertEqual(item["url"], canonical)
+            updated = radar.update_item(item["id"], {"revision": item["revision"], "status": "sold"})["item"]
+            duplicate = radar.ingest_portal(listing(url=canonical, title="Testinis automobilis", location="Klaipėda", price=450))
+            self.assertTrue(duplicate["duplicate"])
+            self.assertEqual(duplicate["item"]["id"], updated["id"])
+            self.assertEqual(duplicate["item"]["status"], "sold")
+            for invalid in ("https://" + host + ".example" + path,
+                            "https://" + host + "@example.org" + path,
+                            "https://" + host + "/skelbimai/naudoti-automobiliai"):
+                with self.assertRaises(radar.RadarError):
+                    radar.portal_original(invalid)
+        self.assertEqual(radar.items()["total"], 0)
+
     def test_standalone_portal_capture_requires_owner_and_deduplicates_by_source_id(self):
         raw = listing(url="https://autoplius.lt/skelbimai/test-car-12345678.html?tracking=private",
                       title="Testinis automobilis", price=500, location="Klaipėda")
