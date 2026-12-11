@@ -272,20 +272,21 @@ class CatalogPostgresTests(unittest.TestCase):
         self.assertFalse(second["has_more"])
 
     def test_projection_rechecks_owner_hide_after_metadata_scan(self):
+        # The available car at key(5) is the home feature at scan time.
         public_rows = catalog._public_rows
         def hide_then_read(conn, keys):
-            conn.execute("UPDATE auto_parts_inventory SET payload=payload || '{\"website_visible\":false}'::jsonb WHERE id=%s", (key(1),))
+            conn.execute("UPDATE auto_parts_inventory SET payload=payload || '{\"website_visible\":false}'::jsonb WHERE id=%s", (key(5),))
             return public_rows(conn, keys)
         with patch.object(catalog, "_public_rows", side_effect=hide_then_read):
             page = catalog.page()
-        self.assertNotIn(key(1), {row["id"] for row in page["items"]})
+        self.assertNotIn(key(5), {row["id"] for row in page["items"]})
         self.assertEqual(page["total"], 503)
         self.assertIsNone(page["featured"])
         with self.assertRaisesRegex(catalog.CatalogQueryError, "Katalogas pasikeitė"):
             catalog.page(urlencode({"cursor": page["next_cursor"]}))
         refreshed = catalog.page()
         self.assertEqual(refreshed["total"], 503)
-        self.assertNotIn(key(1), {row["id"] for row in refreshed["items"]})
+        self.assertNotIn(key(5), {row["id"] for row in refreshed["items"]})
 
     def test_home_car_priority_falls_back_to_available_parts(self):
         with store.connection() as conn:
