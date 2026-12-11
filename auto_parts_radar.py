@@ -414,6 +414,8 @@ def portal_original(value):
         if parsed.scheme != "https" or parsed.netloc.lower() != host or parsed.username or parsed.password or parsed.port is not None:
             raise ValueError
         host = host.removeprefix("www.")
+        # Official mobile variants share the same listing ID as the desktop portal.
+        host = {"m.autoplius.lt": "autoplius.lt", "m.skelbiu.lt": "skelbiu.lt"}.get(host, host)
         path = parsed.path
         if host in ("autoplius.lt", "skelbiu.lt"):
             match = re.fullmatch(r"/skelbimai/[A-Za-z0-9][A-Za-z0-9._~-]*-([0-9]{5,15})\.html", path)
