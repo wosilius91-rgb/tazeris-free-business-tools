@@ -236,12 +236,13 @@ frame.addEventListener('load',async()=>{
   estimate.querySelector('form').requestSubmit();
   await until(()=>ready()&&cards()[0]?.textContent.includes('Bruto kainų skirtumas:'),'private estimate saved');
   const assessment=w.__radarWrites.at(-1);check(assessment.key.endsWith('/assessment')&&assessment.data.target_resale===800.25&&assessment.data.resale===600.25&&assessment.data.review_confirmed===true&&!('expenses' in assessment.data),'Estimate sends separate prices without costs');
-  check(w.__radarItems[0].assessment.gross_difference===300&&cards()[0].textContent.includes('100 € tikslas pagal savininko vertinimą')&&cards()[0].textContent.includes('600.25')&&!cards()[0].querySelector('img'),'Estimated target and literal private evidence displayed safely');
+  check(w.__radarItems[0].assessment.gross_difference===300&&cards()[0].textContent.includes('Pirkimo biudžetas nepatvirtintas arba viršytas')&&cards()[0].textContent.includes('600.25')&&!cards()[0].querySelector('img'),'Estimated target and literal private evidence displayed safely');
   const opportunities=d.querySelector('[data-radar-status="opportunities"]');
   field('radarMaxPrice','1000');$('radarSettingsForm').requestSubmit();
   await until(()=>ready()&&$('radarOpportunityNote').textContent.includes('1')&&w.__radarState.settings.max_price===1000,'opportunity budget saved');
   opportunities.click();await until(()=>ready()&&cards().length===1,'qualified estimate visible');
   check(opportunities.getAttribute('aria-pressed')==='true'&&w.__radarCalls.some(x=>x.key==='GET items'&&x.url.includes('status=opportunities')),'Qualified offers use server-side filter');
+  check(cards()[0].textContent.includes('100 € tikslas pagal savininko vertinimą'),'Reviewed gross spread qualifies only after budget is raised');
   field('radarMaxPrice','500');$('radarSettingsForm').requestSubmit();
   await until(()=>ready()&&cards().length===0,'below purchase budget hides estimate');
   field('radarMaxPrice','1000');$('radarSettingsForm').requestSubmit();
