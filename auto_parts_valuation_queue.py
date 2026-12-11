@@ -1,6 +1,6 @@
 """Durable private valuation queue. Worker results arrive through the authorized
 Render environment connector, never a public endpoint or a public GitHub commit."""
-import os, json, uuid, base64, re
+import os, json, uuid, base64, re, logging
 from io import BytesIO
 from PIL import Image, ImageOps
 import auto_parts_storage as store
@@ -382,7 +382,11 @@ def finish_recognition(key, token, result=None, *, error=None, retryable=False):
             search_payload=NULL,edit_revision=edit_revision+1,updated_at=now() WHERE id=%s""",
             (json.dumps(draft,ensure_ascii=False),json.dumps({k:draft[k] for k in ("name","description")},ensure_ascii=False),
              json.dumps(saved,ensure_ascii=False),key))
-        return True
+    # Emit only a fixed status after the private draft transaction has committed.
+    # This is not a publication event, and contains no identifying item data.
+    logging.warning("AUTOVALTA recognition private draft committed: %s",
+                    "priced" if draft["pricing_state"]=="priced" else "needs_price")
+    return True
 
 def process_recognition(recognise):
     claim=claim_recognition()

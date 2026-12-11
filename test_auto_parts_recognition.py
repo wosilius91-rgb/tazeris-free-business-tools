@@ -740,6 +740,45 @@ class ProviderPostgresTests(unittest.TestCase):
             with self.assertRaises(recognition.RecognitionUnavailable):
                 recognition.credentials()
 
+    def test_private_host_readiness_is_local_and_never_logs_credentials(self):
+        with provider({"color": "blue"}) as calls, self.assertLogs(level="WARNING") as logs:
+            self.assertEqual(recognition.log_configuration_readiness(), "not_configured")
+            self.assertEqual(calls, [])
+            self.assertEqual(recognition.configuration()["attempts_today"], 0)
+        self.assertIn("local configuration only; no provider request", " ".join(logs.output))
+        self.connect()
+        with provider({"color": "blue"}) as calls, self.assertLogs(level="WARNING") as logs:
+            self.assertEqual(recognition.log_configuration_readiness(), "configured_saved")
+            with patch.dict(os.environ, {"AUTO_PARTS_SESSION_SECRET": "different-synthetic-key-" * 3}):
+                self.assertEqual(recognition.log_configuration_readiness(), "invalid_or_unreadable")
+            with patch.dict(os.environ, {"CLOUDFLARE_ACCOUNT_ID": ACCOUNT, "CLOUDFLARE_AUTH_TOKEN": TOKEN,
+                                         "CLOUDFLARE_WORKERS_FREE_CONFIRMED": "1"}):
+                self.assertEqual(recognition.log_configuration_readiness(), "configured_host")
+            with patch.object(recognition, "configuration", side_effect=RuntimeError(TOKEN)):
+                self.assertEqual(recognition.log_configuration_readiness(), "unavailable")
+            self.assertEqual(calls, [])
+            self.assertEqual(recognition.configuration()["attempts_today"], 1)
+        logged = " ".join(logs.output)
+        self.assertNotIn(TOKEN, logged)
+        self.assertNotIn(ACCOUNT, logged)
+        self.assertNotIn("…cdef", logged)
+
+    def test_owner_probe_log_requires_authenticated_action_and_contains_no_credentials(self):
+        self.connect()
+        with self.http() as call, patch.object(recognition, "_vision_probe", return_value=True):
+            with self.assertNoLogs(level="WARNING"):
+                self.assertEqual(call({"action": "test"}, authorized=False)[0], 401)
+                self.assertEqual(call({"action": "test"}, origin="https://foreign.invalid")[0], 403)
+            with self.assertLogs(level="WARNING") as logs:
+                self.assertEqual(call({"action": "test"})[0], 200)
+                with patch.object(recognition, "_vision_probe", return_value=False):
+                    self.assertEqual(call({"action": "test"})[0], 400)
+            logged = " ".join(logs.output)
+            self.assertIn("owner vision probe: passed", logged)
+            self.assertIn("owner vision probe: not_verified", logged)
+            self.assertNotIn(TOKEN, logged)
+            self.assertNotIn(ACCOUNT, logged)
+
     def test_owner_can_recheck_existing_connection_without_reentering_credentials(self):
         action = {"action": "test"}
         with self.http() as call, patch.object(recognition.secrets, "choice", return_value="blue"), provider({"color": "blue"}) as calls:

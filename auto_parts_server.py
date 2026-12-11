@@ -632,6 +632,11 @@ def deployment_smoke_check(port):
    logging.warning('Auto Parts deployment smoke %s: FAIL (%s)',name,type(exc).__name__)
  logging.warning('Auto Parts deployment smoke summary: %s/%s passed',passed,len(checks))
 
+ # Report only the local provider-configuration state to the authorized host
+ # operator; never expose it via the public health endpoint or make an AI call.
+ from auto_parts_recognition import log_configuration_readiness
+ log_configuration_readiness()
+
  # Verify persisted worker results on real HTTP after startup. Do not log descriptions,
  # prices, image contents or credentials. Sold/expired records need not be public.
  try:

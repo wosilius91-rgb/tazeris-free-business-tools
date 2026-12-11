@@ -8,6 +8,7 @@ import hashlib
 import http.client
 from io import BytesIO
 import json
+import logging
 import os
 import re
 import secrets
@@ -146,6 +147,26 @@ def configuration():
             "notice": notice,
             "setup_url": "https://dash.cloudflare.com/?to=/:account/ai/workers-ai",
             "privacy_note": "Atpažinimui siunčiamos jūsų įkeltų prekių nuotraukų sumažintos kopijos ir įvestas prekės pavadinimas ar modelis. Klientų ir finansų įrašai nesiunčiami. Nuotraukose bei pavadinime venkite asmens duomenų."}
+
+
+def log_configuration_readiness():
+    """Private host diagnostic: configuration only, not a provider health check.
+
+    Never include account identifiers, saved credentials, notices, item data,
+    or exception details in the deployment log. No API attempt is made.
+    """
+    try:
+        state = configuration()
+        if state["configured"]:
+            status = "configured_host" if state["managed_by_host"] else "configured_saved"
+        elif state["notice"]:
+            status = "invalid_or_unreadable"
+        else:
+            status = "not_configured"
+    except Exception:
+        status = "unavailable"
+    logging.warning("AUTOVALTA recognition readiness: %s (local configuration only; no provider request)", status)
+    return status
 
 
 def _reserve_attempt():
@@ -449,12 +470,18 @@ def handle(h):
             return True
         try:
             result = save_configuration(data)
+            if data == {"action": "test"} and result.get("probe_passed") is True:
+                logging.warning("AUTOVALTA recognition owner vision probe: passed")
             reply(h, 200, result)
             if data.get("action") != "test" and hasattr(h, "wake_search_worker"):
                 h.wake_search_worker()
         except RecognitionUnavailable as error:
+            if data == {"action": "test"}:
+                logging.warning("AUTOVALTA recognition owner vision probe: unavailable")
             reply(h, 422, {"error": error.user_message})
         except ValueError as error:
+            if data == {"action": "test"}:
+                logging.warning("AUTOVALTA recognition owner vision probe: not_verified")
             reply(h, 400, {"error": str(error)})
     else:
         reply(h, 405, {"error": "Neleistinas veiksmas."})
