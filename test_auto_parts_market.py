@@ -557,6 +557,36 @@ class EstimateTests(unittest.TestCase):
         self.assertTrue(all(source["verified"] for source in result["sources"]))
         self.assertFalse(any("admin_confirmed" in source for source in result["sources"]))
 
+    def test_car_missing_exact_year_or_condition_does_not_search(self):
+        car = dict(IDENTITY, name="Volkswagen Transporter T5", kind="car", condition="used")
+        for query, condition, message in (
+                ("Volkswagen Transporter T5", "used", "metai nepatvirtinti"),
+                ("Volkswagen Transporter T5 2003–2009", "used", "metai nepatvirtinti"),
+                ("Volkswagen Transporter T5 2007", "used_unknown", "būklė nepatvirtinta")):
+            with self.subTest(query=query, condition=condition), patch.object(market, "_run") as run:
+                result = market.estimate(dict(car, search_query=query, condition=condition))
+                run.assert_not_called()
+                self.assertEqual((result["market"], result["quick"]), (None, None))
+                self.assertEqual(result["pricing_state"], "needs_price")
+                self.assertIn(message, result["notice"])
+
+    def test_single_year_car_search_can_price_two_matching_originals(self):
+        query = "Volkswagen Transporter 2007"
+        car = dict(IDENTITY, name=query, search_query=query, kind="car", condition="used")
+        first = "https://autoplius.lt/skelbimai/volkswagen-transporter-2007-12345678.html"
+        second = "https://autogidas.lt/skelbimas/volkswagen-transporter-2007-98765432.html"
+        first_offer = product("2100", title="Volkswagen Transporter 2007-12")
+        second_offer = product("2400", title="Volkswagen Transporter 2007-10")
+        for offer in (first_offer, second_offer):
+            offer["@type"] = "Car"
+            offer["description"] = "Naudotas automobilis, važiuoja, techninė apžiūra galioja."
+        self.assertIsNone(self.estimate_pages({first: page(first_offer)}, identity=car)["market"])
+        result = self.estimate_pages({first: page(first_offer), second: page(second_offer)}, identity=car)
+        self.assertEqual((result["market"], result["quick"]), (2250, 1800))
+        second_offer["name"] = "Volkswagen Transporter 2007–2009"
+        self.assertIsNone(self.estimate_pages({first: page(first_offer), second: page(second_offer)},
+                                              identity=car)["market"])
+
     def test_slow_search_still_leaves_time_to_verify_original_offers(self):
         clock = [100.0]
         budgets = []

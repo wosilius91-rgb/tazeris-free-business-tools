@@ -192,7 +192,7 @@ def recognition_claim_current(claim):
 
 def recognition_draft(result):
     """Keep identification even when actual comparable prices could not be found."""
-    from auto_parts_market import _url, lithuanian_offer_url, validated_local_offer_evidence
+    from auto_parts_market import _url, car_pricing_blocker, lithuanian_offer_url, validated_local_offer_evidence
     from datetime import datetime, timezone
     if not isinstance(result,dict): raise ValueError("Invalid recognition result")
     name=result.get("name")
@@ -270,9 +270,10 @@ def recognition_draft(result):
     uncertain_identity=(type(confidence) not in (int,float) or not 0.5<=confidence<=1)
     market=quick=None
     proposed_price=result.get("market") is not None
+    car_blocker=car_pricing_blocker(result) if proposed_price else ""
     invalid_median=False
     if (proposed_price and result.get("pricing_state") in ("ready","priced")
-            and local_prices and not conflicting_keys and not mixed_conditions
+            and local_prices and not conflicting_keys and not mixed_conditions and not car_blocker
             and not wrong_condition and not excessive_spread and not uncertain_identity and not stale_evidence):
         if isinstance(result["market"],bool): raise ValueError("Invalid market price")
         cents=money(result["market"])
@@ -285,7 +286,9 @@ def recognition_draft(result):
             invalid_median=True
     notice=result.get("notice","")
     if not isinstance(notice,str): notice=""
-    if conflicting_keys:
+    if car_blocker:
+        notice=car_blocker
+    elif conflicting_keys:
         notice="To paties skelbimo duomenys prieštarauja vieni kitiems. Kaina nepatvirtinta; patikrinkite šaltinį."
     elif stale_evidence:
         notice="Pasiūlymų patikrinimo laikas pasenęs arba netinkamas. Kaina nepatvirtinta; pakartokite paiešką."

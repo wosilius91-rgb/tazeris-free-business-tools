@@ -223,6 +223,23 @@ class RecognitionDraftEvidenceTests(unittest.TestCase):
         self.assertEqual(self.draft([new], 100, "new")["market"], 100)
         self.assertEqual(self.draft([used], 100, "used_unknown")["market"], 100)
 
+    def test_ambiguous_car_retains_description_but_not_proposed_prices(self):
+        sources = [self.offer("https://www.skelbiu.lt/skelbimai/transport-12345678.html", 2100),
+                   self.offer("https://www.skelbiu.lt/skelbimai/transport-87654321.html", 2300)]
+        for source in sources:
+            source["title"] = "Volkswagen Transporter 2007"
+        for query, condition, message in (
+                ("Volkswagen Transporter 2003–2009", "used", "metai nepatvirtinti"),
+                ("Volkswagen Transporter 2007", "used_unknown", "būklė nepatvirtinta")):
+            with self.subTest(query=query, condition=condition):
+                desc = "Matomas Volkswagen Transporter T5."
+                draft = queue.recognition_draft(dict(name="Volkswagen Transporter T5",
+                    description=desc, search_query=query, sources=sources,
+                    condition=condition, kind="car", confidence=0.9, market=2200, pricing_state="ready"))
+                self.assertEqual((draft["description"], draft["market"], draft["quick"]), (desc, None, None))
+                self.assertEqual(draft["pricing_state"], "needs_price")
+                self.assertIn(message, draft["notice"])
+
     def test_recognition_draft_rechecks_price_dispersion(self):
         first = self.offer("https://www.skelbiu.lt/skelbimai/radija-12345678.html", 100)
         second = self.offer("https://www.skelbiu.lt/skelbimai/radija-87654321.html", 300)
@@ -304,6 +321,24 @@ class RecognitionDraftEvidenceTests(unittest.TestCase):
 
 
 class ProviderBoundaryTests(unittest.TestCase):
+    def test_photo_only_car_cannot_claim_mechanical_condition(self):
+        image = BytesIO()
+        Image.new("RGB", (20, 20), "red").save(image, "JPEG")
+        car = dict(IDENTITY, name="Volkswagen Transporter T5",
+                   description="Matomas Volkswagen Transporter T5.",
+                   search_query="Volkswagen Transporter 2007", kind="car", condition="used")
+        claim = {"previews": [base64.b64encode(image.getvalue()).decode()], "hint": ""}
+        with patch.object(recognition, "credentials", return_value=CONFIG), \
+                patch.object(recognition, "_reserve_attempt"), \
+                patch("auto_parts_market._lookup") as lookup, provider(car) as calls:
+            result = recognition.recognise(claim)
+        self.assertEqual(len(calls), 1)
+        lookup.assert_not_called()
+        self.assertEqual(result["description"], car["description"])
+        self.assertEqual(result["condition"], "used_unknown")
+        self.assertEqual((result["market"], result["quick"]), (None, None))
+        self.assertIn("būklė nepatvirtinta", result["notice"])
+
     def test_supported_response_envelopes_and_fixed_request(self):
         outputs = [
             {"success": True, "result": {"response": {"ok": True}}},
