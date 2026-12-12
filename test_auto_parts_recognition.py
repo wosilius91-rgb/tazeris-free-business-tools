@@ -321,23 +321,25 @@ class RecognitionDraftEvidenceTests(unittest.TestCase):
 
 
 class ProviderBoundaryTests(unittest.TestCase):
-    def test_photo_only_car_cannot_claim_mechanical_condition(self):
+    def test_unstructured_car_hint_cannot_claim_mechanical_condition(self):
         image = BytesIO()
         Image.new("RGB", (20, 20), "red").save(image, "JPEG")
         car = dict(IDENTITY, name="Volkswagen Transporter T5",
                    description="Matomas Volkswagen Transporter T5.",
                    search_query="Volkswagen Transporter 2007", kind="car", condition="used")
-        claim = {"previews": [base64.b64encode(image.getvalue()).decode()], "hint": ""}
-        with patch.object(recognition, "credentials", return_value=CONFIG), \
-                patch.object(recognition, "_reserve_attempt"), \
-                patch("auto_parts_market._lookup") as lookup, provider(car) as calls:
-            result = recognition.recognise(claim)
-        self.assertEqual(len(calls), 1)
-        lookup.assert_not_called()
-        self.assertEqual(result["description"], car["description"])
-        self.assertEqual(result["condition"], "used_unknown")
-        self.assertEqual((result["market"], result["quick"]), (None, None))
-        self.assertIn("būklė nepatvirtinta", result["notice"])
+        for hint in ("", "Volkswagen Transporter 2007"):
+            with self.subTest(hint=hint):
+                claim = {"previews": [base64.b64encode(image.getvalue()).decode()], "hint": hint}
+                with patch.object(recognition, "credentials", return_value=CONFIG), \
+                        patch.object(recognition, "_reserve_attempt"), \
+                        patch("auto_parts_market._lookup") as lookup, provider(car) as calls:
+                    result = recognition.recognise(claim)
+                self.assertEqual(len(calls), 1)
+                lookup.assert_not_called()
+                self.assertEqual(result["description"], car["description"])
+                self.assertEqual(result["condition"], "used_unknown")
+                self.assertEqual((result["market"], result["quick"]), (None, None))
+                self.assertIn("būklė nepatvirtinta", result["notice"])
 
     def test_supported_response_envelopes_and_fixed_request(self):
         outputs = [
