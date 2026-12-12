@@ -565,11 +565,24 @@ def _specific_words(query):
             and w not in _ROMAN and not re.fullmatch(r"\d+(?:v|w|mhz|ghz|mm|cm|m|l|kw)?", w)]
 
 
+_MODEL_YEAR = re.compile(r"\b(?:19|20)\d{2}\b")
+
+
+def car_pricing_blocker(identity):
+    """Keep ambiguous vehicle identity/condition out of automatic pricing."""
+    if identity.get("kind") != "car":
+        return ""
+    query = identity.get("search_query") or identity.get("name", "")
+    if not isinstance(query, str) or len(set(_MODEL_YEAR.findall(query))) != 1:
+        return "Tikslūs automobilio metai nepatvirtinti. Aprašymas išsaugotas, bet kainoms reikia tikslių metų."
+    if identity.get("condition") not in ("new", "used"):
+        return "Automobilio būklė nepatvirtinta. Aprašymas išsaugotas, bet prieš vertindami patikrinkite, ar automobilis važiuoja ir ar galioja techninė apžiūra."
+    return ""
+
+
 def _specific(identity):
     query = identity.get("search_query") or identity.get("name", "")
     if identity.get("confidence") == "low":
-        return False
-    if identity.get("kind") == "car" and not re.search(r"\b(?:19|20)\d{2}\b", query):
         return False
     # A family alone ("Sepura TETRA radio", "BMW hose") has no precise value.
     return bool(_codes(identity)) or len(set(_specific_words(query))) >= 2
@@ -658,9 +671,15 @@ def _matching(identity, title, url):
     bundle = r"\b(?:bundle|kit|set|komplekt\w*|lot|paket)\b"
     if bool(re.search(bundle, q)) != bool(re.search(bundle, t)):
         return False
-    for year in re.findall(r"\b(?:19|20)\d{2}\b", q):
-        if not re.search(r"\b" + year + r"\b", t):
+    years = set(_MODEL_YEAR.findall(q))
+    title_years = set(_MODEL_YEAR.findall(t))
+    if identity.get("kind") == "car":
+        # A generation range is not a single-year listing, even if it includes
+        # the requested year. A year-month title still supplies one year.
+        if len(years) != 1 or title_years != years:
             return False
+    elif not years.issubset(title_years):
+        return False
     packs = lambda value: set(re.findall(r"\b(\d+)\s*(?:vnt\.?|pcs|pieces|pack)\b", value)) - {"1"}
     if packs(q) != packs(t):
         return False
@@ -1119,6 +1138,10 @@ def estimate(identity, *, permission=None):
         return result
     query = identity.get("search_query") or identity.get("name", "")
     if not isinstance(query, str) or not 3 <= len(query.strip()) <= 200:
+        return result
+    car_blocker = car_pricing_blocker(identity)
+    if car_blocker:
+        result["notice"] = car_blocker
         return result
     if not _specific(identity):
         result["notice"] = "Tikslus modelis ar detalės kodas nepakankamai aiškus, todėl rinkos kaina nespėjama. Patikslinkite modelį arba įkelkite jo etiketės nuotrauką."
